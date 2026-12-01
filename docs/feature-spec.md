@@ -1,0 +1,384 @@
+# FitLLM 기능명세서 (데스크탑 앱)
+
+> 기능 개발 시 기준 문서입니다. 브랜치 이름·커밋·PR에는 이 문서의 기능 ID(`F1-3` 등)를 씁니다.
+> 이 문서와 코드가 다르거나 문서에 없는 채널·에러 코드·테이블이 필요하면, 구현 전에 사람에게 알리고 이 문서를 먼저 고칩니다.
+> 기준일: 2026-12-01
+
+## 1. 개요
+
+FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 추천하고, 추천 모델을 내 PC에서 직접 테스트하고, 설치한 모델을 관리하는 Electron 데스크탑 앱이다. 별도 백엔드 서버 없이 Main 프로세스가 백엔드 역할을 맡는다.
+
+**데스크탑으로 바꾸는 이유**
+
+- 브라우저는 GPU를 WebGL 문자열로 추측하고 RAM을 최대 8GB까지만 알려 준다. 데스크탑은 GPU·VRAM·RAM·CPU를 정확히 조회할 수 있다.
+- Ollama(`localhost:11434`)에 직접 접근해 모델 설치 감지, 설치, 테스트 실행까지 앱 안에서 할 수 있다.
+- 기능이 모두 개인 PC 단위라 중앙 서버·로그인이 필요 없다.
+
+**범위**
+
+| 구분        | 내용                                                                               |
+| ----------- | ---------------------------------------------------------------------------------- |
+| 필수        | 기능 1 모델 추천(모델 테스트 포함), 기능 2 리더보드 변경 관리, 기능 3 PC 사양 분석 |
+| 선택        | 기능 4 설치 모델 관리                                                              |
+| 제외        | 로그인, 기기 간 동기화, 사용자 간 데이터 공유, 코드 서명·자동 업데이트             |
+| 대상 OS     | Windows, macOS, Linux                                                              |
+| 대상 사용자 | 로컬 LLM으로 에이전트를 만드는 개발자                                              |
+
+## 2. 아키텍처
+
+웹 버전의 `React ↔ FastAPI` 구조가 `React(Renderer) ↔ IPC ↔ Node.js(Main)`으로 바뀐다. FastAPI 엔드포인트 하나가 Main의 IPC 핸들러 하나에 대응한다.
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ Renderer · React 19 화면                                       │
+│ 추천 마법사 · 모델 테스트 · 리더보드 · 설치 모델 · 설정            │
+└──────────────────────────────────────────────────────────────┘
+              ↕ window.fitlm.*() 호출 → IpcResult<T> 응답
+┌──────────────────────────────────────────────────────────────┐
+│ Preload · contextBridge (타입은 src/shared/ipc.ts에서 공유)       │
+└──────────────────────────────────────────────────────────────┘
+              ↕ ipcRenderer.invoke ↔ ipcMain.handle, 진행률은 이벤트 push
+┌──────────────────────────────────────────────────────────────┐
+│ Main 프로세스 · Node.js (백엔드 역할)                            │
+│ hardware(F3) · recommend·test(F1) · leaderboard(F2) · installed(F4) │
+└──────────────────────────────────────────────────────────────┘
+              ↓ 로컬 자원과 네트워크는 Main만 접근
+ seed.db      user.db       Ollama            OS 사양              외부 API
+ (읽기 전용,   (userData,    (localhost:11434)  (systeminformation,  (Hugging Face Hub,
+  번들)        기록·결과)                       nvidia-smi)          리더보드 출처 미정)
+```
+
+**폴더 구조**
+
+| 경로                     | 역할                                                                        |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `src/shared/ipc.ts`      | 채널 이름, 요청·응답 타입, `IpcResult<T>`                                   |
+| `src/preload/preload.ts` | `contextBridge`로 `window.fitlm` 노출                                       |
+| `src/main/ipc/`          | 도메인별 `ipcMain.handle` 등록 (입력 검증 → 서비스 호출 → `IpcResult` 변환) |
+| `src/main/services/`     | hardware, recommend, test, leaderboard, installed 비즈니스 로직             |
+| `src/main/adapters/`     | Ollama·HF Hub 클라이언트, 리더보드 출처 어댑터, 사양 조회                   |
+| `src/main/db/`           | `seed.db`·`user.db` 연결과 마이그레이션                                     |
+| `src/renderer/`          | React 화면, `window.fitlm` 호출 훅                                          |
+
+서비스 계층은 Electron API를 모르게 두어 IPC 없이 단위 테스트할 수 있게 한다.
+
+## 3. 기능 목록
+
+기능은 4개, 세부 기능은 18개다. 개발 순서는 의존 관계에 따라 F3 → F1 → F2 → F4를 권장한다(F1이 F3의 하드웨어 정보를 입력으로 쓴다).
+
+| ID   | 세부 기능                          | 우선순위 | IPC 채널                             | 웹 버전 대응                             |
+| ---- | ---------------------------------- | -------- | ------------------------------------ | ---------------------------------------- |
+| F3-1 | PC 사양 자동 감지                  | 필수     | `hardware:detect`                    | `POST /hardware/resolve` (대체)          |
+| F3-2 | GPU 직접 선택 (감지 실패·보정용)   | 필수     | `gpus:list`                          | `GET /gpus`                              |
+| F3-3 | 하드웨어 수동 보정 저장            | 필수     | `hardware:saveOverride`              | 신규                                     |
+| F3-4 | 양자화·문맥 길이별 실행 가능 판정  | 필수     | `compat:estimate`                    | `POST /compatibility`                    |
+| F1-1 | 모델 목록 조회·필터                | 필수     | `models:list`                        | `GET /models`                            |
+| F1-2 | 모델 상세·양자화 목록              | 필수     | `models:get`                         | `GET /models/{id}`                       |
+| F1-3 | 규칙 기반 후보 추천                | 필수     | `recommend:create`                   | `POST /recommendations`                  |
+| F1-4 | Ollama 추천 이유 생성 (스트리밍)   | 필수     | `recommend:explain`                  | `POST /recommendations/{id}/explanation` |
+| F1-5 | Ollama 연결 상태 확인              | 필수     | `ollama:status`                      | 신규                                     |
+| F1-6 | 리더보드 문항으로 모델 테스트 실행 | 필수     | `test:run`                           | 신규                                     |
+| F1-7 | 테스트 결과 조회·모델 간 비교      | 필수     | `test:getResult`, `test:listRuns`    | 신규                                     |
+| F2-1 | 리더보드 스냅샷 수집               | 필수     | `leaderboard:fetch`                  | 신규 (웹은 서버 배치)                    |
+| F2-2 | 스냅샷 목록                        | 필수     | `leaderboard:listSnapshots`          | `GET /leaderboards/snapshots`            |
+| F2-3 | 두 스냅샷 비교                     | 필수     | `leaderboard:diff`                   | `GET /leaderboards/diff`                 |
+| F4-1 | 설치 모델 자동 감지                | 선택     | `installed:scan`                     | 신규 (웹은 수동 등록)                    |
+| F4-2 | 설치 기록 목록·수동 등록           | 선택     | `installed:list`, `installed:create` | `GET`·`POST /installed-models`           |
+| F4-3 | 새 버전 확인                       | 선택     | `installed:checkUpdate`              | `GET /installed-models/{id}/updates`     |
+| F4-4 | 모델 설치 (`ollama pull`, 진행률)  | 선택     | `installed:pull`                     | 신규                                     |
+
+## 4. 기능 3 · PC 사양 분석
+
+앱을 처음 켜면 Main 프로세스가 사양을 직접 읽어 "모델이 쓸 수 있는 메모리(availableGb)"를 정한다. 이 값이 추천(F1)과 실행 판정(F3-4)의 기준이다.
+
+### F3-1 PC 사양 자동 감지
+
+- **트리거**: 앱 최초 실행, 설정 화면의 "다시 감지" 버튼
+- **처리**: `systeminformation` 패키지로 GPU(`graphics()`), RAM(`mem()`), CPU(`cpu()`)를 조회한다. NVIDIA는 `nvidia-smi`가 있으면 VRAM을 보조로 확인한다.
+- **memoryType 판정**
+  - `unified`: Apple Silicon(arm64 macOS)
+  - `dedicated`: VRAM이 확인된 외장 GPU가 있음
+  - `cpu_only`: 외장 GPU가 없거나 VRAM을 확인하지 못함
+- **availableGb 계산** (가정, 팀 확정 필요)
+  - `dedicated`: 가장 큰 GPU의 VRAM
+  - `unified`: 전체 RAM × 0.75
+  - `cpu_only`: 전체 RAM × 0.7
+- **결과 저장**: `user.db`의 `hardware_profile`에 저장하고, 다음 실행부터는 캐시를 먼저 보여 준다.
+- **confidence**: `detected`(정확 조회) / `partial`(GPU는 찾았으나 VRAM 미확인) / `manual`(사용자 보정)
+
+| 출력 필드 (`HardwareProfile`) | 타입                                 | 설명                            |
+| ----------------------------- | ------------------------------------ | ------------------------------- |
+| `gpus`                        | GpuInfo[]                            | 감지된 GPU 전체 (다중 GPU 포함) |
+| `memoryType`                  | `dedicated` / `unified` / `cpu_only` |                                 |
+| `availableGb`                 | number                               | 모델이 쓸 수 있는 메모리        |
+| `bandwidthGbps`               | number (null 가능)                   | 번들 GPU DB에서 찾음            |
+| `ramGb`                       | number                               | 실제 RAM                        |
+| `cpuCores`                    | integer                              | 물리 코어 수                    |
+| `cpuModel`                    | string                               |                                 |
+| `os`                          | `win32` / `darwin` / `linux`         |                                 |
+| `confidence`                  | `detected` / `partial` / `manual`    |                                 |
+
+`GpuInfo`: `id`, `name`, `vendor`, `vramGb`(통합 메모리면 null), `bandwidthGbps`(null 가능), `memoryType`
+
+### F3-2 GPU 직접 선택
+
+- 감지 결과가 `partial`이거나 다른 PC 기준으로 보고 싶을 때 쓴다.
+- 번들 DB의 GPU 목록을 이름으로 검색한다(입력 `q`, 부분 일치). 출력은 `{ items: GpuInfo[] }`.
+
+### F3-3 하드웨어 수동 보정
+
+- GPU 선택이나 availableGb 직접 입력을 저장한다. 저장하면 confidence가 `manual`이 되고 자동 감지 값보다 우선한다.
+- "자동 감지로 되돌리기"로 보정을 지운다.
+
+### F3-4 실행 가능 판정
+
+- **입력**: `modelId`, `quantizations[]`, `contextLengths[]`, `hardware`(생략하면 저장된 프로필)
+- **필요 메모리**: GGUF 파일 크기 + KV 캐시 + 0.5GB
+- **KV 캐시**: 2 × 레이어 수 × 문맥 길이 × KV 헤드 수 × 헤드 차원 × 2바이트(FP16). 모델 메타데이터에 세 값이 필요하다(9장).
+- **판정**: 사용률 85% 이하 `ok`, 85~100% `tight`, 100% 초과 `no`
+- **예상 속도**: 메모리 대역폭 ÷ GGUF 파일 크기(토큰/초, 상한 근사). 대역폭을 모르면 `null`
+- **출력**: `CompatibilityResponse` — `modelId`, `model`, `availableGb`, `estimates[]`(`quantization`, `contextLength`, `requiredGb`, `usagePct`, `status`, `estTokensPerSec`)
+
+**화면**: 첫 실행 온보딩(감지 결과 카드 + "맞아요 / 고칠게요"), 설정 > 내 PC, 모델 상세의 양자화×문맥 길이 판정 표
+
+**예외**: 감지 중 오류가 나도 앱은 멈추지 않는다. `HARDWARE_DETECT_FAILED`를 돌려주고 F3-2 직접 선택 화면으로 보낸다.
+
+## 5. 기능 1 · 모델 추천
+
+목적과 저장된 하드웨어 프로필로 후보를 즉시 추천하고, 추천 이유는 로컬 Ollama가 생성한다. 후보 모델은 리더보드 문항 약 10개로 내 PC에서 직접 테스트해 볼 수 있다.
+
+### F1-1 모델 목록 / F1-2 모델 상세
+
+- 번들 DB의 모델을 `purpose`, `language`로 거른다.
+- 목록 항목(`ModelSummary`): `id`, `name`, `paramsB`, `languages`, `purposes`, `maxContext`, `license`
+- 상세(`ModelDetail`)는 여기에 `hfRepoId`와 `variants[]`(`quantization`, `fileSizeGb`, `ollamaTag`)를 더한다. 화면에는 F3-4 판정 표를 함께 보여 준다.
+- 설치된 모델은 "설치됨" 배지를 붙인다(F4-1 결과 참조).
+
+### F1-3 규칙 기반 후보 추천
+
+- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096), `limit`(기본 5), `hardware`(생략하면 저장된 프로필)
+- **처리 순서**
+  1. `purpose`·`language`가 맞는 모델만 남긴다.
+  2. 모델별로 양자화마다 F3-4 판정을 돌린다.
+  3. `ok`·`tight` 중 품질이 가장 높은 양자화 하나를 고른다. `ok`가 있으면 `ok`를 우선한다.
+  4. 점수(`score`)로 정렬해 `limit`개를 돌려준다.
+- **점수 규칙**: 미정. 최신 리더보드 스냅샷(F2) 점수에 `tight` 감점을 더하는 방식을 제안한다.
+- **기록**: 요청과 후보를 `user.db`의 `recommendations`에 저장하고 `recommendationId`를 돌려준다.
+- **출력**: `RecommendationResponse` — `recommendationId`, `candidates[]`(`modelId`, `model`, `quantization`, `requiredGb`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`)
+- **후보 0개**: 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
+
+### F1-4 추천 이유 생성
+
+- Main이 `http://localhost:11434/api/generate`를 `stream: true`로 호출하고, 토큰을 이벤트 `recommend:explain:chunk`로 렌더러에 흘려보낸다. 끝나면 전체 텍스트를 `recommend:explain` 응답(`ExplanationResponse`: `recommendationId`, `source`, `explanation`)으로 돌려준다.
+- F1-6 테스트 결과가 있으면 프롬프트에 근거로 넣는다.
+- 설명용 모델은 설정에서 고른다. 기본값은 설치된 모델 중 가장 작은 것이다.
+- Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 취소는 `recommend:explain:cancel`.
+
+### F1-5 Ollama 연결 상태
+
+- `GET /api/version`으로 실행 여부와 버전을 확인하고, 상단 상태 표시줄에 "연결됨 / 꺼짐 / 미설치"를 보여 준다.
+- 미설치면 Ollama 다운로드 페이지를 기본 브라우저로 연다(`shell.openExternal`).
+
+### F1-6 모델 테스트 실행
+
+리더보드 점수는 다른 환경에서 잰 값이라, 내 PC에서 같은 종류의 문항 약 10개를 직접 돌려 정답률과 속도를 확인한다.
+
+- **테스트 문항**: 리더보드가 쓰는 벤치마크에서 목적별로 10개 안팎을 골라 `seed.db`의 `test_items`에 묶어 배포한다. 자동 채점이 되도록 객관식이나 정답 문자열이 정해진 문항만 쓴다.
+- **입력**: `modelTags[]`(설치된 Ollama 모델, 1~2개 권장), `purpose`, `itemCount`(기본 10)
+- **처리 순서**
+  1. 모델별로 문항을 하나씩 Ollama `POST /api/generate`에 보낸다(`stream: false`, `temperature: 0`으로 결과 고정).
+  2. 응답에서 선택지·정답 문자열을 뽑아 정답과 비교한다.
+  3. Ollama 응답의 `eval_count`, `eval_duration`으로 토큰/초를, 요청 시작~끝 시간으로 응답 시간을 잰다.
+  4. 문항마다 결과를 `user.db`의 `test_results`에 저장하고 진행률 이벤트 `test:run:progress`를 보낸다.
+- **출력**: `{ runId }`를 바로 돌려주고 실행은 백그라운드로 이어진다. 취소는 `test:run:cancel`.
+- **실행 전 확인**: 모델이 설치되어 있지 않으면 `TEST_MODEL_NOT_INSTALLED`. F3-4 판정이 `no`인 모델은 경고를 띄운다.
+
+### F1-7 테스트 결과 조회·비교
+
+- 실행 단위(`runId`)로 모델별 정답률, 평균 응답 시간, 평균 토큰/초를 돌려준다. 문항별 정답 여부와 모델 응답 원문도 함께 본다.
+- 같은 실행에 모델이 2개면 나란히 비교한다. 지난 실행은 `test:listRuns`로 최신순 조회한다.
+
+| 출력 필드 (`TestRunResult`) | 타입                                        | 설명                                                                                     |
+| --------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `runId`                     | integer                                     |                                                                                          |
+| `purpose`                   | string                                      |                                                                                          |
+| `status`                    | `running` / `done` / `cancelled` / `failed` |                                                                                          |
+| `models`                    | TestModelSummary[]                          | 모델별 `ollamaTag`, `correct`, `total`, `accuracyPct`, `avgLatencyMs`, `avgTokensPerSec` |
+| `items`                     | TestItemResult[]                            | 문항별 `itemId`, `ollamaTag`, `isCorrect`, `answer`, `latencyMs`                         |
+| `startedAt`, `finishedAt`   | string                                      |                                                                                          |
+
+**화면**: 추천 마법사(목적 → 언어 → 문맥 길이) → 후보 카드 목록(사용률 막대, `ok`/`tight` 배지, Ollama 태그 복사) → 추천 이유 패널(스트리밍) → "직접 테스트" 버튼 → 진행률 → 모델별 결과 비교 표
+
+## 6. 기능 2 · 리더보드 변경 관리
+
+앱이 외부 리더보드를 직접 받아 로컬 DB에 스냅샷으로 쌓고, 두 시점을 비교한다. **데이터 출처는 아직 정해지지 않았다.** 예로 들던 Hugging Face Open LLM Leaderboard는 운영이 종료(아카이브)되어 다른 출처가 필요하다.
+
+### F2-1 스냅샷 수집
+
+- **트리거**: 리더보드 화면의 "새로 받기" 버튼. 앱 시작 시 마지막 스냅샷이 24시간보다 오래되었으면 백그라운드로 한 번 수집한다(제안).
+- **처리**: 출처별 어댑터(`LeaderboardSource` 인터페이스)로 받아 `{ 모델명, hfRepoId, 점수 }` 배열로 정규화한다. 출처를 바꿔도 어댑터만 교체하면 된다.
+- **모델 매칭**: `hfRepoId`로 번들 DB 모델과 연결한다. 매칭되지 않는 항목은 `modelId: null`로 이름만 저장한다.
+- **중복 방지**: 받은 데이터의 해시가 직전 스냅샷과 같으면 새로 만들지 않고 `{ created: false }`를 돌려준다.
+- **출력**: 생성된 `Snapshot`(`id`, `source`, `fetchedAt`, `modelCount`) 또는 `{ created: false }`
+
+### F2-2 스냅샷 목록
+
+- 최신순 `{ items: Snapshot[] }`을 돌려준다.
+
+### F2-3 두 스냅샷 비교
+
+- **입력**: `from`, `to`(스냅샷 id). 생략하면 최신 두 개를 비교한다.
+- **처리**: 모델 단위로 `added`(새로 등장), `removed`(사라짐), `changed`(점수 변동)를 구한다. 비교 키는 `hfRepoId`, 없으면 모델명이다.
+- **출력**: `LeaderboardDiffResponse` — `from`·`to`(`id`, `fetchedAt`), `added[]`·`removed[]`(`modelId`, `model`, `score`), `changed[]`(`modelId`, `model`, `before`, `after`, `delta`). `modelId`는 null을 허용한다.
+- 없는 id면 `SNAPSHOT_NOT_FOUND`.
+
+**화면**: 리더보드 탭. 상단에 스냅샷 두 개를 고르는 드롭다운, 아래에 신규·삭제·변동 3개 목록. 내 PC에서 실행 가능한 모델만 보는 필터를 둔다.
+
+## 7. 기능 4 · 설치 모델 관리 (선택)
+
+Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와 업데이트 확인까지 한다. 설치 출처는 `ollama`(Ollama로 받은 모델)와 `hf`(Hugging Face에서 받은 GGUF 파일)로 나눈다.
+
+### F4-1 설치 모델 자동 감지
+
+- Ollama `GET /api/tags`로 설치 모델의 이름·크기·다이제스트·양자화를 읽는다.
+- `ollamaTag`로 번들 DB 모델과 매칭하고 `user.db`의 `installed_models`에 upsert한다. Ollama에서 사라진 모델은 `removedAt`을 찍는다.
+- **트리거**: 앱 시작, 설치 모델 탭 진입, F4-4 완료 직후
+
+### F4-2 설치 기록 목록·수동 등록
+
+- 목록 항목(`InstalledModel`): `id`, `modelId`, `model`, `quantization`, `revisionSha`, `installedAt`, `source`, `sizeGb`, `filePath`, `removedAt`
+- 수동 등록은 Ollama 밖에서 받은 GGUF 파일용이다. 파일 선택 대화상자(`dialog.showOpenDialog`)로 경로를 고르고 `modelId`, `quantization`, `revisionSha`를 저장한다.
+
+### F4-3 새 버전 확인
+
+- `hf`: Hugging Face Hub API로 저장소 최신 커밋 sha와 파일 목록을 받아 설치 당시 `revisionSha`와 비교한다. 설치한 양자화 파일이 바뀐 경우만 변경으로 본다.
+- `ollama`: Ollama 레지스트리의 태그 manifest와 로컬 다이제스트를 비교한다(동작 방식 검증 필요).
+- **출력**: `UpdateCheckResponse` — `installedRevision`, `latestRevision`, `hasUpdate`, `changedFiles[]`(`fileName`, `sizeGb`), `downloadSizeGb`
+- 네트워크가 없으면 `NETWORK_UNAVAILABLE`, 요청 한도에 걸리면 `UPSTREAM_RATE_LIMITED`.
+
+### F4-4 모델 설치
+
+- 추천 카드, 모델 상세, 테스트 화면의 "설치" 버튼에서 Ollama `POST /api/pull`을 호출한다.
+- 진행률은 이벤트 `installed:pull:progress`로 보낸다. 창을 닫아도 받기는 계속되고, 완료하면 OS 알림을 띄운다. 취소는 `installed:pull:cancel`.
+- 설치 전 F3-4로 다시 판정해 `no`면 경고를 띄운다. 디스크 여유 공간이 파일 크기보다 작으면 `DISK_SPACE_INSUFFICIENT`로 막는다.
+
+**화면**: 설치 모델 탭. 모델별 크기·설치일·업데이트 배지, "업데이트 확인" 버튼, 받는 중인 모델의 진행률 막대
+
+## 8. IPC 채널 명세
+
+렌더러는 HTTP를 쓰지 않고 preload가 노출한 `window.fitlm` API만 호출한다. 채널은 요청-응답 23개, 푸시 이벤트 3개다.
+
+**규칙**
+
+- 채널 이름: `도메인:동작` (예: `models:list`). 푸시 이벤트는 `도메인:동작:이벤트` (예: `test:run:progress`)
+- 요청-응답은 `ipcRenderer.invoke` / `ipcMain.handle`, 푸시는 `webContents.send`
+- 모든 응답은 `IpcResult<T>`다. 성공은 `{ ok: true, data }`, 실패는 `{ ok: false, code, message }`. 핸들러는 예외를 던지지 않는다.
+- 필드는 camelCase. 채널 이름과 타입은 `src/shared/ipc.ts` 한 곳에 정의하고 Main·preload·렌더러가 같이 import한다.
+- Main은 들어온 값을 런타임 검증(예: zod)하고, 실패하면 `VALIDATION_ERROR`.
+
+| 채널                        | 방식   | 요청                                                        | 응답 `data`                                |
+| --------------------------- | ------ | ----------------------------------------------------------- | ------------------------------------------ |
+| `hardware:detect`           | invoke | `{ force?: boolean }`                                       | HardwareProfile                            |
+| `hardware:saveOverride`     | invoke | `{ gpuId?, availableGb? }` 또는 `null`(해제)                | HardwareProfile                            |
+| `gpus:list`                 | invoke | `{ q?: string }`                                            | `{ items: GpuInfo[] }`                     |
+| `compat:estimate`           | invoke | `{ modelId, quantizations, contextLengths, hardware? }`     | CompatibilityResponse                      |
+| `models:list`               | invoke | `{ purpose?, language? }`                                   | `{ items: ModelSummary[] }`                |
+| `models:get`                | invoke | `{ modelId }`                                               | ModelDetail                                |
+| `recommend:create`          | invoke | `{ purpose, language?, contextLength?, limit?, hardware? }` | RecommendationResponse                     |
+| `recommend:explain`         | invoke | `{ recommendationId }`                                      | ExplanationResponse                        |
+| `recommend:explain:chunk`   | event  | —                                                           | `{ recommendationId, text }`               |
+| `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                      | `null`                                     |
+| `ollama:status`             | invoke | —                                                           | `{ running, version? }`                    |
+| `test:run`                  | invoke | `{ modelTags, purpose, itemCount? }`                        | `{ runId }`                                |
+| `test:run:progress`         | event  | —                                                           | `{ runId, ollamaTag, done, total }`        |
+| `test:run:cancel`           | invoke | `{ runId }`                                                 | `null`                                     |
+| `test:getResult`            | invoke | `{ runId }`                                                 | TestRunResult                              |
+| `test:listRuns`             | invoke | —                                                           | `{ items: TestRunResult[] }`               |
+| `leaderboard:fetch`         | invoke | —                                                           | `Snapshot` 또는 `{ created: false }`       |
+| `leaderboard:listSnapshots` | invoke | —                                                           | `{ items: Snapshot[] }`                    |
+| `leaderboard:diff`          | invoke | `{ from?, to? }`                                            | LeaderboardDiffResponse                    |
+| `installed:scan`            | invoke | —                                                           | `{ items: InstalledModel[] }`              |
+| `installed:list`            | invoke | —                                                           | `{ items: InstalledModel[] }`              |
+| `installed:create`          | invoke | `{ modelId, quantization, revisionSha, filePath }`          | InstalledModel                             |
+| `installed:checkUpdate`     | invoke | `{ installedId }`                                           | UpdateCheckResponse                        |
+| `installed:pull`            | invoke | `{ ollamaTag }`                                             | `{ jobId }`                                |
+| `installed:pull:progress`   | event  | —                                                           | `{ jobId, tag, completed, total, status }` |
+| `installed:pull:cancel`     | invoke | `{ jobId }`                                                 | `null`                                     |
+
+**렌더러에서 부르는 모양** (preload가 `contextBridge.exposeInMainWorld('fitlm', …)`로 노출)
+
+```ts
+const res = await window.fitlm.test.run({
+  modelTags: ['qwen2.5:7b', 'llama3.1:8b'],
+  purpose: 'coding',
+});
+if (!res.ok) return showError(res.code);
+const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
+```
+
+## 9. 데이터 모델과 에러 코드
+
+DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶어 읽기 전용으로 배포하고, 사용자 데이터는 각자 PC에만 저장한다. 기준 데이터는 앱 업데이트 때 새 값으로 바뀐다.
+
+| DB                    | 위치                                | 테이블                                                                                                                                                                          | 갱신 방법              |
+| --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `seed.db` (읽기 전용) | 앱 리소스 (`process.resourcesPath`) | `models`, `model_variants`, `gpus`, `test_items`                                                                                                                                | 팀이 수정 후 앱 재배포 |
+| `user.db`             | `app.getPath('userData')`           | `hardware_profile`, `recommendations`, `recommendation_candidates`, `test_runs`, `test_results`, `leaderboard_snapshots`, `leaderboard_entries`, `installed_models`, `settings` | 앱이 실행 중 기록      |
+
+**웹 버전 대비 추가·변경**
+
+| 엔티티                  | 필드                                                          | 변경      | 이유                              |
+| ----------------------- | ------------------------------------------------------------- | --------- | --------------------------------- |
+| models                  | `numLayers`, `numKvHeads`, `headDim`                          | 추가      | KV 캐시 계산(F3-4)                |
+| test_items              | `id`, `purpose`, `benchmark`, `question`, `choices`, `answer` | 신규      | 모델 테스트(F1-6)                 |
+| test_runs, test_results | 실행 단위·문항 단위 결과                                      | 신규      | 테스트 결과 조회(F1-7)            |
+| HardwareProfile         | `gpus[]`, `cpuModel`, `os`                                    | 추가      | 정확한 사양 조회                  |
+| HardwareProfile         | `ramIsLowerBound`                                             | 삭제      | 브라우저 8GB 제한이 없음          |
+| HardwareProfile         | `confidence`                                                  | 값 변경   | `detected` / `partial` / `manual` |
+| InstalledModel          | `source`, `sizeGb`, `filePath`, `removedAt`                   | 추가      | 자동 감지(F4-1)                   |
+| ScoreEntry, ScoreChange | `modelId`                                                     | null 허용 | 번들 DB에 없는 리더보드 모델      |
+
+**에러 코드** (`IpcResult.code`)
+
+| 코드                       | 상황                          | 화면 처리                                            |
+| -------------------------- | ----------------------------- | ---------------------------------------------------- |
+| `VALIDATION_ERROR`         | 요청 값 형식 오류             | 개발 중에만 보이는 오류                              |
+| `MODEL_NOT_FOUND`          | 없는 `modelId`                | 목록으로 돌아감                                      |
+| `RECOMMENDATION_NOT_FOUND` | 없는 `recommendationId`       | 다시 추천                                            |
+| `TEST_MODEL_NOT_INSTALLED` | 테스트할 모델이 Ollama에 없음 | 설치(F4-4) 버튼 표시                                 |
+| `TEST_RUN_NOT_FOUND`       | 없는 `runId`                  | 실행 목록 새로고침                                   |
+| `SNAPSHOT_NOT_FOUND`       | 없는 스냅샷 id                | 스냅샷 다시 선택                                     |
+| `INSTALLED_NOT_FOUND`      | 없는 `installedId`            | 목록 새로고침                                        |
+| `HARDWARE_DETECT_FAILED`   | 사양 조회 실패                | GPU 직접 선택 화면                                   |
+| `OLLAMA_UNAVAILABLE`       | Ollama 미실행·미설치          | 설치·실행 안내                                       |
+| `OLLAMA_TIMEOUT`           | Ollama 30초 무응답            | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
+| `NETWORK_UNAVAILABLE`      | 외부 요청 실패                | "오프라인" 표시, 재시도 버튼                         |
+| `UPSTREAM_RATE_LIMITED`    | 외부 API 한도 초과            | 잠시 후 재시도 안내                                  |
+| `DISK_SPACE_INSUFFICIENT`  | 디스크 부족                   | 필요 용량 표시                                       |
+| `INTERNAL_ERROR`           | 그 외                         | 로그 파일 경로 안내                                  |
+
+## 10. 비기능 요구사항
+
+| 항목          | 요구사항                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 보안          | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 렌더러는 `window.fitlm` 외에 Node API를 쓰지 않는다. 외부 URL은 `shell.openExternal`로만 연다 |
+| 개발 도구     | 현재 `main.ts`는 DevTools를 항상 연다. 패키징 빌드(`app.isPackaged`)에서는 열지 않도록 바꾼다                                                                      |
+| 오프라인      | F1-1~F1-7, F3 전체는 네트워크 없이 동작한다(테스트 문항도 번들). 네트워크가 필요한 기능은 F2-1, F4-3, F4-4뿐이다                                                   |
+| 응답성        | 네트워크·Ollama 호출은 모두 비동기로 처리해 Main 프로세스를 막지 않는다. 긴 작업(사양 감지, 테스트, 모델 받기)은 진행률을 보여 준다                                |
+| 동시 실행     | 테스트는 한 번에 하나만 돌린다. 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이므로 모델은 순서대로 실행한다                                            |
+| 네이티브 모듈 | `better-sqlite3`는 Electron용 재빌드가 필요하다. Forge의 `plugin-auto-unpack-natives`는 이미 설치되어 있다                                                         |
+| 크로스 플랫폼 | `nvidia-smi`는 NVIDIA에서만 동작한다. AMD·Intel·Apple Silicon은 `systeminformation` 값만 쓰고, 3개 OS에서 각각 감지 결과를 확인한다                                |
+| 로그          | Main 프로세스 오류는 `userData/logs`에 파일로 남긴다                                                                                                               |
+| 배포          | Electron Forge `make`로 Windows(Squirrel), macOS(ZIP), Linux(deb, rpm)를 만든다                                                                                    |
+
+## 11. 미결 사항
+
+구현 중 아래 항목에 걸리면 임의로 정하지 말고 사람에게 묻는다.
+
+- [ ] 리더보드 데이터 출처 결정 (F2 전체와 F1-6 테스트 문항이 여기에 달림)
+- [ ] 모델 테스트 문항 10개를 어느 벤치마크에서, 어떤 기준으로 고를지
+- [ ] availableGb 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정)
+- [ ] 추천 점수(`score`) 규칙 확정
+- [ ] Ollama 설치 모델의 업데이트 확인 방식 검증 (레지스트리 manifest 비교)
+- [ ] 작업 유형별 모델 자동 전환을 이번 범위에 넣을지
+- [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
