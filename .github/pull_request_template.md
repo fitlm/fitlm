@@ -10,6 +10,7 @@
 
 - [ ] `npm run lint` 통과
 - [ ] `npm run typecheck` 통과
+- [ ] `npm test` 통과
 - [ ] `npm start`로 앱을 띄워 바꾼 기능을 직접 확인
 - [ ] (패키징 설정을 바꾼 경우) `npm run package` 통과
 
