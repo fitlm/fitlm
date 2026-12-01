@@ -147,3 +147,9 @@ vite.config.ts.timestamp-*
 
 # Electron-Forge
 out/
+
+# Electron Forge + Vite build output
+.vite/
+
+# IDE
+.idea/
