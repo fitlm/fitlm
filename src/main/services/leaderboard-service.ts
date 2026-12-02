@@ -1,50 +1,29 @@
-// F2-3 두 스냅샷 비교. DB와 IPC가 아직 없어 저장소는 인자로 주입받는다.
-// 응답 타입은 IPC 연결 시 src/shared/ipc.ts로 옮긴다.
+// F2-2 스냅샷 목록, F2-3 두 스냅샷 비교. 저장소는 인자로 주입받아 DB 없이 테스트한다.
+import type {
+  EntityId,
+  LeaderboardDiffInput,
+  LeaderboardDiffResponse,
+  ScoreChange,
+  ScoreEntry,
+  Snapshot,
+} from '../../shared/ipc';
 
-// 엔티티 ID 타입(integer vs string)은 기능명세 미결 사항이라 둘 다 받는다.
-export type EntityId = number | string;
+export type {
+  EntityId,
+  LeaderboardDiffInput,
+  LeaderboardDiffResponse,
+  ScoreChange,
+  ScoreEntry,
+  Snapshot,
+  SnapshotRef,
+} from '../../shared/ipc';
 
-export type Snapshot = {
-  id: EntityId;
-  source: string;
-  fetchedAt: string;
-  modelCount: number;
-};
-
+// 응답에는 나가지 않는 저장용 항목. 비교 키를 만들 hfRepoId를 함께 갖는다.
 export type LeaderboardEntry = {
   modelId: EntityId | null;
   model: string;
   hfRepoId: string | null;
   score: number;
-};
-
-export type ScoreEntry = {
-  modelId: EntityId | null;
-  model: string;
-  score: number;
-};
-
-export type ScoreChange = {
-  modelId: EntityId | null;
-  model: string;
-  before: number;
-  after: number;
-  delta: number;
-};
-
-export type SnapshotRef = Pick<Snapshot, 'id' | 'fetchedAt'>;
-
-export type LeaderboardDiffResponse = {
-  from: SnapshotRef;
-  to: SnapshotRef;
-  added: ScoreEntry[];
-  removed: ScoreEntry[];
-  changed: ScoreChange[];
-};
-
-export type LeaderboardDiffInput = {
-  from?: EntityId;
-  to?: EntityId;
 };
 
 export type LeaderboardRepository = {
@@ -195,4 +174,12 @@ export async function diffSnapshots(
     to: { id: to.id, fetchedAt: to.fetchedAt },
     ...diffEntries(fromEntries, toEntries),
   };
+}
+
+// F2-2: 저장소가 최신순으로 돌려주지만 순서 보장을 서비스에서도 한 번 더 맞춘다.
+export async function listSnapshots(
+  repo: LeaderboardRepository,
+): Promise<{ items: Snapshot[] }> {
+  const snapshots = await repo.listSnapshots();
+  return { items: [...snapshots].sort(newestFirst) };
 }
