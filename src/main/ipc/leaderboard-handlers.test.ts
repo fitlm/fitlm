@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { UpstreamError } from '../adapters/upstream-error';
 import type {
   LeaderboardEntry,
   LeaderboardRepository,
@@ -121,5 +122,42 @@ describe('leaderboard:diff', () => {
     const res = await createLeaderboardHandlers(null).diff(undefined);
 
     expect(res).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+  });
+});
+
+describe('leaderboard:fetch', () => {
+  it('수집 결과를 그대로 돌려준다', async () => {
+    const handlers = createLeaderboardHandlers(repo(), async () => ({
+      created: false,
+    }));
+
+    await expect(handlers.fetch()).resolves.toEqual({
+      ok: true,
+      data: { created: false },
+    });
+  });
+
+  it.each([
+    [
+      new UpstreamError('NETWORK_UNAVAILABLE', '오프라인'),
+      'NETWORK_UNAVAILABLE',
+    ],
+    [
+      new UpstreamError('UPSTREAM_RATE_LIMITED', '한도'),
+      'UPSTREAM_RATE_LIMITED',
+    ],
+    [new Error('형식 바뀜'), 'INTERNAL_ERROR'],
+  ])('%s → %s', async (error, code) => {
+    const handlers = createLeaderboardHandlers(repo(), async () => {
+      throw error;
+    });
+
+    await expect(handlers.fetch()).resolves.toMatchObject({ ok: false, code });
+  });
+
+  it('DB를 열지 못했으면 INTERNAL_ERROR', async () => {
+    await expect(
+      createLeaderboardHandlers(null, null).fetch(),
+    ).resolves.toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
   });
 });

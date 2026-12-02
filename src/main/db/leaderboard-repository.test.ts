@@ -96,3 +96,70 @@ describe('createLeaderboardRepository', () => {
     });
   });
 });
+
+describe('createLeaderboardRepository 쓰기 (F2-1)', () => {
+  let db: DatabaseSync;
+
+  beforeEach(async () => {
+    db = await openUserDb(IN_MEMORY);
+  });
+
+  const entries = [
+    {
+      modelId: 'gemma-3-12b-it',
+      model: 'Gemma 3 12B IT',
+      hfRepoId: null,
+      score: 1334.4,
+    },
+    { modelId: null, model: 'Unknown', hfRepoId: 'org/unknown', score: 1200 },
+  ];
+
+  it('스냅샷과 항목을 저장하고 목록·항목 조회로 다시 읽을 수 있다', async () => {
+    const repo = createLeaderboardRepository(db);
+
+    const snapshot = repo.saveSnapshot({
+      source: 'lmarena-text-overall',
+      fetchedAt: '2026-12-03T09:00:00.000Z',
+      contentHash: 'h1',
+      entries,
+    });
+
+    expect(snapshot).toEqual({
+      id: 1,
+      source: 'lmarena-text-overall',
+      fetchedAt: '2026-12-03T09:00:00.000Z',
+      modelCount: 2,
+    });
+    await expect(repo.listSnapshots()).resolves.toEqual([snapshot]);
+    await expect(repo.getEntries(1)).resolves.toEqual(entries);
+  });
+
+  it('출처별로 가장 최근 스냅샷의 해시를 돌려준다', () => {
+    const repo = createLeaderboardRepository(db);
+    const save = (source: string, fetchedAt: string, contentHash: string) =>
+      repo.saveSnapshot({ source, fetchedAt, contentHash, entries });
+
+    expect(repo.latestContentHash('a')).toBeNull();
+    save('a', '2026-12-01T00:00:00.000Z', 'old');
+    save('a', '2026-12-02T00:00:00.000Z', 'new');
+    save('b', '2026-12-03T00:00:00.000Z', 'other');
+
+    expect(repo.latestContentHash('a')).toBe('new');
+    expect(repo.latestContentHash('b')).toBe('other');
+  });
+
+  it('항목 저장 중 실패하면 스냅샷도 남기지 않는다', async () => {
+    const repo = createLeaderboardRepository(db);
+
+    expect(() =>
+      repo.saveSnapshot({
+        source: 'a',
+        fetchedAt: '2026-12-03T00:00:00.000Z',
+        contentHash: 'h',
+        // SQLite는 NaN을 NULL로 저장하므로 score NOT NULL 제약으로 두 번째 항목에서 실패한다.
+        entries: [entries[0]!, { ...entries[1]!, score: Number.NaN }],
+      }),
+    ).toThrow();
+    await expect(repo.listSnapshots()).resolves.toEqual([]);
+  });
+});

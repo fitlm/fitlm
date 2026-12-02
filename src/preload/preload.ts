@@ -7,6 +7,7 @@ const api: FitlmApi = {
     openDownload: () => ipcRenderer.invoke(IPC.ollama.openDownload),
   },
   leaderboard: {
+    fetch: () => ipcRenderer.invoke(IPC.leaderboard.fetch),
     listSnapshots: () => ipcRenderer.invoke(IPC.leaderboard.listSnapshots),
     diff: (input) => ipcRenderer.invoke(IPC.leaderboard.diff, input),
   },
