@@ -41,6 +41,7 @@ const REC: RecommendationRecord = {
       usagePct: 40,
       status: 'ok',
       score: 1300,
+      reason: null,
     },
     {
       rank: 1,
@@ -52,9 +53,12 @@ const REC: RecommendationRecord = {
       usagePct: 50,
       status: 'ok',
       score: null,
+      reason: null,
     },
   ],
   createdAt: '2026-12-03T00:00:00.000Z',
+  source: 'rule',
+  summary: null,
 };
 
 const RUN: TestRunRecord = {

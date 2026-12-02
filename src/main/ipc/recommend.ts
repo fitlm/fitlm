@@ -3,14 +3,19 @@ import { BrowserWindow, ipcMain } from 'electron';
 import { createGeminiClient } from '../adapters/gemini';
 import { createOllamaClient } from '../adapters/ollama';
 import { createDecisionRepository } from '../db/decision-repository';
+import { createHardwareProfileReader } from '../db/hardware-profile-repository';
+import { createLeaderboardRepository } from '../db/leaderboard-repository';
 import { createRecommendationRepository } from '../db/recommendation-repository';
 import {
   createSettingsRepository,
   SETTING_KEYS,
 } from '../db/settings-repository';
 import { createTestRunRepository } from '../db/test-run-repository';
+import { loadModels } from '../seed/models';
 import type { GeminiKeyService } from '../services/gemini-key';
+import { latestScoresByModel } from '../services/leaderboard-service';
 import { findLatestModelSummaries } from '../services/model-test-results';
+import { createRecommendation } from '../services/recommend-create';
 import { decideModel } from '../services/recommend-decide';
 import {
   pickExplainModel,
@@ -42,6 +47,8 @@ export function registerRecommendIpc(
     const ollama = createOllamaClient();
     const geminiClient = createGeminiClient();
     const decisions = createDecisionRepository(db);
+    const leaderboard = createLeaderboardRepository(db);
+    const hardwareProfile = createHardwareProfileReader(db);
     const explainer = new RecommendationExplainer({
       getRecommendation: recommendations.getRecommendation,
       findTestEvidence: (tags) => findLatestModelSummaries(testRuns, tags),
@@ -53,6 +60,18 @@ export function registerRecommendIpc(
       generateStream: ollama.generateStream,
     });
     handlers = createRecommendHandlers({
+      create: (request) =>
+        createRecommendation(
+          {
+            models: loadModels(),
+            getLeaderboardScores: () => latestScoresByModel(leaderboard),
+            loadKey: () => gemini?.loadKey() ?? null,
+            generateJson: geminiClient.generateJson,
+            saveRecommendation: recommendations.saveRecommendation,
+          },
+          request,
+        ),
+      getStoredHardware: hardwareProfile.getStoredHardware,
       explainer,
       getRecommendation: recommendations.getRecommendation,
       onChunk: broadcastChunk,
@@ -71,6 +90,9 @@ export function registerRecommendIpc(
     });
   }
 
+  ipcMain.handle(IPC.recommend.create, (_event, raw: unknown) =>
+    handlers.create(raw),
+  );
   ipcMain.handle(IPC.recommend.explain, (_event, raw: unknown) =>
     handlers.explain(raw),
   );

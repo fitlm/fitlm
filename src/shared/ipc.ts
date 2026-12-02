@@ -22,6 +22,7 @@ export const IPC = {
     diff: 'leaderboard:diff',
   },
   recommend: {
+    create: 'recommend:create',
     explain: 'recommend:explain',
     explainChunk: 'recommend:explain:chunk',
     explainCancel: 'recommend:explain:cancel',
@@ -41,8 +42,8 @@ export type RecommendationId = number;
 
 export type ExplanationResponse = {
   recommendationId: RecommendationId;
-  // Ollama가 꺼져 있거나 30초 무응답·취소면 template
-  source: 'ollama' | 'template';
+  // Gemini로 만든 추천이면 저장된 요약(gemini). 규칙 추천이면 Ollama 설명, Ollama가 꺼져 있거나 30초 무응답·취소면 template
+  source: 'gemini' | 'ollama' | 'template';
   explanation: string;
 };
 
@@ -59,6 +60,49 @@ export type FallbackReason =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
+
+// F1-3. 하드웨어 요약. F3-1(HardwareProfile)이 생기면 그 부분 집합이 된다.
+// availableBytes·bandwidthBytesPerSec는 판정(F3-4)에, 나머지는 Gemini 설명 근거에만 쓴다.
+export type HardwareInput = {
+  availableBytes: number;
+  bandwidthBytesPerSec: number | null;
+  memoryType?: 'dedicated' | 'unified' | 'cpu_only';
+  ramBytes?: number;
+  os?: 'win32' | 'darwin' | 'linux';
+  gpus?: { name: string }[];
+};
+
+export type RecommendInput = {
+  purpose: string;
+  language?: string;
+  contextLength?: number;
+  limit?: number;
+  // 생략하면 저장된 하드웨어 프로필(F3-1)을 쓴다.
+  hardware?: HardwareInput;
+};
+
+export type RecommendationCandidate = {
+  modelId: ModelId;
+  model: string;
+  quantization: string;
+  requiredBytes: number;
+  usagePct: number;
+  status: 'ok' | 'tight';
+  languages: string[];
+  // 최신 LMArena 점수. 리더보드에 없으면 null.
+  score: number | null;
+  ollamaTag: string | null;
+  // Gemini가 준 이유. 규칙 추천이면 null.
+  reason: string | null;
+};
+
+export type RecommendationResponse = {
+  recommendationId: RecommendationId;
+  source: 'gemini' | 'rule';
+  fallbackReason: FallbackReason | null;
+  summary: string | null;
+  candidates: RecommendationCandidate[];
+};
 
 // F1-8. 테스트 결과로 쓸 모델 하나를 정한다.
 export type DecisionResponse = {
@@ -242,6 +286,10 @@ export type FitlmApi = {
     ) => Promise<IpcResult<LeaderboardDiffResponse>>;
   };
   recommend: {
+    // F1-3. Gemini가 실행 가능한 후보 중에서 추천한다. 못 쓰면 규칙으로 대체하고 source: rule.
+    create: (
+      input: RecommendInput,
+    ) => Promise<IpcResult<RecommendationResponse>>;
     // 생성이 끝나면 전체 설명을 돌려준다. 생성 중 토큰은 onExplainChunk로 온다.
     // source가 template이면 스트리밍으로 받은 글을 응답의 explanation으로 바꿔 보여 준다.
     explain: (input: {

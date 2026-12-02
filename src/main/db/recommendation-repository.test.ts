@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { IN_MEMORY, openUserDb } from './connection';
 import { createDecisionRepository } from './decision-repository';
+import { createHardwareProfileReader } from './hardware-profile-repository';
 import { createRecommendationRepository } from './recommendation-repository';
 import { createSettingsRepository, SETTING_KEYS } from './settings-repository';
 
@@ -63,9 +64,12 @@ describe('createRecommendationRepository', () => {
           usagePct: 42.5,
           status: 'ok',
           score: 70.5,
+          reason: null,
         },
         expect.objectContaining({ rank: 1, ollamaTag: null, score: null }),
       ],
+      source: 'rule',
+      summary: null,
       createdAt: T,
     });
   });
@@ -145,5 +149,140 @@ describe('createDecisionRepository (F1-8)', () => {
     expect(db.prepare('SELECT source FROM recommendations').get()).toEqual({
       source: 'rule',
     });
+  });
+});
+
+describe('추천 저장 (F1-3)', () => {
+  it('추천·후보를 0002 컬럼까지 저장하고 순위대로 다시 읽는다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    const repo = createRecommendationRepository(db);
+    const candidate = {
+      modelId: 'qwen-7b',
+      model: 'Qwen 7B',
+      quantization: 'Q8_0',
+      requiredBytes: 9_000,
+      usagePct: 54.1,
+      status: 'ok' as const,
+      languages: ['ko'],
+      score: 1300,
+      ollamaTag: 'qwen:7b',
+      reason: '여유 있음',
+    };
+
+    const id = repo.saveRecommendation({
+      purpose: 'coding',
+      language: 'ko',
+      contextLength: 4096,
+      limit: 5,
+      hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
+      source: 'gemini',
+      fallbackReason: null,
+      summary: '요약',
+      candidates: [
+        candidate,
+        {
+          ...candidate,
+          modelId: 'mid-14b',
+          status: 'tight',
+          score: null,
+          reason: null,
+        },
+      ],
+      createdAt: T,
+    });
+
+    expect(repo.getRecommendation(id)).toMatchObject({
+      id,
+      source: 'gemini',
+      summary: '요약',
+      hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
+      candidates: [
+        {
+          rank: 0,
+          modelId: 'qwen-7b',
+          modelName: 'Qwen 7B',
+          reason: '여유 있음',
+        },
+        {
+          rank: 1,
+          modelId: 'mid-14b',
+          status: 'tight',
+          score: null,
+          reason: null,
+        },
+      ],
+    });
+    expect(
+      db
+        .prepare('SELECT fallback_reason, limit_count FROM recommendations')
+        .get(),
+    ).toEqual({ fallback_reason: null, limit_count: 5 });
+  });
+
+  it('후보 저장 중 실패하면 추천 행도 남기지 않는다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    const repo = createRecommendationRepository(db);
+
+    expect(() =>
+      repo.saveRecommendation({
+        purpose: 'coding',
+        language: null,
+        contextLength: 4096,
+        limit: 5,
+        hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
+        source: 'rule',
+        fallbackReason: 'NO_KEY',
+        summary: null,
+        candidates: [
+          {
+            modelId: 'm',
+            model: 'M',
+            quantization: 'Q4',
+            requiredBytes: 1,
+            usagePct: 1,
+            // CHECK 제약(ok·tight)에 걸린다
+            status: 'no' as unknown as 'ok',
+            languages: [],
+            score: null,
+            ollamaTag: null,
+            reason: null,
+          },
+        ],
+        createdAt: T,
+      }),
+    ).toThrow(/CHECK/);
+    expect(
+      db.prepare('SELECT count(*) AS n FROM recommendations').get(),
+    ).toEqual({
+      n: 0,
+    });
+  });
+});
+
+describe('createHardwareProfileReader (F1-3)', () => {
+  it('프로필이 없으면 null, 있으면 요약을 돌려주고 수동 보정이 우선한다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    const reader = createHardwareProfileReader(db);
+    expect(reader.getStoredHardware()).toBeNull();
+
+    db.prepare(
+      `INSERT INTO hardware_profile
+         (id, gpus_json, memory_type, available_bytes, bandwidth_bytes_per_sec,
+          ram_bytes, cpu_cores, cpu_model, os, confidence, detected_at)
+       VALUES (1, ?, 'unified', 12, 273, 16, 12, 'M4 Pro', 'darwin', 'detected', ?)`,
+    ).run(JSON.stringify([{ name: 'Apple M4 Pro', vramBytes: null }]), T);
+    expect(reader.getStoredHardware()).toEqual({
+      availableBytes: 12,
+      bandwidthBytesPerSec: 273,
+      memoryType: 'unified',
+      ramBytes: 16,
+      os: 'darwin',
+      gpus: [{ name: 'Apple M4 Pro' }],
+    });
+
+    db.prepare(
+      'UPDATE hardware_profile SET override_available_bytes = 10',
+    ).run();
+    expect(reader.getStoredHardware()?.availableBytes).toBe(10);
   });
 });

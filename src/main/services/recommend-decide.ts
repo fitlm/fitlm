@@ -10,6 +10,7 @@ import type {
   TestModelSummary,
   TestRunId,
 } from '../../shared/ipc';
+import { summarizeHardwareForGemini } from './gemini-payload';
 import { summarizeModels } from './model-test-metrics';
 import type { TestRunRecord } from './model-test-results';
 import { normalizeOllamaTag } from './model-test-runner';
@@ -84,36 +85,17 @@ export function ruleReason(top: TestModelSummary): string {
   return `정답률 ${top.accuracyPct}%(${top.correct}/${top.total})로 가장 높고${speed}입니다.`;
 }
 
-// 보내는 정보는 기능명세 5장 목록으로 제한한다. CPU 모델명·경로·문항/응답 원문은 넣지 않는다.
-const HardwareSummarySchema = z.object({
-  availableBytes: z.number().optional(),
-  memoryType: z.string().optional(),
-  ramBytes: z.number().optional(),
-  os: z.string().optional(),
-  gpus: z.array(z.object({ name: z.string() })).optional(),
-});
-
 export function buildDecisionInput(
   rec: RecommendationRecord,
   summaries: TestModelSummary[],
 ): string {
-  const hw = HardwareSummarySchema.safeParse(rec.hardware);
-  const hardware = hw.success
-    ? {
-        availableBytes: hw.data.availableBytes ?? null,
-        memoryType: hw.data.memoryType ?? null,
-        ramBytes: hw.data.ramBytes ?? null,
-        os: hw.data.os ?? null,
-        gpus: hw.data.gpus?.map((g) => g.name) ?? [],
-      }
-    : null;
   return JSON.stringify({
     request: {
       purpose: rec.purpose,
       language: rec.language,
       contextLength: rec.contextLength,
     },
-    hardware,
+    hardware: summarizeHardwareForGemini(rec.hardware),
     candidates: rec.candidates.map((c) => ({
       modelId: c.modelId,
       name: c.modelName,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   diffEntries,
   diffSnapshots,
+  latestScoresByModel,
   listSnapshots,
   entryKey,
   resolveSnapshotPair,
@@ -256,5 +257,32 @@ describe('listSnapshots', () => {
     });
 
     expect(items).toEqual([S3, S2, S1]);
+  });
+});
+
+describe('latestScoresByModel', () => {
+  it('가장 최근 스냅샷에서 매칭된 모델의 점수만 모으고 중복은 높은 점수', async () => {
+    const scores = await latestScoresByModel({
+      listSnapshots: async () => [S1, S3, S2],
+      getEntries: async (id) =>
+        id === S3.id
+          ? [
+              entry('A', 1300, { modelId: 'a' }),
+              entry('A dup', 1310, { modelId: 'a' }),
+              entry('Unmatched', 1500),
+            ]
+          : [entry('Old', 9999, { modelId: 'old' })],
+    });
+
+    expect([...scores]).toEqual([['a', 1310]]);
+  });
+
+  it('스냅샷이 없으면 빈 맵', async () => {
+    const scores = await latestScoresByModel({
+      listSnapshots: async () => [],
+      getEntries: async () => [],
+    });
+
+    expect(scores.size).toBe(0);
   });
 });

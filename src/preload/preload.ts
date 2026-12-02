@@ -26,6 +26,7 @@ const api: FitlmApi = {
     diff: (input) => ipcRenderer.invoke(IPC.leaderboard.diff, input),
   },
   recommend: {
+    create: (input) => ipcRenderer.invoke(IPC.recommend.create, input),
     explain: (input) => ipcRenderer.invoke(IPC.recommend.explain, input),
     cancelExplain: (input) =>
       ipcRenderer.invoke(IPC.recommend.explainCancel, input),

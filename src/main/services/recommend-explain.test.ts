@@ -34,6 +34,7 @@ const REC: RecommendationRecord = {
       usagePct: 25,
       status: 'ok',
       score: 71.5,
+      reason: null,
     },
     {
       rank: 1,
@@ -45,8 +46,11 @@ const REC: RecommendationRecord = {
       usagePct: 91.7,
       status: 'tight',
       score: null,
+      reason: null,
     },
   ],
+  source: 'rule',
+  summary: null,
   createdAt: '2026-12-03T00:00:00.000Z',
 };
 
@@ -300,5 +304,47 @@ describe('RecommendationExplainer', () => {
       explanation: '새 설명',
     });
     expect(explainer.cancel(3)).toBe(false);
+  });
+});
+
+describe('RecommendationExplainer · Gemini 추천 (F1-4)', () => {
+  it('Gemini로 만든 추천이면 Ollama를 부르지 않고 저장된 요약을 돌려준다', async () => {
+    let called = false;
+    const chunks: unknown[] = [];
+    const explainer = new RecommendationExplainer({
+      getRecommendation: () => ({
+        ...REC,
+        source: 'gemini',
+        summary: 'Gemini 요약',
+      }),
+      findTestEvidence: () => [],
+      resolveModel: async () => {
+        called = true;
+        return 'm';
+      },
+      generateStream: async () => ({ response: 'x' }),
+    });
+
+    await expect(explainer.explain(3, (c) => chunks.push(c))).resolves.toEqual({
+      recommendationId: 3,
+      source: 'gemini',
+      explanation: 'Gemini 요약',
+    });
+    expect(called).toBe(false);
+    expect(chunks).toEqual([]);
+  });
+
+  it('Gemini 추천이라도 요약이 없으면 기존처럼 Ollama로 설명한다', async () => {
+    const explainer = new RecommendationExplainer({
+      getRecommendation: () => ({ ...REC, source: 'gemini', summary: null }),
+      findTestEvidence: () => [],
+      resolveModel: async () => 'm',
+      generateStream: async () => ({ response: '로컬 설명' }),
+    });
+
+    await expect(explainer.explain(3, () => {})).resolves.toMatchObject({
+      source: 'ollama',
+      explanation: '로컬 설명',
+    });
   });
 });

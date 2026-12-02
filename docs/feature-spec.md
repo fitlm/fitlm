@@ -197,9 +197,10 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 
 ### F1-3 Gemini 후보 추천 (규칙 기반 대체)
 
-- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096), `limit`(기본 5), `hardware`(생략하면 저장된 프로필)
+- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
+- **저장된 프로필이 없을 때**: `hardware`를 생략했는데 F3-1이 저장한 프로필이 없으면 `VALIDATION_ERROR`("hardware를 함께 보내야 합니다"). 수동 보정(F3-3)이 있으면 `availableBytes`는 보정 값을 쓴다.
 - **처리 순서**
-  1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞는 모델만 남긴다. Gemini가 기준 데이터 밖의 모델을 고르지 못하게 하기 위해서다(Ollama 태그·메모리 판정이 없는 모델 차단).
+  1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞고 `maxContext`가 요청 `contextLength` 이상인 모델만 남긴다. Gemini가 기준 데이터 밖의 모델을 고르지 못하게 하기 위해서다(Ollama 태그·메모리 판정이 없는 모델 차단).
   2. [앱] 모델별로 양자화마다 F3-4 판정을 돌리고, `ok`·`tight` 중 파일이 가장 큰(품질이 가장 높은) 양자화 하나를 고른다. `ok`가 있으면 `ok`를 우선한다. `no`뿐인 모델은 뺀다.
   3. [Gemini] 남은 후보 전체와 내 PC 요약을 보내 `limit`개 이하의 추천 순위와 후보별 이유, 전체 요약을 받는다.
   4. [대체] Gemini를 쓰지 못하면 규칙으로 정렬해 `limit`개를 고른다.

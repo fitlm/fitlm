@@ -21,6 +21,8 @@ const REC: RecommendationRecord = {
   hardware: {},
   candidates: [],
   createdAt: '2026-12-03T00:00:00.000Z',
+  source: 'rule',
+  summary: null,
 };
 
 function deps(
@@ -39,6 +41,15 @@ function deps(
     },
     getRecommendation: (id) => (id === 3 ? REC : null),
     onChunk: (chunk) => chunks.push(chunk),
+    create: async (request) => ({
+      recommendationId: 11,
+      source: 'rule',
+      fallbackReason: 'NO_KEY',
+      summary: null,
+      candidates: [],
+      echoed: request,
+    }),
+    getStoredHardware: () => null,
     decide: async ({ recommendationId, runId }) => ({
       recommendationId,
       runId,
@@ -215,5 +226,95 @@ describe('recommend:decide', () => {
     await expect(
       createRecommendHandlers(null).decide({ recommendationId: 3, runId: 7 }),
     ).resolves.toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+  });
+});
+
+describe('recommend:create', () => {
+  const HW = { availableBytes: 16_000_000_000, bandwidthBytesPerSec: null };
+
+  it('기본값(문맥 4096, 5개)을 채워 서비스에 넘긴다', async () => {
+    const res = await createRecommendHandlers(deps()).create({
+      purpose: ' coding ',
+      hardware: HW,
+    });
+
+    expect(res).toMatchObject({
+      ok: true,
+      data: {
+        recommendationId: 11,
+        echoed: {
+          purpose: 'coding',
+          language: null,
+          contextLength: 4096,
+          limit: 5,
+          hardware: HW,
+        },
+      },
+    });
+  });
+
+  it('hardware를 생략하면 저장된 프로필을 쓴다', async () => {
+    const stored = {
+      availableBytes: 8,
+      bandwidthBytesPerSec: 1,
+      os: 'darwin' as const,
+    };
+    const res = await createRecommendHandlers({
+      ...deps(),
+      getStoredHardware: () => stored,
+    }).create({ purpose: 'coding' });
+
+    expect(res).toMatchObject({
+      ok: true,
+      data: { echoed: { hardware: stored } },
+    });
+  });
+
+  it('hardware도 저장된 프로필도 없으면 VALIDATION_ERROR로 안내한다', async () => {
+    const res = await createRecommendHandlers(deps()).create({
+      purpose: 'coding',
+    });
+
+    expect(res).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('hardware'),
+    });
+  });
+
+  it.each([
+    [undefined],
+    [{}],
+    [{ purpose: '' }],
+    [{ purpose: 'c', contextLength: 0 }],
+    [{ purpose: 'c', limit: 21 }],
+    [
+      {
+        purpose: 'c',
+        hardware: { availableBytes: 0, bandwidthBytesPerSec: null },
+      },
+    ],
+    [{ purpose: 'c', hardware: { availableBytes: 1 } }],
+    [{ purpose: 'c', hardware: { ...HW, cpuModel: 'secret' } }],
+    [{ purpose: 'c', extra: 1 }],
+  ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
+    await expect(
+      createRecommendHandlers(deps()).create(raw),
+    ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+  });
+
+  it('서비스 예외와 DB 없음은 INTERNAL_ERROR', async () => {
+    const broken = createRecommendHandlers({
+      ...deps(),
+      create: async () => {
+        throw new RangeError('기준 데이터 오류');
+      },
+    });
+
+    for (const handlers of [broken, createRecommendHandlers(null)]) {
+      await expect(
+        handlers.create({ purpose: 'coding', hardware: HW }),
+      ).resolves.toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+    }
   });
 });
