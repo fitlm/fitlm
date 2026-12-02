@@ -2,6 +2,11 @@
 import { z } from 'zod';
 import { log } from '../logger';
 import {
+  DEFAULT_CONTEXT_LENGTH,
+  DEFAULT_LIMIT,
+  type RecommendRequest,
+} from '../services/recommend-create';
+import {
   DecisionRunNotFoundError,
   DecisionRunNotReadyError,
 } from '../services/recommend-decide';
@@ -12,6 +17,8 @@ import {
 } from '../services/recommend-explain';
 import type {
   DecisionResponse,
+  HardwareInput,
+  RecommendationResponse,
   ExplanationChunk,
   ExplanationResponse,
   IpcResult,
@@ -24,12 +31,33 @@ const RecommendationIdInputSchema = z.strictObject({
   recommendationId: z.number().int().positive(),
 });
 
+const HardwareInputSchema = z.strictObject({
+  availableBytes: z.number().int().positive(),
+  bandwidthBytesPerSec: z.number().int().positive().nullable(),
+  memoryType: z.enum(['dedicated', 'unified', 'cpu_only']).optional(),
+  ramBytes: z.number().int().positive().optional(),
+  os: z.enum(['win32', 'darwin', 'linux']).optional(),
+  gpus: z.array(z.strictObject({ name: z.string().min(1) })).optional(),
+});
+
+export const RecommendInputSchema = z.strictObject({
+  purpose: z.string().trim().min(1),
+  language: z.string().trim().min(1).optional(),
+  // 1M 토큰을 넘는 문맥은 지원하는 기준 데이터 모델이 없다.
+  contextLength: z.number().int().min(1).max(1_048_576).optional(),
+  limit: z.number().int().min(1).max(20).optional(),
+  hardware: HardwareInputSchema.optional(),
+});
+
 const DecideInputSchema = z.strictObject({
   recommendationId: z.number().int().positive(),
   runId: z.number().int().positive(),
 });
 
 export type RecommendHandlerDeps = {
+  create: (request: RecommendRequest) => Promise<RecommendationResponse>;
+  // F3-1이 저장한 프로필. 아직 없으면 null.
+  getStoredHardware: () => HardwareInput | null;
   explainer: Pick<RecommendationExplainer, 'explain' | 'cancel'>;
   getRecommendation: (id: RecommendationId) => RecommendationRecord | null;
   onChunk: (chunk: ExplanationChunk) => void;
@@ -43,6 +71,37 @@ const DB_UNAVAILABLE_MESSAGE = '데이터베이스를 열지 못했습니다';
 
 export function createRecommendHandlers(deps: RecommendHandlerDeps | null) {
   return {
+    async create(raw: unknown): Promise<IpcResult<RecommendationResponse>> {
+      const input = RecommendInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (!deps) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      try {
+        const hardware = input.data.hardware ?? deps.getStoredHardware();
+        if (!hardware) {
+          // F3-1(사양 감지)이 아직 프로필을 저장하지 않았으면 입력으로 받아야 한다.
+          return fail(
+            'VALIDATION_ERROR',
+            '저장된 하드웨어 프로필이 없어 hardware를 함께 보내야 합니다',
+          );
+        }
+        // Gemini 실패는 서비스가 규칙으로 대체하므로 여기까지 오는 것은 데이터·저장 문제다.
+        return ok(
+          await deps.create({
+            purpose: input.data.purpose,
+            language: input.data.language ?? null,
+            contextLength: input.data.contextLength ?? DEFAULT_CONTEXT_LENGTH,
+            limit: input.data.limit ?? DEFAULT_LIMIT,
+            hardware,
+          }),
+        );
+      } catch (e) {
+        log.error('추천 생성 실패', e);
+        return fail('INTERNAL_ERROR', '추천을 만들지 못했습니다');
+      }
+    },
+
     async explain(raw: unknown): Promise<IpcResult<ExplanationResponse>> {
       const input = RecommendationIdInputSchema.safeParse(raw);
       if (!input.success) {
