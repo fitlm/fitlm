@@ -39,14 +39,14 @@
 
 - `{scope}`는 선택이며, 바뀐 영역 하나를 씁니다.
 
-| scope      | 대상                                                     |
-| ---------- | -------------------------------------------------------- |
-| `main`     | `src/main/` 중 아래에 해당하지 않는 것 (창, 앱 생명주기) |
-| `ipc`      | `src/shared/ipc.ts`, `src/main/ipc/`, `src/preload/`     |
-| `db`       | `src/main/db/`, `seed.db`, 마이그레이션                  |
-| `ollama`   | Ollama 어댑터                                            |
-| `renderer` | `src/renderer/`                                          |
-| `build`    | `forge.config.mts`, `vite.*.config.mts`, 패키징          |
+| scope      | 대상                                                       |
+| ---------- | ---------------------------------------------------------- |
+| `main`     | `src/main/` 중 아래에 해당하지 않는 것 (창, 앱 생명주기)   |
+| `ipc`      | `src/shared/ipc.ts`, `src/main/ipc/`, `src/preload/`       |
+| `db`       | `src/main/db/`, 마이그레이션, `src/main/seed/` 기준 데이터 |
+| `ollama`   | Ollama 어댑터                                              |
+| `renderer` | `src/renderer/`                                            |
+| `build`    | `forge.config.mts`, `vite.*.config.mts`, 패키징            |
 
 - 설명은 **한국어**, 50자 이내, 끝에 마침표 없음
 - 예시: `feat(ipc): IpcResult 타입 추가`, `fix(ollama): 추천 설명 30초 타임아웃 처리`

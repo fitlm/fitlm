@@ -12,16 +12,18 @@
 
 FitLLM은 Electron 데스크탑 앱입니다. 별도 백엔드 서버가 없고 **Main 프로세스가 백엔드 역할**을 합니다.
 
-| 경로                 | 프로세스 | 역할                                                                              |
-| -------------------- | -------- | --------------------------------------------------------------------------------- |
-| `src/shared/`        | 공통     | IPC 채널 이름, 요청·응답 타입, `IpcResult<T>`. **런타임 코드 없이 타입과 상수만** |
-| `src/preload/`       | Preload  | `contextBridge`로 `window.fitlm` 노출. 로직 없음                                  |
-| `src/main/main.ts`   | Main     | 앱 생명주기, 창 생성, IPC 핸들러 등록                                             |
-| `src/main/ipc/`      | Main     | 도메인별 `ipcMain.handle` (검증 → 서비스 호출 → `IpcResult` 변환)                 |
-| `src/main/services/` | Main     | 비즈니스 로직: hardware, recommend, test, leaderboard, installed                  |
-| `src/main/adapters/` | Main     | 외부 연동: Ollama, Hugging Face Hub, 리더보드 출처, 사양 조회                     |
-| `src/main/db/`       | Main     | `seed.db`(읽기 전용)·`user.db` 연결, 마이그레이션                                 |
-| `src/renderer/`      | Renderer | React 19 화면                                                                     |
+| 경로                 | 프로세스  | 역할                                                                              |
+| -------------------- | --------- | --------------------------------------------------------------------------------- |
+| `src/shared/`        | 공통      | IPC 채널 이름, 요청·응답 타입, `IpcResult<T>`. **런타임 코드 없이 타입과 상수만** |
+| `src/preload/`       | Preload   | `contextBridge`로 `window.fitlm` 노출. 로직 없음                                  |
+| `src/main/main.ts`   | Main      | 앱 생명주기, 창 생성, IPC 핸들러 등록                                             |
+| `src/main/ipc/`      | Main      | 도메인별 `ipcMain.handle` (검증 → 서비스 호출 → `IpcResult` 변환)                 |
+| `src/main/services/` | Main      | 비즈니스 로직: hardware, recommend, test, leaderboard, installed                  |
+| `src/main/adapters/` | Main      | 외부 연동: Ollama, Hugging Face Hub, 리더보드 출처, 사양 조회                     |
+| `src/main/db/`       | Main      | `user.db`(SQLite) 연결, 마이그레이션, 저장소(repository)                          |
+| `src/main/seed/`     | Main      | 기준 데이터 JSON과 로더·zod 검증. 앱에서 쓰지 않음                                |
+| `scripts/`           | 개발 도구 | 기준 데이터 생성 스크립트(`npm run seed:models`). 앱 번들에 들어가지 않음         |
+| `src/renderer/`      | Renderer  | React 19 화면                                                                     |
 
 ### 의존 방향
 
@@ -112,8 +114,16 @@ ipcMain.handle(
 ## 7. DB
 
 - SQLite는 Node 내장 `node:sqlite`를 씁니다.
-- `seed.db`는 읽기 전용(`readOnly: true`)으로 엽니다. 앱 코드에서 쓰지 않습니다. 내용을 바꾸려면 시드 스크립트를 고치고 다시 생성합니다.
-- `user.db` 스키마 변경은 마이그레이션 파일을 추가합니다. 기존 마이그레이션 파일은 고치지 않습니다.
+- 저장소는 두 가지입니다. 설계는 [`docs/db-schema.md`](db-schema.md)를 따릅니다.
+  - **기준 데이터**(모델·GPU·테스트 문항): `src/main/seed/*.json`. 앱은 읽기만 하고 쓰지 않습니다. 로딩 시 zod로 검증하고, 형식은 `src/main/seed/*.test.ts`가 검사합니다.
+  - **사용자 데이터**: SQLite `user.db`.
+- `models.json`은 손으로 고치지 않고 `scripts/seed-models.source.json`을 고친 뒤 `npm run seed:models`로 다시 만듭니다.
+- ID: 기준 데이터는 문자열 slug(kebab-case, 한 번 배포하면 바꾸지 않음), 사용자 기록은 정수 자동 증가입니다.
+- `user.db` 스키마 변경은 `src/main/db/migrations/NNNN-설명.ts`(SQL 문자열)를 추가하고 `migrations/index.ts`에 순서대로 등록합니다. 버전은 `PRAGMA user_version`이고, 마이그레이션 하나는 트랜잭션 하나입니다.
+- 이미 머지된 마이그레이션 파일은 고치지 않습니다. 팀원 PC에 이미 적용됐기 때문입니다. 고칠 것이 있으면 새 마이그레이션을 추가합니다.
+- 앱이 아는 버전보다 높은 `user.db`는 열지 않습니다(`UserDbTooNewError`). 새 마이그레이션이 있는 브랜치를 실행한 뒤 이전 브랜치로 돌아가면 개발용 `userData/user.db`를 지워야 합니다.
+- 행 값은 `src/main/db/rows.ts`의 `readString` 등으로 읽고 `as`로 단언하지 않습니다. 컬럼은 snake_case, 서비스·IPC 타입은 camelCase이며 변환은 `db/`에서 끝냅니다.
+- 행이 많은 쓰기는 `withTransaction`으로 묶습니다(`node:sqlite`는 동기 API라 Main 점유를 줄이기 위해).
 - SQL은 항상 파라미터 바인딩을 씁니다. 문자열로 값을 이어 붙이지 않습니다.
 - DB 파일 경로는 `app.getPath('userData')` 기준입니다. 하드코딩하지 않습니다.
 
@@ -156,4 +166,4 @@ npm test
 - 테스트나 검사를 통과시키려고 검사 자체를 지우거나 약하게 바꾸기
 - 기능명세에 없는 채널·에러 코드·DB 테이블을 말없이 추가하기
 - 요청과 무관한 리팩터링, 포맷 변경, 파일 이동
-- 비밀 값(API 키, 토큰)을 코드나 `seed.db`에 넣기
+- 비밀 값(API 키, 토큰)을 코드나 기준 데이터(`src/main/seed/`)에 넣기. 사용자 키는 `safeStorage`로 암호화해 `user.db`에만 둡니다
