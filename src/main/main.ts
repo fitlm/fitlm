@@ -64,12 +64,12 @@ app.whenReady().then(async () => {
   });
   // DB를 쓰는 IPC 핸들러가 창보다 먼저 준비되도록 창을 만들기 전에 연다.
   await initUserDb();
-  registerGeminiIpc(userDb);
+  const gemini = registerGeminiIpc(userDb);
   registerModelsIpc();
   registerOllamaIpc();
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb);
-  registerRecommendIpc(userDb);
+  registerRecommendIpc(userDb, gemini);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

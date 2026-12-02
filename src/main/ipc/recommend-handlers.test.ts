@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DecisionRunNotFoundError,
+  DecisionRunNotReadyError,
+} from '../services/recommend-decide';
+import {
   RecommendationNotFoundError,
   type RecommendationRecord,
 } from '../services/recommend-explain';
@@ -35,6 +39,15 @@ function deps(
     },
     getRecommendation: (id) => (id === 3 ? REC : null),
     onChunk: (chunk) => chunks.push(chunk),
+    decide: async ({ recommendationId, runId }) => ({
+      recommendationId,
+      runId,
+      source: 'rule',
+      fallbackReason: 'NO_KEY',
+      chosen: { ollamaTag: 'a:7b', modelId: null },
+      reason: '정답률이 가장 높음',
+      ranking: [{ ollamaTag: 'a:7b', reason: null }],
+    }),
   };
 }
 
@@ -129,5 +142,78 @@ describe('recommend:explain:cancel', () => {
     await expect(
       createRecommendHandlers(deps()).cancel({ recommendationId: -1 }),
     ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+  });
+});
+
+describe('recommend:decide', () => {
+  it('결정 결과를 돌려준다', async () => {
+    await expect(
+      createRecommendHandlers(deps()).decide({ recommendationId: 3, runId: 7 }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: {
+        recommendationId: 3,
+        runId: 7,
+        source: 'rule',
+        fallbackReason: 'NO_KEY',
+      },
+    });
+  });
+
+  it.each([
+    [undefined],
+    [{ recommendationId: 3 }],
+    [{ recommendationId: 3, runId: 0 }],
+    [{ recommendationId: '3', runId: 7 }],
+    [{ recommendationId: 3, runId: 7, x: 1 }],
+  ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
+    await expect(
+      createRecommendHandlers(deps()).decide(raw),
+    ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+  });
+
+  it.each([
+    [new RecommendationNotFoundError(9), 'RECOMMENDATION_NOT_FOUND'],
+    [new DecisionRunNotFoundError(9), 'TEST_RUN_NOT_FOUND'],
+    [
+      new DecisionRunNotReadyError({
+        runId: 7,
+        purpose: 'g',
+        modelTags: ['a'],
+        status: 'running',
+        startedAt: '',
+        finishedAt: null,
+      }),
+      'TEST_RUN_IN_PROGRESS',
+    ],
+    [
+      new DecisionRunNotReadyError({
+        runId: 7,
+        purpose: 'g',
+        modelTags: ['a'],
+        status: 'cancelled',
+        startedAt: '',
+        finishedAt: null,
+      }),
+      'VALIDATION_ERROR',
+    ],
+    [new Error('버그'), 'INTERNAL_ERROR'],
+  ])('%s → %s', async (error, code) => {
+    const handlers = createRecommendHandlers({
+      ...deps(),
+      decide: async () => {
+        throw error;
+      },
+    });
+
+    await expect(
+      handlers.decide({ recommendationId: 3, runId: 7 }),
+    ).resolves.toMatchObject({ ok: false, code });
+  });
+
+  it('DB를 열지 못했으면 INTERNAL_ERROR', async () => {
+    await expect(
+      createRecommendHandlers(null).decide({ recommendationId: 3, runId: 7 }),
+    ).resolves.toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
   });
 });
