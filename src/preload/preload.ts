@@ -7,6 +7,10 @@ import {
 } from '../shared/ipc';
 
 const api: FitlmApi = {
+  models: {
+    list: (input) => ipcRenderer.invoke(IPC.models.list, input),
+    get: (input) => ipcRenderer.invoke(IPC.models.get, input),
+  },
   ollama: {
     status: () => ipcRenderer.invoke(IPC.ollama.status),
     openDownload: () => ipcRenderer.invoke(IPC.ollama.openDownload),
