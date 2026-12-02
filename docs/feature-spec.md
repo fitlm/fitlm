@@ -45,7 +45,7 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
               ↓ 로컬 자원과 네트워크는 Main만 접근
  seed.db      user.db       Ollama            OS 사양              외부 API
  (읽기 전용,   (userData,    (localhost:11434)  (systeminformation,  (Hugging Face Hub,
-  번들)        기록·결과)                       nvidia-smi)          리더보드 출처 미정)
+  번들)        기록·결과)                       nvidia-smi)          LMArena 리더보드)
 ```
 
 **폴더 구조**
@@ -226,14 +226,25 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 
 ## 6. 기능 2 · 리더보드 변경 관리
 
-앱이 외부 리더보드를 직접 받아 로컬 DB에 스냅샷으로 쌓고, 두 시점을 비교한다. **데이터 출처는 아직 정해지지 않았다.** 예로 들던 Hugging Face Open LLM Leaderboard는 운영이 종료(아카이브)되어 다른 출처가 필요하다.
+앱이 외부 리더보드를 직접 받아 로컬 DB에 스냅샷으로 쌓고, 두 시점을 비교한다.
+
+**데이터 출처: LMArena** (2026-12-03 결정)
+
+- Hugging Face 데이터셋 [`lmarena-ai/leaderboard-dataset`](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset)의 `text` 설정, `latest` 분할, `category = 'overall'` 행. 점수는 사용자 투표 기반 Elo(`rating`)다.
+- Hugging Face datasets-server의 공식 JSON API(`/filter`)로 100행씩 받는다(현재 약 430행, 5회 요청). HTML 파싱을 하지 않는다.
+- 로컬에서 실행할 수 없는 독점 모델(`license`가 `Proprietary`)과 라이선스가 없는 행은 저장하지 않는다.
+- 라이선스는 CC-BY-4.0이므로 리더보드 화면에 출처(LMArena, 데이터셋 링크)를 표시한다.
+- 검토했지만 쓰지 않은 출처: Open LLM Leaderboard(2025-03 이후 갱신 중단), Ollama 라이브러리(벤치마크 점수 없이 다운로드 수만 있고 공개 API 없음).
 
 ### F2-1 스냅샷 수집
 
 - **트리거**: 리더보드 화면의 "새로 받기" 버튼. 앱 시작 시 마지막 스냅샷이 24시간보다 오래되었으면 백그라운드로 한 번 수집한다(제안).
-- **처리**: 출처별 어댑터(`LeaderboardSource` 인터페이스)로 받아 `{ 모델명, hfRepoId, 점수 }` 배열로 정규화한다. 출처를 바꿔도 어댑터만 교체하면 된다.
-- **모델 매칭**: `hfRepoId`로 번들 DB 모델과 연결한다. 매칭되지 않는 항목은 `modelId: null`로 이름만 저장한다.
-- **중복 방지**: 받은 데이터의 해시가 직전 스냅샷과 같으면 새로 만들지 않고 `{ created: false }`를 돌려준다.
+- **처리**: 출처별 어댑터(`LeaderboardSource` 인터페이스)로 받아 `{ 모델명, hfRepoId, 점수 }` 배열로 정규화한다. 출처를 바꿔도 어댑터만 교체하면 된다. 받는 데 수십 초가 걸릴 수 있으므로 화면은 진행 중 상태를 보여 준다.
+- **모델 매칭**: `hfRepoId`가 있으면 그것으로, 없으면 기준 데이터 모델의 `arenaNames`(리더보드 표시 이름, 대소문자·공백 무시)로 연결한다. LMArena는 `hfRepoId`를 주지 않으므로 이름 매칭을 쓴다. 매칭되지 않는 항목은 `modelId: null`로 이름만 저장한다.
+- **중복 방지**: 받은 데이터의 해시(순서와 무관한 SHA-256)가 같은 출처의 직전 스냅샷과 같으면 새로 만들지 않고 `{ created: false }`를 돌려준다.
+- **빈 응답**: 출처가 빈 목록을 주면 "모든 모델이 사라짐"으로 기록되지 않도록 저장하지 않고 `INTERNAL_ERROR`로 끝낸다.
+- **동시 요청**: 수집 중에 다시 요청하면 새로 받지 않고 진행 중인 결과를 함께 돌려준다.
+- **오류**: 연결 실패·타임아웃(페이지당 30초)·HTTP 오류는 `NETWORK_UNAVAILABLE`, HTTP 429는 `UPSTREAM_RATE_LIMITED`, 응답 형식이 바뀌면 일부만 저장하지 않고 `INTERNAL_ERROR`.
 - **출력**: 생성된 `Snapshot`(`id`, `source`, `fetchedAt`, `modelCount`) 또는 `{ created: false }`
 
 ### F2-2 스냅샷 목록
@@ -401,7 +412,7 @@ DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶�
 
 구현 중 아래 항목에 걸리면 임의로 정하지 말고 사람에게 묻는다.
 
-- [ ] 리더보드 데이터 출처 결정 (F2 전체와 F1-6 테스트 문항이 여기에 달림)
+- [x] 리더보드 데이터 출처 결정 → LMArena (6장). LMArena는 투표 기반이라 벤치마크 문항이 없으므로 F1-6 테스트 문항 출처는 아래 항목에서 따로 정한다
 - [ ] 모델 테스트 문항 10개를 어느 벤치마크에서, 어떤 기준으로 고를지
 - [ ] availableBytes 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정)
 - [ ] 추천 점수(`score`) 규칙 확정

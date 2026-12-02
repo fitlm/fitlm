@@ -67,6 +67,8 @@
     "numLayers": 28,
     "numKvHeads": 4,
     "headDim": 128,
+    // 선택: LMArena 리더보드 표시 이름. LMArena는 hfRepoId를 주지 않아 이 이름으로 매칭한다(F2-1)
+    "arenaNames": ["Qwen2.5-7B-Instruct"],
     "variants": [
       {
         "quantization": "Q4_K_M",
