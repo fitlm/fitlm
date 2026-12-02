@@ -207,14 +207,20 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 - 실행 단위(`runId`)로 모델별 정답률, 평균 응답 시간, 평균 토큰/초를 돌려준다. 문항별 정답 여부와 모델 응답 원문도 함께 본다.
 - 같은 실행에 모델이 2개면 나란히 비교한다. 지난 실행은 `test:listRuns`로 최신순 조회한다.
 
-| 출력 필드 (`TestRunResult`) | 타입                                        | 설명                                                                                     |
-| --------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `runId`                     | integer                                     |                                                                                          |
-| `purpose`                   | string                                      |                                                                                          |
-| `status`                    | `running` / `done` / `cancelled` / `failed` |                                                                                          |
-| `models`                    | TestModelSummary[]                          | 모델별 `ollamaTag`, `correct`, `total`, `accuracyPct`, `avgLatencyMs`, `avgTokensPerSec` |
-| `items`                     | TestItemResult[]                            | 문항별 `itemId`, `ollamaTag`, `isCorrect`, `answer`, `latencyMs`                         |
-| `startedAt`, `finishedAt`   | string                                      |                                                                                          |
+| 출력 필드 (`TestRunResult`) | 타입                                        | 설명                                                                                                      |
+| --------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `runId`                     | integer                                     |                                                                                                           |
+| `purpose`                   | string                                      |                                                                                                           |
+| `status`                    | `running` / `done` / `cancelled` / `failed` |                                                                                                           |
+| `models`                    | TestModelSummary[]                          | 모델별 `ollamaTag`, `correct`, `total`, `accuracyPct`, `avgLatencyMs`, `avgTokensPerSec`                  |
+| `items`                     | TestItemResult[]                            | 문항별 `itemId`, `ollamaTag`, `isCorrect`, `answer`, `latencyMs`, `tokensPerSec`, `responseText`, `error` |
+| `startedAt`, `finishedAt`   | string (`finishedAt`은 실행 중이면 null)    |                                                                                                           |
+
+- `models`는 실행 순서대로 문항 결과에서 계산한다. 실행 중이면 지금까지의 결과로 계산한다. `avgLatencyMs`·`avgTokensPerSec`는 응답을 하나도 받지 못하면 null이다. 타임아웃 문항은 오답으로 `total`에 넣되 평균에서는 뺀다.
+- `TestItemResult.answer`는 응답에서 뽑은 답(객관식은 선택지 문자)이고 뽑지 못하면 null이다. `responseText`는 모델 응답 원문, `error`는 타임아웃이면 `OLLAMA_TIMEOUT`, 아니면 null이다. 타임아웃 문항은 `latencyMs`·`tokensPerSec`·`responseText`가 null이다.
+- `test:run:progress`의 `done`/`total`은 해당 `ollamaTag` 모델의 진행 문항 수다.
+- `test:run:cancel`은 이미 끝난 실행이면 그대로 성공(`null`)을 돌려주고, 없는 `runId`면 `TEST_RUN_NOT_FOUND`다.
+- 앱이 실행 중 종료돼 `running`으로 남은 실행은 다음 시작 때 `failed`로 바꾼다.
 
 **화면**: 추천 마법사(목적 → 언어 → 문맥 길이) → 후보 카드 목록(사용률 막대, `ok`/`tight` 배지, Ollama 태그 복사) → 추천 이유 패널(스트리밍) → "직접 테스트" 버튼 → 진행률 → 모델별 결과 비교 표
 
