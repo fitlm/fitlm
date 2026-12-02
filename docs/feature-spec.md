@@ -76,7 +76,7 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 | F1-2 | 모델 상세·양자화 목록              | 필수     | `models:get`                                                 | `GET /models/{id}`                       |
 | F1-3 | 규칙 기반 후보 추천                | 필수     | `recommend:create`                                           | `POST /recommendations`                  |
 | F1-4 | Ollama 추천 이유 생성 (스트리밍)   | 필수     | `recommend:explain`                                          | `POST /recommendations/{id}/explanation` |
-| F1-5 | Ollama 연결 상태 확인              | 필수     | `ollama:status`                                              | 신규                                     |
+| F1-5 | Ollama 연결 상태 확인              | 필수     | `ollama:status`, `ollama:openDownload`                       | 신규                                     |
 | F1-6 | 리더보드 문항으로 모델 테스트 실행 | 필수     | `test:run`                                                   | 신규                                     |
 | F1-7 | 테스트 결과 조회·모델 간 비교      | 필수     | `test:getResult`, `test:listRuns`                            | 신규                                     |
 | F2-1 | 리더보드 스냅샷 수집               | 필수     | `leaderboard:fetch`                                          | 신규 (웹은 서버 배치)                    |
@@ -181,7 +181,12 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 ### F1-5 Ollama 연결 상태
 
 - `GET /api/version`으로 실행 여부와 버전을 확인하고, 상단 상태 표시줄에 "연결됨 / 꺼짐 / 미설치"를 보여 준다.
-- 미설치면 Ollama 다운로드 페이지를 기본 브라우저로 연다(`shell.openExternal`).
+- **설치 여부(`installed`)**: 응답이 오면 설치된 것으로 본다. 응답이 없으면 PATH와 OS별 기본 설치 위치에서 실행 파일을 찾는다.
+  - `win32`: `%LOCALAPPDATA%\Programs\Ollama\ollama.exe`
+  - `darwin`: `/Applications/Ollama.app`, `~/Applications/Ollama.app`, `/usr/local/bin/ollama`, `/opt/homebrew/bin/ollama`
+  - `linux`: `/usr/local/bin/ollama`, `/usr/bin/ollama`, `/snap/bin/ollama`
+- 연결 실패·30초 무응답은 오류가 아니라 `running: false`로 돌려준다.
+- 미설치면 `ollama:openDownload`로 Ollama 다운로드 페이지(`https://ollama.com/download`)를 기본 브라우저로 연다(`shell.openExternal`). 렌더러는 URL을 넘기지 않는다.
 
 ### F1-6 모델 테스트 실행
 
@@ -272,7 +277,7 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 ## 8. IPC 채널 명세
 
-렌더러는 HTTP를 쓰지 않고 preload가 노출한 `window.fitlm` API만 호출한다. 채널은 요청-응답 24개, 푸시 이벤트 3개다.
+렌더러는 HTTP를 쓰지 않고 preload가 노출한 `window.fitlm` API만 호출한다. 채널은 요청-응답 25개, 푸시 이벤트 3개다.
 
 **규칙**
 
@@ -295,7 +300,8 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 | `recommend:explain`         | invoke | `{ recommendationId }`                                      | ExplanationResponse                                          |
 | `recommend:explain:chunk`   | event  | —                                                           | `{ recommendationId, text }`                                 |
 | `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                      | `null`                                                       |
-| `ollama:status`             | invoke | —                                                           | `{ running, version? }`                                      |
+| `ollama:status`             | invoke | —                                                           | `{ installed, running, version? }`                           |
+| `ollama:openDownload`       | invoke | —                                                           | `null`                                                       |
 | `test:run`                  | invoke | `{ modelTags, purpose, itemCount? }`                        | `{ runId }`                                                  |
 | `test:run:progress`         | event  | —                                                           | `{ runId, ollamaTag, done, total }`                          |
 | `test:run:cancel`           | invoke | `{ runId }`                                                 | `null`                                                       |
