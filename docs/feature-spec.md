@@ -8,6 +8,8 @@
 
 FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 추천하고, 추천 모델을 내 PC에서 직접 테스트하고, 설치한 모델을 관리하는 Electron 데스크탑 앱이다. 별도 백엔드 서버 없이 Main 프로세스가 백엔드 역할을 맡는다.
 
+추천과 최종 선택은 **Gemini API**가 맡는다(2026-12-03 결정). 사용자 PC 정보와 실행 가능한 후보를 Gemini에 보내 추천받고, 추천 모델을 내 PC에서 테스트한 뒤 결과를 다시 보내 어떤 모델을 쓸지 정한다. Gemini 키는 사용자가 직접 입력하며, 키가 없거나 오프라인이면 앱 안의 규칙으로 대체한다(5장 "Gemini 연동").
+
 **데스크탑으로 바꾸는 이유**
 
 - 브라우저는 GPU를 WebGL 문자열로 추측하고 RAM을 최대 8GB까지만 알려 준다. 데스크탑은 GPU·VRAM·RAM·CPU를 정확히 조회할 수 있다.
@@ -45,7 +47,8 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
               ↓ 로컬 자원과 네트워크는 Main만 접근
  seed.db      user.db       Ollama            OS 사양              외부 API
  (읽기 전용,   (userData,    (localhost:11434)  (systeminformation,  (Hugging Face Hub,
-  번들)        기록·결과)                       nvidia-smi)          LMArena 리더보드)
+  번들)        기록·결과)                       nvidia-smi)          LMArena 리더보드,
+                                                                     Gemini API)
 ```
 
 **폴더 구조**
@@ -64,28 +67,30 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 
 ## 3. 기능 목록
 
-기능은 4개, 세부 기능은 18개다. 개발 순서는 의존 관계에 따라 F3 → F1 → F2 → F4를 권장한다(F1이 F3의 하드웨어 정보를 입력으로 쓴다). 취소(`:cancel`)와 푸시 이벤트 채널은 8장 표에 함께 정리한다.
+기능은 4개, 세부 기능은 20개다. 개발 순서는 의존 관계에 따라 F3 → F1 → F2 → F4를 권장한다(F1이 F3의 하드웨어 정보를 입력으로 쓴다). 취소(`:cancel`)와 푸시 이벤트 채널은 8장 표에 함께 정리한다.
 
-| ID   | 세부 기능                          | 우선순위 | IPC 채널                                                     | 웹 버전 대응                             |
-| ---- | ---------------------------------- | -------- | ------------------------------------------------------------ | ---------------------------------------- |
-| F3-1 | PC 사양 자동 감지                  | 필수     | `hardware:detect`                                            | `POST /hardware/resolve` (대체)          |
-| F3-2 | GPU 직접 선택 (감지 실패·보정용)   | 필수     | `gpus:list`                                                  | `GET /gpus`                              |
-| F3-3 | 하드웨어 수동 보정 저장            | 필수     | `hardware:saveOverride`                                      | 신규                                     |
-| F3-4 | 양자화·문맥 길이별 실행 가능 판정  | 필수     | `compat:estimate`                                            | `POST /compatibility`                    |
-| F1-1 | 모델 목록 조회·필터                | 필수     | `models:list`                                                | `GET /models`                            |
-| F1-2 | 모델 상세·양자화 목록              | 필수     | `models:get`                                                 | `GET /models/{id}`                       |
-| F1-3 | 규칙 기반 후보 추천                | 필수     | `recommend:create`                                           | `POST /recommendations`                  |
-| F1-4 | Ollama 추천 이유 생성 (스트리밍)   | 필수     | `recommend:explain`                                          | `POST /recommendations/{id}/explanation` |
-| F1-5 | Ollama 연결 상태 확인              | 필수     | `ollama:status`, `ollama:openDownload`                       | 신규                                     |
-| F1-6 | 리더보드 문항으로 모델 테스트 실행 | 필수     | `test:run`                                                   | 신규                                     |
-| F1-7 | 테스트 결과 조회·모델 간 비교      | 필수     | `test:getResult`, `test:listRuns`                            | 신규                                     |
-| F2-1 | 리더보드 스냅샷 수집               | 필수     | `leaderboard:fetch`                                          | 신규 (웹은 서버 배치)                    |
-| F2-2 | 스냅샷 목록                        | 필수     | `leaderboard:listSnapshots`                                  | `GET /leaderboards/snapshots`            |
-| F2-3 | 두 스냅샷 비교                     | 필수     | `leaderboard:diff`                                           | `GET /leaderboards/diff`                 |
-| F4-1 | 설치 모델 자동 감지                | 선택     | `installed:scan`                                             | 신규 (웹은 수동 등록)                    |
-| F4-2 | 설치 기록 목록·수동 등록           | 선택     | `installed:list`, `installed:selectFile`, `installed:create` | `GET`·`POST /installed-models`           |
-| F4-3 | 새 버전 확인                       | 선택     | `installed:checkUpdate`                                      | `GET /installed-models/{id}/updates`     |
-| F4-4 | 모델 설치 (`ollama pull`, 진행률)  | 선택     | `installed:pull`                                             | 신규                                     |
+| ID   | 세부 기능                             | 우선순위 | IPC 채널                                                     | 웹 버전 대응                             |
+| ---- | ------------------------------------- | -------- | ------------------------------------------------------------ | ---------------------------------------- |
+| F3-1 | PC 사양 자동 감지                     | 필수     | `hardware:detect`                                            | `POST /hardware/resolve` (대체)          |
+| F3-2 | GPU 직접 선택 (감지 실패·보정용)      | 필수     | `gpus:list`                                                  | `GET /gpus`                              |
+| F3-3 | 하드웨어 수동 보정 저장               | 필수     | `hardware:saveOverride`                                      | 신규                                     |
+| F3-4 | 양자화·문맥 길이별 실행 가능 판정     | 필수     | `compat:estimate`                                            | `POST /compatibility`                    |
+| F1-1 | 모델 목록 조회·필터                   | 필수     | `models:list`                                                | `GET /models`                            |
+| F1-2 | 모델 상세·양자화 목록                 | 필수     | `models:get`                                                 | `GET /models/{id}`                       |
+| F1-3 | Gemini 후보 추천 (규칙 기반 대체)     | 필수     | `recommend:create`                                           | `POST /recommendations`                  |
+| F1-4 | 추천 이유 (Gemini 요약·Ollama 대체)   | 필수     | `recommend:explain`                                          | `POST /recommendations/{id}/explanation` |
+| F1-5 | Ollama 연결 상태 확인                 | 필수     | `ollama:status`, `ollama:openDownload`                       | 신규                                     |
+| F1-6 | 리더보드 문항으로 모델 테스트 실행    | 필수     | `test:run`                                                   | 신규                                     |
+| F1-7 | 테스트 결과 조회·모델 간 비교         | 필수     | `test:getResult`, `test:listRuns`                            | 신규                                     |
+| F1-8 | 테스트 결과로 최종 모델 결정 (Gemini) | 필수     | `recommend:decide`                                           | 신규                                     |
+| F1-9 | Gemini API 키 설정                    | 필수     | `gemini:status`, `gemini:setKey`, `gemini:clearKey`          | 신규                                     |
+| F2-1 | 리더보드 스냅샷 수집                  | 필수     | `leaderboard:fetch`                                          | 신규 (웹은 서버 배치)                    |
+| F2-2 | 스냅샷 목록                           | 필수     | `leaderboard:listSnapshots`                                  | `GET /leaderboards/snapshots`            |
+| F2-3 | 두 스냅샷 비교                        | 필수     | `leaderboard:diff`                                           | `GET /leaderboards/diff`                 |
+| F4-1 | 설치 모델 자동 감지                   | 선택     | `installed:scan`                                             | 신규 (웹은 수동 등록)                    |
+| F4-2 | 설치 기록 목록·수동 등록              | 선택     | `installed:list`, `installed:selectFile`, `installed:create` | `GET`·`POST /installed-models`           |
+| F4-3 | 새 버전 확인                          | 선택     | `installed:checkUpdate`                                      | `GET /installed-models/{id}/updates`     |
+| F4-4 | 모델 설치 (`ollama pull`, 진행률)     | 선택     | `installed:pull`                                             | 신규                                     |
 
 ## 4. 기능 3 · PC 사양 분석
 
@@ -149,7 +154,37 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 
 ## 5. 기능 1 · 모델 추천
 
-목적과 저장된 하드웨어 프로필로 후보를 즉시 추천하고, 추천 이유는 로컬 Ollama가 생성한다. 후보 모델은 리더보드 문항 약 10개로 내 PC에서 직접 테스트해 볼 수 있다.
+내 PC에서 실행 가능한 후보를 앱이 먼저 추리고, **Gemini가 그중에서 추천**한다(F1-3). 추천 모델을 내 PC에서 직접 테스트하고(F1-6·F1-7), **테스트 결과를 Gemini에 다시 보내 어떤 모델을 쓸지 정한다**(F1-8). Gemini를 쓸 수 없으면 같은 자리에서 앱 안의 규칙으로 대체해 흐름이 끊기지 않게 한다.
+
+```
+목적·언어·문맥 길이 + 내 PC 사양
+  → [앱] F3-4로 실행 가능한 후보 추림 (models.json 안에서만)
+  → [Gemini] 후보 중 추천 순위·이유          … 실패 시 규칙: LMArena 점수 순
+  → [앱] 추천 모델 로컬 테스트 (F1-6)
+  → [Gemini] 테스트 결과로 최종 모델 결정     … 실패 시 규칙: 정답률 → 속도 순
+```
+
+### Gemini 연동 (F1-3·F1-4·F1-8·F1-9 공통)
+
+- **API 키**: 사용자가 설정 화면에서 직접 입력한다(F1-9). 앱에 키를 내장하지 않고 팀 중계 서버도 두지 않는다. Main이 Electron `safeStorage`로 암호화해 `user.db`의 `settings`에 보관하고, 키 원문은 렌더러로 돌려주지 않으며 로그에 남기지 않는다. OS 보안 저장소를 쓸 수 없으면(Linux에서 `safeStorage` 백엔드가 `basic_text`인 경우 등) 저장하지 않고 `SECURE_STORAGE_UNAVAILABLE`.
+- **호출**: Main이 Gemini REST API(`generateContent`)를 직접 호출한다. 키는 URL 쿼리가 아니라 `x-goog-api-key` 헤더로 보낸다. 응답은 JSON 스키마를 지정한 구조화 출력으로 받는다. 타임아웃 30초(스트리밍 아님). 기본 모델은 코드 상수로 두고, 구현할 때 최신 Flash 계열로 정해 이 문서에 적는다.
+- **보내는 정보** (이 목록 밖의 정보는 보내지 않는다)
+  - 요청: `purpose`, `language`, `contextLength`
+  - 내 PC 요약: `availableBytes`, `memoryType`, `ramBytes`, GPU 이름, `os`. CPU 모델명·사용자 경로·기기 식별자는 보내지 않는다
+  - 후보: `modelId`, 모델 이름, `paramsB`, 양자화, `requiredBytes`, `usagePct`, 판정(`ok`/`tight`), LMArena 점수(있을 때)
+  - F1-8에서만 테스트 요약: 모델별 `correct`·`total`·`accuracyPct`·`avgLatencyMs`·`avgTokensPerSec`. 문항 원문과 모델 응답 원문은 보내지 않는다
+- **동의**: 키를 저장하는 것을 Gemini 사용 동의로 본다. 설정 화면은 키 입력란 옆에 "보내는 정보"를 보여 준다. 키를 지우면(F1-9) 즉시 규칙 기반으로 돌아간다.
+- **응답 검증**: Gemini가 고른 `modelId`·`ollamaTag`가 보낸 후보 안에 있는지 확인한다. 후보에 없는 항목은 버리고, 쓸 수 있는 항목이 하나도 없으면 규칙으로 대체한다(`BAD_RESPONSE`).
+- **대체(fallback)**: Gemini를 쓰지 못해도 오류로 끝내지 않고 규칙 결과를 돌려준다. 응답의 `source`는 `rule`, `fallbackReason`에 이유를 담아 화면이 안내할 수 있게 한다.
+
+| `fallbackReason` | 상황                                       | 화면 처리                                           |
+| ---------------- | ------------------------------------------ | --------------------------------------------------- |
+| `NO_KEY`         | 키가 저장되어 있지 않음                    | "Gemini 키를 넣으면 더 정확한 추천" 안내, 설정 이동 |
+| `OFFLINE`        | 연결 실패                                  | "오프라인이라 기본 규칙으로 추천"                   |
+| `KEY_INVALID`    | Gemini가 키를 거부(HTTP 400·401·403)       | 키 다시 입력 안내                                   |
+| `RATE_LIMITED`   | 요청 한도·요금 한도 초과(HTTP 429)         | 잠시 후 재시도 안내                                 |
+| `TIMEOUT`        | 30초 무응답                                | 재시도 안내                                         |
+| `BAD_RESPONSE`   | 응답 형식이 다르거나 후보 밖의 모델만 고름 | 기본 규칙 결과임을 표시                             |
 
 ### F1-1 모델 목록 / F1-2 모델 상세
 
@@ -158,22 +193,24 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 - 상세(`ModelDetail`)는 여기에 `hfRepoId`와 `variants[]`(`quantization`, `fileSizeBytes`, `ollamaTag`)를 더한다. 화면에는 F3-4 판정 표를 함께 보여 준다. `variants`는 기준 데이터에 적힌 순서 그대로이고, `ollamaTag`는 Ollama 태그가 없는 양자화면 null이다. 판정 표는 화면이 `compat:estimate`(F3-4)로 따로 조회하므로 `models:get`은 F3-4에 의존하지 않는다. 없는 `modelId`면 `MODEL_NOT_FOUND`(F1-2).
 - 설치된 모델은 "설치됨" 배지를 붙인다(F4-1 결과 참조). `ModelSummary`에 설치 여부 필드가 없고 F4-1이 아직 없어, 필드 추가(`installed` 등)는 F4-1 구현 때 정한다.
 
-### F1-3 규칙 기반 후보 추천
+### F1-3 Gemini 후보 추천 (규칙 기반 대체)
 
 - **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096), `limit`(기본 5), `hardware`(생략하면 저장된 프로필)
 - **처리 순서**
-  1. `purpose`·`language`가 맞는 모델만 남긴다.
-  2. 모델별로 양자화마다 F3-4 판정을 돌린다.
-  3. `ok`·`tight` 중 품질이 가장 높은 양자화 하나를 고른다. `ok`가 있으면 `ok`를 우선한다.
-  4. 점수(`score`)로 정렬해 `limit`개를 돌려준다.
-- **점수 규칙**: 미정. 최신 리더보드 스냅샷(F2) 점수에 `tight` 감점을 더하는 방식을 제안한다.
-- **기록**: 요청과 후보를 `user.db`의 `recommendations`에 저장하고 `recommendationId`를 돌려준다.
-- **출력**: `RecommendationResponse` — `recommendationId`, `candidates[]`(`modelId`, `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`)
-- **후보 0개**: 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
+  1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞는 모델만 남긴다. Gemini가 기준 데이터 밖의 모델을 고르지 못하게 하기 위해서다(Ollama 태그·메모리 판정이 없는 모델 차단).
+  2. [앱] 모델별로 양자화마다 F3-4 판정을 돌리고, `ok`·`tight` 중 파일이 가장 큰(품질이 가장 높은) 양자화 하나를 고른다. `ok`가 있으면 `ok`를 우선한다. `no`뿐인 모델은 뺀다.
+  3. [Gemini] 남은 후보 전체와 내 PC 요약을 보내 `limit`개 이하의 추천 순위와 후보별 이유, 전체 요약을 받는다.
+  4. [대체] Gemini를 쓰지 못하면 규칙으로 정렬해 `limit`개를 고른다.
+- **대체 규칙**: `ok`가 `tight`보다 먼저, 같은 판정 안에서는 최신 LMArena 스냅샷 점수(F2, `modelId`로 매칭) 높은 순, 점수가 없는 모델은 그 뒤에 `paramsB` 큰 순. `score`는 LMArena 점수(없으면 null)다.
+- **기록**: 요청·후보·`source`·`fallbackReason`·Gemini 요약을 `user.db`의 `recommendations`·`recommendation_candidates`에 저장하고 `recommendationId`를 돌려준다.
+- **출력**: `RecommendationResponse` — `recommendationId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `summary`(Gemini 요약, 규칙이면 null), `candidates[]`(`modelId`, `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`, `reason`(Gemini가 준 이유, 규칙이면 null))
+- **후보 0개**: Gemini를 부르지 않고 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
 
-### F1-4 추천 이유 생성
+### F1-4 추천 이유
 
-- Main이 `http://localhost:11434/api/generate`를 `stream: true`로 호출하고, 토큰을 이벤트 `recommend:explain:chunk`로 렌더러에 흘려보낸다. 끝나면 전체 텍스트를 `recommend:explain` 응답(`ExplanationResponse`: `recommendationId`, `source`, `explanation`)으로 돌려준다.
+- 추천이 Gemini로 만들어졌으면(`source: gemini`) 저장된 Gemini 요약을 바로 돌려준다(`source: "gemini"`, 스트리밍 없음).
+- 규칙으로 만들어졌으면 아래처럼 로컬 Ollama로 설명을 생성한다. Gemini를 쓸 수 없는 상황(키 없음·오프라인)에서도 설명이 나오게 하기 위해서다.
+- Main이 `http://localhost:11434/api/generate`를 `stream: true`로 호출하고, 토큰을 이벤트 `recommend:explain:chunk`로 렌더러에 흘려보낸다. 끝나면 전체 텍스트를 `recommend:explain` 응답(`ExplanationResponse`: `recommendationId`, `source`(`gemini`/`ollama`/`template`), `explanation`)으로 돌려준다.
 - F1-6 테스트 결과가 있으면 프롬프트에 근거로 넣는다. 후보의 Ollama 태그마다 그 태그를 포함한 가장 최근 완료(`done`) 실행의 요약을 쓴다.
 - 설명용 모델은 설정(`settings`의 `explainModel`)에서 고른다. 기본값은 설치된 모델 중 가장 작은 것이다(`/api/tags`의 `size` 기준).
 - Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 스트리밍이므로 30초는 토큰 사이 무응답 기준이다(전체 생성 시간 제한 없음). 취소는 `recommend:explain:cancel`.
@@ -225,7 +262,23 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 - `test:run:cancel`은 이미 끝난 실행이면 그대로 성공(`null`)을 돌려주고, 없는 `runId`면 `TEST_RUN_NOT_FOUND`다.
 - 앱이 실행 중 종료돼 `running`으로 남은 실행은 다음 시작 때 `failed`로 바꾼다.
 
-**화면**: 추천 마법사(목적 → 언어 → 문맥 길이) → 후보 카드 목록(사용률 막대, `ok`/`tight` 배지, Ollama 태그 복사) → 추천 이유 패널(스트리밍) → "직접 테스트" 버튼 → 진행률 → 모델별 결과 비교 표
+### F1-8 테스트 결과로 최종 모델 결정
+
+- **입력**: `recommendationId`, `runId`(이 추천의 후보로 돌린 테스트 실행)
+- **전제**: 실행이 `done`이어야 한다(`running`이면 `TEST_RUN_IN_PROGRESS`, 그 외 상태면 `VALIDATION_ERROR`). 없는 id면 `RECOMMENDATION_NOT_FOUND`·`TEST_RUN_NOT_FOUND`.
+- **처리**: [Gemini] 추천 요청·내 PC 요약·후보와 함께 F1-7 모델별 테스트 요약을 보내 쓸 모델 하나와 이유, 테스트한 모델들의 순위를 받는다. 고른 모델은 이번 실행에서 테스트한 `ollamaTag` 안에 있어야 한다.
+- **대체 규칙**: 정답률 높은 순 → 평균 토큰/초 높은 순 → 평균 응답 시간 짧은 순. 응답을 하나도 받지 못한 모델(`total`이 0이거나 모든 문항 실패)은 마지막.
+- **기록**: 결과를 `user.db`의 `recommendation_decisions`에 저장한다. 같은 추천·실행으로 다시 요청하면 새로 결정해 새 행을 만든다(최신 결정이 유효).
+- **출력**: `DecisionResponse` — `recommendationId`, `runId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `chosen`(`ollamaTag`, `modelId`(기준 데이터 미매칭 시 null)), `reason`, `ranking[]`(`ollamaTag`, `reason`(규칙이면 null))
+- 규칙으로 대체된 경우 `reason`은 "정답률 80%로 가장 높고 평균 42.1 토큰/초" 같은 고정 문장이다.
+
+### F1-9 Gemini API 키 설정
+
+- `gemini:setKey`: `{ apiKey }`를 받아 Gemini에 가벼운 요청(모델 목록 조회)을 보내 키가 유효한지 확인한 뒤 암호화해 저장한다. 키가 거부되면 저장하지 않고 `GEMINI_KEY_INVALID`, 연결 실패면 `NETWORK_UNAVAILABLE`, 보안 저장소를 쓸 수 없으면 `SECURE_STORAGE_UNAVAILABLE`.
+- `gemini:status`: `{ configured, encryptionAvailable }`. 키 원문이나 일부도 돌려주지 않는다.
+- `gemini:clearKey`: 저장된 키를 지운다. 없어도 성공(`null`).
+
+**화면**: 추천 마법사(목적 → 언어 → 문맥 길이) → 후보 카드 목록(사용률 막대, `ok`/`tight` 배지, Gemini 이유, Ollama 태그 복사, 규칙 대체 시 `fallbackReason` 안내) → 추천 이유 패널(Gemini 요약 또는 Ollama 스트리밍) → "직접 테스트" 버튼 → 진행률 → 모델별 결과 비교 표 → "최종 결정" 버튼(F1-8) → 선택된 모델과 이유. 설정 화면에 Gemini 키 입력란과 "보내는 정보" 안내(F1-9)
 
 ## 6. 기능 2 · 리더보드 변경 관리
 
@@ -297,7 +350,7 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 ## 8. IPC 채널 명세
 
-렌더러는 HTTP를 쓰지 않고 preload가 노출한 `window.fitlm` API만 호출한다. 채널은 요청-응답 25개, 푸시 이벤트 3개다.
+렌더러는 HTTP를 쓰지 않고 preload가 노출한 `window.fitlm` API만 호출한다. 채널은 요청-응답 29개, 푸시 이벤트 3개다.
 
 **규칙**
 
@@ -320,6 +373,10 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 | `recommend:explain`         | invoke | `{ recommendationId }`                                      | ExplanationResponse                                          |
 | `recommend:explain:chunk`   | event  | —                                                           | `{ recommendationId, text }`                                 |
 | `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                      | `null`                                                       |
+| `recommend:decide`          | invoke | `{ recommendationId, runId }`                               | DecisionResponse                                             |
+| `gemini:status`             | invoke | —                                                           | `{ configured, encryptionAvailable }`                        |
+| `gemini:setKey`             | invoke | `{ apiKey }`                                                | `null`                                                       |
+| `gemini:clearKey`           | invoke | —                                                           | `null`                                                       |
 | `ollama:status`             | invoke | —                                                           | `{ installed, running, version? }`                           |
 | `ollama:openDownload`       | invoke | —                                                           | `null`                                                       |
 | `test:run`                  | invoke | `{ modelTags, purpose, itemCount? }`                        | `{ runId }`                                                  |
@@ -354,62 +411,70 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 
 DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶어 읽기 전용으로 배포하고, 사용자 데이터는 각자 PC에만 저장한다. 기준 데이터는 앱 업데이트 때 새 값으로 바뀐다.
 
-| DB                    | 위치                                | 테이블                                                                                                                                                                          | 갱신 방법              |
-| --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `seed.db` (읽기 전용) | 앱 리소스 (`process.resourcesPath`) | `models`, `model_variants`, `gpus`, `test_items`                                                                                                                                | 팀이 수정 후 앱 재배포 |
-| `user.db`             | `app.getPath('userData')`           | `hardware_profile`, `recommendations`, `recommendation_candidates`, `test_runs`, `test_results`, `leaderboard_snapshots`, `leaderboard_entries`, `installed_models`, `settings` | 앱이 실행 중 기록      |
+| DB                    | 위치                                | 테이블                                                                                                                                                                                                      | 갱신 방법              |
+| --------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `seed.db` (읽기 전용) | 앱 리소스 (`process.resourcesPath`) | `models`, `model_variants`, `gpus`, `test_items`                                                                                                                                                            | 팀이 수정 후 앱 재배포 |
+| `user.db`             | `app.getPath('userData')`           | `hardware_profile`, `recommendations`, `recommendation_candidates`, `recommendation_decisions`, `test_runs`, `test_results`, `leaderboard_snapshots`, `leaderboard_entries`, `installed_models`, `settings` | 앱이 실행 중 기록      |
 
 **웹 버전 대비 추가·변경**
 
-| 엔티티                  | 필드                                                          | 변경      | 이유                                 |
-| ----------------------- | ------------------------------------------------------------- | --------- | ------------------------------------ |
-| models                  | `numLayers`, `numKvHeads`, `headDim`                          | 추가      | KV 캐시 계산(F3-4)                   |
-| test_items              | `id`, `purpose`, `benchmark`, `question`, `choices`, `answer` | 신규      | 모델 테스트(F1-6)                    |
-| test_runs, test_results | 실행 단위·문항 단위 결과                                      | 신규      | 테스트 결과 조회(F1-7)               |
-| HardwareProfile         | `gpus[]`, `cpuModel`, `os`                                    | 추가      | 정확한 사양 조회                     |
-| HardwareProfile         | `ramIsLowerBound`                                             | 삭제      | 브라우저 8GB 제한이 없음             |
-| HardwareProfile         | `confidence`                                                  | 값 변경   | `detected` / `partial` / `manual`    |
-| InstalledModel          | `ollamaTag`, `source`, `sizeBytes`, `filePath`, `removedAt`   | 추가      | 자동 감지(F4-1)                      |
-| InstalledModel          | `modelId`                                                     | null 허용 | 번들 DB에 없는 로컬 설치 모델        |
-| GpuInfo                 | `id`                                                          | null 허용 | 번들 DB에 없는 감지 GPU              |
-| 용량·대역폭 필드        | `*Bytes`, `bandwidthBytesPerSec`                              | 단위 변경 | 정수 바이트 통일(표시는 렌더러 처리) |
-| ScoreEntry, ScoreChange | `modelId`                                                     | null 허용 | 번들 DB에 없는 리더보드 모델         |
+| 엔티티                    | 필드                                                          | 변경      | 이유                                           |
+| ------------------------- | ------------------------------------------------------------- | --------- | ---------------------------------------------- |
+| models                    | `numLayers`, `numKvHeads`, `headDim`                          | 추가      | KV 캐시 계산(F3-4)                             |
+| test_items                | `id`, `purpose`, `benchmark`, `question`, `choices`, `answer` | 신규      | 모델 테스트(F1-6)                              |
+| test_runs, test_results   | 실행 단위·문항 단위 결과                                      | 신규      | 테스트 결과 조회(F1-7)                         |
+| HardwareProfile           | `gpus[]`, `cpuModel`, `os`                                    | 추가      | 정확한 사양 조회                               |
+| HardwareProfile           | `ramIsLowerBound`                                             | 삭제      | 브라우저 8GB 제한이 없음                       |
+| HardwareProfile           | `confidence`                                                  | 값 변경   | `detected` / `partial` / `manual`              |
+| InstalledModel            | `ollamaTag`, `source`, `sizeBytes`, `filePath`, `removedAt`   | 추가      | 자동 감지(F4-1)                                |
+| InstalledModel            | `modelId`                                                     | null 허용 | 번들 DB에 없는 로컬 설치 모델                  |
+| GpuInfo                   | `id`                                                          | null 허용 | 번들 DB에 없는 감지 GPU                        |
+| 용량·대역폭 필드          | `*Bytes`, `bandwidthBytesPerSec`                              | 단위 변경 | 정수 바이트 통일(표시는 렌더러 처리)           |
+| ScoreEntry, ScoreChange   | `modelId`                                                     | null 허용 | 번들 DB에 없는 리더보드 모델                   |
+| recommendations           | `source`, `fallbackReason`, `summary`                         | 추가      | Gemini 추천·대체 기록(F1-3, 마이그레이션 0002) |
+| recommendation_candidates | `reason`                                                      | 추가      | Gemini가 준 후보별 이유(F1-3)                  |
+| recommendation_decisions  | 추천·실행별 최종 결정                                         | 신규      | 테스트 결과로 최종 결정(F1-8)                  |
+| settings                  | `geminiApiKey`(safeStorage 암호문)                            | 추가      | 사용자 Gemini 키(F1-9)                         |
 
 **에러 코드** (`IpcResult.code`)
 
-| 코드                       | 상황                          | 화면 처리                                            |
-| -------------------------- | ----------------------------- | ---------------------------------------------------- |
-| `VALIDATION_ERROR`         | 요청 값 형식 오류             | 개발 중에만 보이는 오류                              |
-| `MODEL_NOT_FOUND`          | 없는 `modelId`                | 목록으로 돌아감                                      |
-| `GPU_NOT_FOUND`            | 없는 `gpuId`                  | GPU 목록 새로고침 후 다시 선택                       |
-| `RECOMMENDATION_NOT_FOUND` | 없는 `recommendationId`       | 다시 추천                                            |
-| `TEST_MODEL_NOT_INSTALLED` | 테스트할 모델이 Ollama에 없음 | 설치(F4-4) 버튼 표시                                 |
-| `TEST_RUN_NOT_FOUND`       | 없는 `runId`                  | 실행 목록 새로고침                                   |
-| `TEST_RUN_IN_PROGRESS`     | 다른 테스트가 이미 실행 중    | 실행 중인 테스트로 이동하거나 취소 후 재시도         |
-| `SNAPSHOT_NOT_FOUND`       | 없는 스냅샷 id                | 스냅샷 다시 선택                                     |
-| `INSTALLED_NOT_FOUND`      | 없거나 삭제된 `installedId`   | 목록 새로고침                                        |
-| `FILE_NOT_FOUND`           | 없는 파일 경로·접근 불가      | 파일 경로 다시 선택 안내                             |
-| `HARDWARE_DETECT_FAILED`   | 사양 조회 실패                | GPU 직접 선택 화면                                   |
-| `OLLAMA_UNAVAILABLE`       | Ollama 미실행·미설치          | 설치·실행 안내                                       |
-| `OLLAMA_TIMEOUT`           | Ollama 30초 무응답            | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
-| `NETWORK_UNAVAILABLE`      | 외부 요청 실패                | "오프라인" 표시, 재시도 버튼                         |
-| `UPSTREAM_RATE_LIMITED`    | 외부 API 한도 초과            | 잠시 후 재시도 안내                                  |
-| `DISK_SPACE_INSUFFICIENT`  | 디스크 부족                   | 필요 용량 표시                                       |
-| `INTERNAL_ERROR`           | 그 외                         | 로그 파일 경로 안내                                  |
+| 코드                         | 상황                                           | 화면 처리                                            |
+| ---------------------------- | ---------------------------------------------- | ---------------------------------------------------- |
+| `VALIDATION_ERROR`           | 요청 값 형식 오류                              | 개발 중에만 보이는 오류                              |
+| `MODEL_NOT_FOUND`            | 없는 `modelId`                                 | 목록으로 돌아감                                      |
+| `GPU_NOT_FOUND`              | 없는 `gpuId`                                   | GPU 목록 새로고침 후 다시 선택                       |
+| `RECOMMENDATION_NOT_FOUND`   | 없는 `recommendationId`                        | 다시 추천                                            |
+| `TEST_MODEL_NOT_INSTALLED`   | 테스트할 모델이 Ollama에 없음                  | 설치(F4-4) 버튼 표시                                 |
+| `TEST_RUN_NOT_FOUND`         | 없는 `runId`                                   | 실행 목록 새로고침                                   |
+| `TEST_RUN_IN_PROGRESS`       | 다른 테스트가 이미 실행 중                     | 실행 중인 테스트로 이동하거나 취소 후 재시도         |
+| `GEMINI_KEY_INVALID`         | Gemini가 입력한 키를 거부                      | 키 다시 입력 안내                                    |
+| `SECURE_STORAGE_UNAVAILABLE` | OS 보안 저장소를 쓸 수 없어 키를 저장하지 못함 | 키 저장 불가 안내(규칙 기반 추천은 계속 사용)        |
+| `SNAPSHOT_NOT_FOUND`         | 없는 스냅샷 id                                 | 스냅샷 다시 선택                                     |
+| `INSTALLED_NOT_FOUND`        | 없거나 삭제된 `installedId`                    | 목록 새로고침                                        |
+| `FILE_NOT_FOUND`             | 없는 파일 경로·접근 불가                       | 파일 경로 다시 선택 안내                             |
+| `HARDWARE_DETECT_FAILED`     | 사양 조회 실패                                 | GPU 직접 선택 화면                                   |
+| `OLLAMA_UNAVAILABLE`         | Ollama 미실행·미설치                           | 설치·실행 안내                                       |
+| `OLLAMA_TIMEOUT`             | Ollama 30초 무응답                             | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
+| `NETWORK_UNAVAILABLE`        | 외부 요청 실패                                 | "오프라인" 표시, 재시도 버튼                         |
+| `UPSTREAM_RATE_LIMITED`      | 외부 API 한도 초과                             | 잠시 후 재시도 안내                                  |
+| `DISK_SPACE_INSUFFICIENT`    | 디스크 부족                                    | 필요 용량 표시                                       |
+| `INTERNAL_ERROR`             | 그 외                                          | 로그 파일 경로 안내                                  |
 
 ## 10. 비기능 요구사항
 
-| 항목          | 요구사항                                                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 보안          | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 렌더러는 `window.fitlm` 외에 Node API를 쓰지 않는다. 외부 URL은 `shell.openExternal`로만 연다 |
-| 개발 도구     | 현재 `main.ts`는 DevTools를 항상 연다. 패키징 빌드(`app.isPackaged`)에서는 열지 않도록 바꾼다                                                                      |
-| 오프라인      | F1-1~F1-7, F3 전체는 네트워크 없이 동작한다(테스트 문항도 번들). 네트워크가 필요한 기능은 F2-1, F4-3, F4-4뿐이다                                                   |
-| 응답성        | 네트워크·Ollama 호출은 모두 비동기로 처리해 Main 프로세스를 막지 않는다. 긴 작업(사양 감지, 테스트, 모델 받기)은 진행률을 보여 준다                                |
-| 동시 실행     | 테스트는 한 번에 하나만 돌린다. 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이므로 모델은 순서대로 실행한다                                            |
-| SQLite        | Node 내장 `node:sqlite`를 사용한다                                                                                                                                 |
-| 크로스 플랫폼 | `nvidia-smi`는 NVIDIA에서만 동작한다. AMD·Intel·Apple Silicon은 `systeminformation` 값만 쓰고, 3개 OS에서 각각 감지 결과를 확인한다                                |
-| 로그          | Main 프로세스 오류는 `userData/logs`에 파일로 남긴다                                                                                                               |
-| 배포          | Electron Forge `make`로 Windows(Squirrel), macOS(ZIP), Linux(deb, rpm)를 만든다                                                                                    |
+| 항목          | 요구사항                                                                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 보안          | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 렌더러는 `window.fitlm` 외에 Node API를 쓰지 않는다. 외부 URL은 `shell.openExternal`로만 연다                    |
+| 개발 도구     | 현재 `main.ts`는 DevTools를 항상 연다. 패키징 빌드(`app.isPackaged`)에서는 열지 않도록 바꾼다                                                                                         |
+| 오프라인      | F1-1~F1-8, F3 전체는 네트워크 없이 동작한다(테스트 문항도 번들). F1-3·F1-8은 오프라인이면 Gemini 대신 규칙으로 대체한다. 네트워크가 꼭 필요한 기능은 F1-9 키 확인, F2-1, F4-3, F4-4다 |
+| 개인정보      | Gemini에는 5장 "보내는 정보" 목록만 보낸다. 키 저장을 동의로 보고, 설정 화면에 보내는 정보를 표시한다. 키를 지우면 즉시 보내지 않는다                                                 |
+| 비밀 값       | Gemini 키는 앱·저장소에 넣지 않는다. 사용자 키는 `safeStorage`로 암호화해 보관하고 렌더러·로그로 내보내지 않는다                                                                      |
+| 응답성        | 네트워크·Ollama 호출은 모두 비동기로 처리해 Main 프로세스를 막지 않는다. 긴 작업(사양 감지, 테스트, 모델 받기)은 진행률을 보여 준다                                                   |
+| 동시 실행     | 테스트는 한 번에 하나만 돌린다. 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이므로 모델은 순서대로 실행한다                                                               |
+| SQLite        | Node 내장 `node:sqlite`를 사용한다                                                                                                                                                    |
+| 크로스 플랫폼 | `nvidia-smi`는 NVIDIA에서만 동작한다. AMD·Intel·Apple Silicon은 `systeminformation` 값만 쓰고, 3개 OS에서 각각 감지 결과를 확인한다                                                   |
+| 로그          | Main 프로세스 오류는 `userData/logs`에 파일로 남긴다                                                                                                                                  |
+| 배포          | Electron Forge `make`로 Windows(Squirrel), macOS(ZIP), Linux(deb, rpm)를 만든다                                                                                                       |
 
 ## 11. 미결 사항
 
@@ -418,7 +483,9 @@ DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶�
 - [x] 리더보드 데이터 출처 결정 → LMArena (6장). LMArena는 투표 기반이라 벤치마크 문항이 없으므로 F1-6 테스트 문항 출처는 아래 항목에서 따로 정한다
 - [ ] 모델 테스트 문항 10개를 어느 벤치마크에서, 어떤 기준으로 고를지
 - [ ] availableBytes 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정)
-- [ ] 추천 점수(`score`) 규칙 확정
+- [x] 추천 점수(`score`) 규칙 확정 → 추천 순위는 Gemini가 정한다(F1-3). 대체 규칙은 판정 → LMArena 점수 → `paramsB` 순
+- [ ] Gemini 기본 모델과 요금·요청 한도: 구현할 때 최신 Flash 계열로 정하고 5장에 적는다
+- [ ] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드)
 - [ ] Ollama 설치 모델의 업데이트 확인 방식 검증 (레지스트리 manifest 비교)
 - [ ] 작업 유형별 모델 자동 전환을 이번 범위에 넣을지
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
