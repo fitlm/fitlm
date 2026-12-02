@@ -153,10 +153,10 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 
 ### F1-1 모델 목록 / F1-2 모델 상세
 
-- 번들 DB의 모델을 `purpose`, `language`로 거른다.
+- 번들 DB의 모델을 `purpose`, `language`로 거른다. 두 조건은 정확히 일치하는 값만 남기고, 생략하면 거르지 않는다. 목록은 `paramsB` 작은 순, 같으면 이름순이다(F1-1).
 - 목록 항목(`ModelSummary`): `id`, `name`, `paramsB`, `languages`, `purposes`, `maxContext`, `license`
-- 상세(`ModelDetail`)는 여기에 `hfRepoId`와 `variants[]`(`quantization`, `fileSizeBytes`, `ollamaTag`)를 더한다. 화면에는 F3-4 판정 표를 함께 보여 준다.
-- 설치된 모델은 "설치됨" 배지를 붙인다(F4-1 결과 참조).
+- 상세(`ModelDetail`)는 여기에 `hfRepoId`와 `variants[]`(`quantization`, `fileSizeBytes`, `ollamaTag`)를 더한다. 화면에는 F3-4 판정 표를 함께 보여 준다. `variants`는 기준 데이터에 적힌 순서 그대로이고, `ollamaTag`는 Ollama 태그가 없는 양자화면 null이다. 판정 표는 화면이 `compat:estimate`(F3-4)로 따로 조회하므로 `models:get`은 F3-4에 의존하지 않는다. 없는 `modelId`면 `MODEL_NOT_FOUND`(F1-2).
+- 설치된 모델은 "설치됨" 배지를 붙인다(F4-1 결과 참조). `ModelSummary`에 설치 여부 필드가 없고 F4-1이 아직 없어, 필드 추가(`installed` 등)는 F4-1 구현 때 정한다.
 
 ### F1-3 규칙 기반 후보 추천
 
