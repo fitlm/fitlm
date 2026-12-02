@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import { IPC, type FitlmApi, type TestRunProgress } from '../shared/ipc';
+import {
+  IPC,
+  type ExplanationChunk,
+  type FitlmApi,
+  type TestRunProgress,
+} from '../shared/ipc';
 
 const api: FitlmApi = {
   ollama: {
@@ -9,6 +14,19 @@ const api: FitlmApi = {
   leaderboard: {
     listSnapshots: () => ipcRenderer.invoke(IPC.leaderboard.listSnapshots),
     diff: (input) => ipcRenderer.invoke(IPC.leaderboard.diff, input),
+  },
+  recommend: {
+    explain: (input) => ipcRenderer.invoke(IPC.recommend.explain, input),
+    cancelExplain: (input) =>
+      ipcRenderer.invoke(IPC.recommend.explainCancel, input),
+    onExplainChunk: (callback) => {
+      const listener = (_event: IpcRendererEvent, chunk: ExplanationChunk) =>
+        callback(chunk);
+      ipcRenderer.on(IPC.recommend.explainChunk, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.recommend.explainChunk, listener);
+      };
+    },
   },
   test: {
     run: (input) => ipcRenderer.invoke(IPC.test.run, input),
