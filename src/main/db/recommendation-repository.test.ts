@@ -88,3 +88,21 @@ describe('createSettingsRepository', () => {
     expect(settings.get(SETTING_KEYS.explainModel)).toBe('qwen2.5:3b');
   });
 });
+
+describe('createSettingsRepository 쓰기 (F1-9)', () => {
+  it('값을 저장·덮어쓰기·삭제한다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    const settings = createSettingsRepository(db, () => new Date(T));
+
+    settings.set(SETTING_KEYS.geminiApiKey, 'cipher-1');
+    settings.set(SETTING_KEYS.geminiApiKey, 'cipher-2');
+    expect(settings.get(SETTING_KEYS.geminiApiKey)).toBe('cipher-2');
+    expect(db.prepare('SELECT count(*) AS n FROM settings').get()).toEqual({
+      n: 1,
+    });
+
+    settings.delete(SETTING_KEYS.geminiApiKey);
+    settings.delete(SETTING_KEYS.geminiApiKey);
+    expect(settings.get(SETTING_KEYS.geminiApiKey)).toBeNull();
+  });
+});
