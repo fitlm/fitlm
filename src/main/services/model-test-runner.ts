@@ -12,38 +12,25 @@ import {
   scoreResponse,
   selectTestItems,
   type TestItem,
-  type TestItemId,
 } from './model-test-scoring';
+import type {
+  TestItemId,
+  TestItemResult,
+  TestRunId,
+  TestRunInput,
+  TestRunProgress,
+  TestRunStatus,
+} from '../../shared/ipc';
 
-export type TestRunId = number | string;
-export type TestRunStatus = 'running' | 'done' | 'cancelled' | 'failed';
+export type {
+  TestItemResult,
+  TestRunId,
+  TestRunInput,
+  TestRunProgress,
+  TestRunStatus,
+} from '../../shared/ipc';
+
 export type FinishedTestRunStatus = Exclude<TestRunStatus, 'running'>;
-
-export type TestRunInput = {
-  modelTags: string[];
-  purpose: string;
-  itemCount?: number;
-};
-
-export type TestItemResult = {
-  itemId: TestItemId;
-  ollamaTag: string;
-  isCorrect: boolean;
-  answer: string | null;
-  // 타임아웃으로 응답을 받지 못하면 null
-  latencyMs: number | null;
-  tokensPerSec: number | null;
-  responseText: string | null;
-  error: 'OLLAMA_TIMEOUT' | null;
-};
-
-export type TestRunProgress = {
-  runId: TestRunId;
-  ollamaTag: string;
-  // 모델별 진행 문항 수
-  done: number;
-  total: number;
-};
 
 export type TestRunStore = {
   createRun: (run: {

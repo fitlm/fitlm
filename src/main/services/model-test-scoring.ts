@@ -1,7 +1,8 @@
 // F1-6 테스트 문항 선택·프롬프트·채점. Ollama·DB에 의존하지 않는 순수 로직이다.
 
-// 엔티티 ID 타입(integer vs string)은 기능명세 미결 사항이라 둘 다 받는다.
-export type TestItemId = number | string;
+import type { TestItemId } from '../../shared/ipc';
+
+export type { TestItemId } from '../../shared/ipc';
 
 export type TestItem = {
   id: TestItemId;
