@@ -132,6 +132,23 @@
   - 객관식 `answer`가 선택지 범위 안, `purposes`와 `test-items.purpose` 값이 허용 목록 안
 - 허용 `purpose`·`language` 값 목록은 `src/shared/`에 상수로 둔다(렌더러 선택지와 공유).
 
+### 5.5 `models.json` 생성 (`npm run seed:models`)
+
+`models.json`은 손으로 고치지 않고 `scripts/seed-models.ts`로 만든다.
+
+1. `scripts/seed-models.source.json`에 사람이 고르는 값만 적는다. 작성 예는 `scripts/seed-models.example.json`.
+   - 필수: `id`, `name`, `hfRepoId`, `purposes`, `languages`, `gguf.repo`, `gguf.variants[]`(`quantization`, `ollamaTag`)
+   - 선택: `arenaNames`(LMArena 매칭용), `variants[].file`(같은 양자화 파일이 여러 개일 때), `license`·`paramsB`·`architecture`(HF 값이 없거나 틀릴 때 덮어쓰기)
+2. `npm run seed:models`를 실행한다. Hugging Face에서 다음 값을 읽는다.
+   - 모델 정보 API: 라이선스(`cardData.license`, `other`면 `license_name`), 파라미터 수(`safetensors.total`)
+   - `config.json`: 레이어 수, KV 헤드 수(없으면 어텐션 헤드 수), 헤드 차원(없으면 `hidden_size ÷ 헤드 수`), 최대 문맥 길이. 멀티모달 모델은 `text_config` 안의 값
+   - GGUF 저장소 파일 목록: 양자화별 파일 크기. 분할 파일(`-00001-of-0000N`)은 합친다
+3. `npm test`로 결과를 검사하고, 바뀐 `models.json`과 소스를 함께 커밋한다.
+
+- 승인이 필요한 저장소(Gemma, Llama 등)는 토큰 없이 `config.json`이 401이다. `HF_TOKEN` 환경 변수를 쓰거나 소스에 `architecture`를 적는다. 토큰은 커밋하지 않는다.
+- 하나라도 실패하면 `models.json`을 덮어쓰지 않는다.
+- `ollamaTag`는 자동으로 확인하지 않으므로 Ollama 라이브러리에서 직접 확인해 적는다.
+
 ## 6. 사용자 데이터 (SQLite `user.db`) 테이블
 
 명세 9장의 테이블 9개를 그대로 쓴다. 새 테이블은 없다.
