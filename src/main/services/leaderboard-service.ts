@@ -183,3 +183,19 @@ export async function listSnapshots(
   const snapshots = await repo.listSnapshots();
   return { items: [...snapshots].sort(newestFirst) };
 }
+
+// F1-3 근거·대체 규칙용. 가장 최근 스냅샷에서 기준 데이터와 매칭된 모델의 점수만 모은다.
+export async function latestScoresByModel(
+  repo: LeaderboardRepository,
+): Promise<Map<string, number>> {
+  const [latest] = [...(await repo.listSnapshots())].sort(newestFirst);
+  const scores = new Map<string, number>();
+  if (!latest) return scores;
+  for (const entry of await repo.getEntries(latest.id)) {
+    if (entry.modelId === null) continue;
+    const key = String(entry.modelId);
+    // 같은 모델이 여러 번 있으면(비교 키 중복) 높은 점수를 쓴다.
+    scores.set(key, Math.max(scores.get(key) ?? -Infinity, entry.score));
+  }
+  return scores;
+}
