@@ -3,6 +3,10 @@ export type IpcResult<T> =
   | { ok: false; code: string; message: string };
 
 export const IPC = {
+  models: {
+    list: 'models:list',
+    get: 'models:get',
+  },
   ollama: {
     status: 'ollama:status',
     openDownload: 'ollama:openDownload',
@@ -126,7 +130,44 @@ export type OllamaStatus = {
   version?: string;
 };
 
+// F1-1. 모델 id는 기준 데이터 slug다(docs/db-schema.md 3장).
+export type ModelId = string;
+
+export type ModelSummary = {
+  id: ModelId;
+  name: string;
+  paramsB: number;
+  languages: string[];
+  purposes: string[];
+  maxContext: number;
+  license: string;
+};
+
+// F1-2. 양자화 목록은 기준 데이터에 적힌 순서 그대로다.
+export type ModelVariant = {
+  quantization: string;
+  fileSizeBytes: number;
+  ollamaTag: string | null;
+};
+
+export type ModelDetail = ModelSummary & {
+  hfRepoId: string | null;
+  variants: ModelVariant[];
+};
+
+// 생략한 조건은 거르지 않는다.
+export type ModelListInput = {
+  purpose?: string;
+  language?: string;
+};
+
 export type FitlmApi = {
+  models: {
+    list: (
+      input?: ModelListInput,
+    ) => Promise<IpcResult<{ items: ModelSummary[] }>>;
+    get: (input: { modelId: ModelId }) => Promise<IpcResult<ModelDetail>>;
+  };
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
