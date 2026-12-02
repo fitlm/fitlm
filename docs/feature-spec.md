@@ -174,9 +174,12 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 ### F1-4 추천 이유 생성
 
 - Main이 `http://localhost:11434/api/generate`를 `stream: true`로 호출하고, 토큰을 이벤트 `recommend:explain:chunk`로 렌더러에 흘려보낸다. 끝나면 전체 텍스트를 `recommend:explain` 응답(`ExplanationResponse`: `recommendationId`, `source`, `explanation`)으로 돌려준다.
-- F1-6 테스트 결과가 있으면 프롬프트에 근거로 넣는다.
-- 설명용 모델은 설정에서 고른다. 기본값은 설치된 모델 중 가장 작은 것이다.
-- Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 취소는 `recommend:explain:cancel`.
+- F1-6 테스트 결과가 있으면 프롬프트에 근거로 넣는다. 후보의 Ollama 태그마다 그 태그를 포함한 가장 최근 완료(`done`) 실행의 요약을 쓴다.
+- 설명용 모델은 설정(`settings`의 `explainModel`)에서 고른다. 기본값은 설치된 모델 중 가장 작은 것이다(`/api/tags`의 `size` 기준).
+- Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 스트리밍이므로 30초는 토큰 사이 무응답 기준이다(전체 생성 시간 제한 없음). 취소는 `recommend:explain:cancel`.
+- 템플릿으로 대체하는 경우: Ollama 꺼짐, 30초 무응답(도중 포함), 취소, 빈 응답, 쓸 모델 없음, 후보 0개. 이미 조각을 보낸 뒤 대체되면 렌더러는 스트리밍으로 받은 글을 응답의 `explanation`으로 바꿔 보여 준다.
+- 같은 `recommendationId`로 다시 요청하면 이전 생성은 멈추고(템플릿으로 끝남) 새 요청만 이어간다.
+- `recommend:explain:cancel`은 생성 중이 아니어도 추천이 있으면 성공(`null`), 없는 `recommendationId`면 `RECOMMENDATION_NOT_FOUND`다.
 
 ### F1-5 Ollama 연결 상태
 

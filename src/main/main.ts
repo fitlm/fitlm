@@ -7,6 +7,7 @@ import { registerLeaderboardIpc } from './ipc/leaderboard';
 import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
+import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
@@ -66,6 +67,7 @@ app.whenReady().then(async () => {
   registerOllamaIpc();
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb);
+  registerRecommendIpc(userDb);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

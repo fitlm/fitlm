@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TestItemResult } from '../../shared/ipc';
 import {
   buildTestRunResult,
+  findLatestModelSummaries,
   getTestRunResult,
   listTestRunResults,
   type TestResultQueries,
@@ -92,5 +93,45 @@ describe('getTestRunResult / listTestRunResults', () => {
       [2, 0],
       [1, 1],
     ]);
+  });
+});
+
+describe('findLatestModelSummaries', () => {
+  const results: Record<number, TestItemResult[]> = {
+    3: [item('a:7b', false)],
+    2: [item('a:7b', true), item('b:8b', true)],
+    1: [item('b:8b', false), item('llama3.1:latest', true)],
+  };
+  const queries: TestResultQueries = {
+    getRun: () => null,
+    listRuns: () => [
+      run(4, { status: 'running', modelTags: ['a:7b'] }),
+      run(3, { status: 'cancelled', modelTags: ['a:7b'] }),
+      run(2, { modelTags: ['a:7b', 'b:8b'] }),
+      run(1, { modelTags: ['b:8b', 'llama3.1:latest'] }),
+    ],
+    getResults: (id) => results[id] ?? [],
+  };
+
+  it('태그마다 가장 최근 완료된 실행의 요약을 고른다', () => {
+    const found = findLatestModelSummaries(queries, ['b:8b', 'a:7b']);
+
+    expect(found.map((s) => [s.ollamaTag, s.correct, s.total])).toEqual([
+      ['a:7b', 1, 1],
+      ['b:8b', 1, 1],
+    ]);
+  });
+
+  it('태그 표기가 달라도 같은 모델로 찾고, 요청한 표기로 돌려준다', () => {
+    const found = findLatestModelSummaries(queries, ['llama3.1']);
+
+    expect(found).toEqual([
+      expect.objectContaining({ ollamaTag: 'llama3.1', correct: 1, total: 1 }),
+    ]);
+  });
+
+  it('테스트한 적 없는 태그는 빠진다', () => {
+    expect(findLatestModelSummaries(queries, ['none:1b'])).toEqual([]);
+    expect(findLatestModelSummaries(queries, [])).toEqual([]);
   });
 });
