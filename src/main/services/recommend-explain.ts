@@ -19,6 +19,8 @@ export type RecommendationCandidateRecord = {
   usagePct: number;
   status: 'ok' | 'tight';
   score: number | null;
+  // Gemini가 준 이유(0002). 규칙 추천이면 null.
+  reason: string | null;
 };
 
 export type RecommendationRecord = {
@@ -29,6 +31,9 @@ export type RecommendationRecord = {
   // 추천 당시 HardwareProfile(F3). 형식이 달라도 설명은 만들 수 있게 unknown으로 받는다.
   hardware: unknown;
   candidates: RecommendationCandidateRecord[];
+  // 0002: Gemini 추천이면 저장된 요약을 F1-4 설명으로 바로 쓴다.
+  source: 'gemini' | 'rule';
+  summary: string | null;
   createdAt: string;
 };
 
@@ -186,6 +191,11 @@ export class RecommendationExplainer {
   ): Promise<ExplanationResponse> {
     const rec = this.deps.getRecommendation(recommendationId);
     if (!rec) throw new RecommendationNotFoundError(recommendationId);
+
+    // Gemini가 추천과 함께 요약을 만들었으면 그 요약이 설명이다(기능명세 F1-4). 스트리밍 없이 바로 돌려준다.
+    if (rec.source === 'gemini' && rec.summary) {
+      return { recommendationId, source: 'gemini', explanation: rec.summary };
+    }
 
     const tags = rec.candidates.flatMap((c) =>
       c.ollamaTag === null ? [] : [c.ollamaTag],
