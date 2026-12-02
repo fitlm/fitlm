@@ -1,0 +1,50 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { BrowserWindow, ipcMain } from 'electron';
+import { createOllamaClient } from '../adapters/ollama';
+import { createTestRunRepository } from '../db/test-run-repository';
+import { log } from '../logger';
+import { TestRunner } from '../services/model-test-runner';
+import { getTestItems } from '../seed/test-items';
+import { IPC, type TestRunProgress } from '../../shared/ipc';
+import { createTestHandlers } from './test-handlers';
+
+function broadcastProgress(progress: TestRunProgress) {
+  // 테스트 도중 창을 닫았다 다시 열어도 새 창이 진행률을 받도록 매번 열린 창 전체에 보낸다.
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send(IPC.test.runProgress, progress);
+    }
+  }
+}
+
+// user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
+export function registerTestIpc(db: DatabaseSync | null) {
+  let handlers = createTestHandlers(null);
+
+  if (db) {
+    const repo = createTestRunRepository(db);
+    const recovered = repo.failInterruptedRuns(new Date().toISOString());
+    if (recovered > 0) {
+      log.warn(`중단된 테스트 실행 ${recovered}개를 failed로 정리`);
+    }
+
+    const ollama = createOllamaClient();
+    const runner = new TestRunner({
+      listInstalledModels: ollama.listModels,
+      getTestItems,
+      generate: ollama.generate,
+      store: repo,
+      onProgress: broadcastProgress,
+    });
+    handlers = createTestHandlers({ runner, queries: repo });
+  }
+
+  ipcMain.handle(IPC.test.run, (_event, raw: unknown) => handlers.run(raw));
+  ipcMain.handle(IPC.test.runCancel, (_event, raw: unknown) =>
+    handlers.cancel(raw),
+  );
+  ipcMain.handle(IPC.test.getResult, (_event, raw: unknown) =>
+    handlers.getResult(raw),
+  );
+  ipcMain.handle(IPC.test.listRuns, () => handlers.listRuns());
+}

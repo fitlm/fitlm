@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
+import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
 import { initLogger, log } from './logger';
 
@@ -62,6 +63,7 @@ app.whenReady().then(async () => {
   await initUserDb();
   registerOllamaIpc();
   registerLeaderboardIpc(userDb);
+  registerTestIpc(userDb);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the
