@@ -16,6 +16,7 @@
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
+    "seed:models": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-models.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
