@@ -8,6 +8,7 @@ export const IPC = {
     openDownload: 'ollama:openDownload',
   },
   leaderboard: {
+    fetch: 'leaderboard:fetch',
     listSnapshots: 'leaderboard:listSnapshots',
     diff: 'leaderboard:diff',
   },
@@ -102,6 +103,9 @@ export type ScoreChange = {
 
 export type SnapshotRef = Pick<Snapshot, 'id' | 'fetchedAt'>;
 
+// F2-1: 내용이 직전 스냅샷과 같으면 새로 만들지 않는다.
+export type LeaderboardFetchResult = Snapshot | { created: false };
+
 export type LeaderboardDiffInput = {
   from?: EntityId;
   to?: EntityId;
@@ -128,6 +132,8 @@ export type FitlmApi = {
     openDownload: () => Promise<IpcResult<null>>;
   };
   leaderboard: {
+    // LMArena에서 새로 받아 스냅샷을 만든다. 네트워크가 필요하다.
+    fetch: () => Promise<IpcResult<LeaderboardFetchResult>>;
     listSnapshots: () => Promise<IpcResult<{ items: Snapshot[] }>>;
     // 인자를 생략하면 최신 두 스냅샷을 비교한다.
     diff: (

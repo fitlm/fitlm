@@ -1,5 +1,6 @@
 // leaderboard:* 핸들러 본문. electron을 import하지 않아 IPC 없이 테스트한다.
 import { z } from 'zod';
+import { UpstreamError } from '../adapters/upstream-error';
 import { log } from '../logger';
 import {
   diffSnapshots,
@@ -10,6 +11,7 @@ import {
 import type {
   IpcResult,
   LeaderboardDiffResponse,
+  LeaderboardFetchResult,
   Snapshot,
 } from '../../shared/ipc';
 import { fail, ok } from './result';
@@ -27,8 +29,23 @@ export const LeaderboardDiffInputSchema = z
 
 const DB_UNAVAILABLE_MESSAGE = '데이터베이스를 열지 못했습니다';
 
-export function createLeaderboardHandlers(repo: LeaderboardRepository | null) {
+// collect는 LMArena에서 받아 저장하는 함수다(F2-1). DB가 없으면 null.
+export function createLeaderboardHandlers(
+  repo: LeaderboardRepository | null,
+  collect: (() => Promise<LeaderboardFetchResult>) | null = null,
+) {
   return {
+    async fetch(): Promise<IpcResult<LeaderboardFetchResult>> {
+      if (!collect) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      try {
+        return ok(await collect());
+      } catch (e) {
+        if (e instanceof UpstreamError) return fail(e.code, e.message);
+        log.error('리더보드 스냅샷 수집 실패', e);
+        return fail('INTERNAL_ERROR', '리더보드를 받아 오지 못했습니다');
+      }
+    },
+
     async listSnapshots(): Promise<IpcResult<{ items: Snapshot[] }>> {
       if (!repo) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
       try {
