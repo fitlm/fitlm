@@ -77,17 +77,36 @@ describe('createOllamaClient.getVersion', () => {
 });
 
 describe('createOllamaClient.listModels', () => {
-  it('/api/tags의 모델 이름 목록을 돌려준다', async () => {
+  it('/api/tags의 모델 이름·크기·다이제스트·양자화를 돌려준다', async () => {
     const client = createOllamaClient({
       fetch: async () =>
         jsonResponse({
-          models: [{ name: 'qwen2.5:7b' }, { name: 'llama3.1:latest' }, {}],
+          models: [
+            {
+              name: 'qwen2.5:7b',
+              size: 4683087332,
+              digest: 'sha256:abc',
+              details: { quantization_level: 'Q4_K_M' },
+            },
+            { name: 'llama3.1:latest' },
+            {},
+          ],
         }),
     });
 
     await expect(client.listModels()).resolves.toEqual([
-      'qwen2.5:7b',
-      'llama3.1:latest',
+      {
+        name: 'qwen2.5:7b',
+        sizeBytes: 4683087332,
+        digest: 'sha256:abc',
+        quantization: 'Q4_K_M',
+      },
+      {
+        name: 'llama3.1:latest',
+        sizeBytes: null,
+        digest: null,
+        quantization: null,
+      },
     ]);
   });
 
@@ -258,5 +277,160 @@ describe('findOllamaExecutable', () => {
     });
 
     expect(found).toBeNull();
+  });
+});
+
+// Ollama 스트림처럼 NDJSON을 여러 조각으로 나눠 흘려보내는 응답
+function streamResponse(
+  chunks: string[],
+  options: { gapMs?: number; hang?: boolean } = {},
+) {
+  const encoder = new TextEncoder();
+  return (_url: string, init?: RequestInit) =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const signal = init?.signal;
+            signal?.addEventListener('abort', () =>
+              controller.error(signal.reason),
+            );
+            for (const chunk of chunks) {
+              if (options.gapMs) {
+                await new Promise((r) => setTimeout(r, options.gapMs));
+              }
+              if (signal?.aborted) return;
+              controller.enqueue(encoder.encode(chunk));
+            }
+            if (!options.hang) controller.close();
+          },
+        }),
+      ),
+    );
+}
+
+const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+
+describe('createOllamaClient.generateStream', () => {
+  it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
+    const chunks: string[] = [];
+    const requests: RequestInit[] = [];
+    const body = [
+      line({ response: '안녕', done: false }),
+      line({ response: '하세요', done: false }),
+      line({ response: '', done: true, eval_count: 2, eval_duration: 1e8 }),
+    ].join('');
+    const client = createOllamaClient({
+      fetch: (url, init) => {
+        if (init) requests.push(init);
+        // 한 줄이 여러 조각에 걸치도록 7바이트씩 자른다.
+        const parts = body.match(/[\s\S]{1,7}/g) ?? [];
+        return streamResponse(parts)(url, init);
+      },
+    });
+
+    const result = await client.generateStream({
+      model: 'm',
+      prompt: 'P',
+      onChunk: (t) => chunks.push(t),
+    });
+
+    expect(chunks).toEqual(['안녕', '하세요']);
+    expect(result).toEqual({
+      response: '안녕하세요',
+      evalCount: 2,
+      evalDurationNs: 1e8,
+    });
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({
+      model: 'm',
+      prompt: 'P',
+      stream: true,
+    });
+  });
+
+  it('토큰이 계속 오면 전체 시간이 timeoutMs를 넘어도 끊지 않는다', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 40,
+      fetch: streamResponse(
+        [
+          line({ response: 'a' }),
+          line({ response: 'b' }),
+          line({ response: 'c' }),
+          line({ done: true }),
+        ],
+        { gapMs: 20 },
+      ),
+    });
+
+    await expect(
+      client.generateStream({ model: 'm', prompt: 'P', onChunk: () => {} }),
+    ).resolves.toMatchObject({ response: 'abc' });
+  });
+
+  it('토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT', async () => {
+    const chunks: string[] = [];
+    const client = createOllamaClient({
+      timeoutMs: 20,
+      fetch: streamResponse([line({ response: 'a' })], { hang: true }),
+    });
+
+    await expectOllamaError(
+      client.generateStream({
+        model: 'm',
+        prompt: 'P',
+        onChunk: (t) => chunks.push(t),
+      }),
+      'OLLAMA_TIMEOUT',
+    );
+    expect(chunks).toEqual(['a']);
+  });
+
+  it('호출한 쪽이 취소하면 취소 사유를 그대로 던진다', async () => {
+    const controller = new AbortController();
+    const client = createOllamaClient({
+      fetch: streamResponse([line({ response: 'a' })], { hang: true }),
+    });
+
+    const pending = client.generateStream({
+      model: 'm',
+      prompt: 'P',
+      signal: controller.signal,
+      onChunk: () => controller.abort(),
+    });
+
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(OllamaError);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
+
+  it.each([
+    ['error 줄', [line({ error: 'model not found' })]],
+    ['done 없이 끝남', [line({ response: 'a' })]],
+    ['JSON이 아닌 줄', ['<html>\n']],
+  ])('%s이면 OLLAMA_UNAVAILABLE', async (_label, chunks) => {
+    const client = createOllamaClient({ fetch: streamResponse(chunks) });
+
+    await expectOllamaError(
+      client.generateStream({ model: 'm', prompt: 'P', onChunk: () => {} }),
+      'OLLAMA_UNAVAILABLE',
+    );
+  });
+
+  it('연결 실패·HTTP 오류면 OLLAMA_UNAVAILABLE', async () => {
+    const refused = createOllamaClient({
+      fetch: async () => {
+        throw new TypeError('fetch failed');
+      },
+    });
+    const notFound = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'x' }, 404),
+    });
+
+    for (const client of [refused, notFound]) {
+      await expectOllamaError(
+        client.generateStream({ model: 'm', prompt: 'P', onChunk: () => {} }),
+        'OLLAMA_UNAVAILABLE',
+      );
+    }
   });
 });

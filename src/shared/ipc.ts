@@ -12,6 +12,11 @@ export const IPC = {
     listSnapshots: 'leaderboard:listSnapshots',
     diff: 'leaderboard:diff',
   },
+  recommend: {
+    explain: 'recommend:explain',
+    explainChunk: 'recommend:explain:chunk',
+    explainCancel: 'recommend:explain:cancel',
+  },
   test: {
     run: 'test:run',
     runProgress: 'test:run:progress',
@@ -20,6 +25,21 @@ export const IPC = {
     listRuns: 'test:listRuns',
   },
 } as const;
+
+// F1-4. 추천 id는 user.db 자동 증가 정수다(docs/db-schema.md 3장).
+export type RecommendationId = number;
+
+export type ExplanationResponse = {
+  recommendationId: RecommendationId;
+  // Ollama가 꺼져 있거나 30초 무응답·취소면 template
+  source: 'ollama' | 'template';
+  explanation: string;
+};
+
+export type ExplanationChunk = {
+  recommendationId: RecommendationId;
+  text: string;
+};
 
 // F1-6·F1-7. 실행 id는 user.db 자동 증가 정수, 문항 id는 기준 데이터 slug다(docs/db-schema.md 3장).
 export type TestRunId = number;
@@ -139,6 +159,17 @@ export type FitlmApi = {
     diff: (
       input?: LeaderboardDiffInput,
     ) => Promise<IpcResult<LeaderboardDiffResponse>>;
+  };
+  recommend: {
+    // 생성이 끝나면 전체 설명을 돌려준다. 생성 중 토큰은 onExplainChunk로 온다.
+    // source가 template이면 스트리밍으로 받은 글을 응답의 explanation으로 바꿔 보여 준다.
+    explain: (input: {
+      recommendationId: RecommendationId;
+    }) => Promise<IpcResult<ExplanationResponse>>;
+    cancelExplain: (input: {
+      recommendationId: RecommendationId;
+    }) => Promise<IpcResult<null>>;
+    onExplainChunk: (callback: (chunk: ExplanationChunk) => void) => () => void;
   };
   test: {
     // runId를 바로 돌려주고 실행은 백그라운드로 이어진다.

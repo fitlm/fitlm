@@ -30,7 +30,8 @@ export function registerTestIpc(db: DatabaseSync | null) {
 
     const ollama = createOllamaClient();
     const runner = new TestRunner({
-      listInstalledModels: ollama.listModels,
+      listInstalledModels: async () =>
+        (await ollama.listModels()).map((m) => m.name),
       getTestItems,
       generate: ollama.generate,
       store: repo,
