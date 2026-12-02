@@ -96,6 +96,7 @@ git commit -m "feat(main): PC 사양 자동 감지 추가"
 ```bash
 npm run lint          # oxlint + oxfmt 검사. 고칠 땐 npm run lint:fix
 npm run typecheck     # tsc --noEmit
+npm test              # Vitest 테스트 실행
 npm start             # 앱이 뜨고 바꾼 화면·기능이 동작하는지 직접 확인
 ```
 
@@ -153,7 +154,7 @@ git add package-lock.json
 - `src/shared/ipc.ts`(IPC 계약)를 바꾸는 PR은 프론트엔드 담당자도 리뷰어로 넣습니다.
 - `dev` → `main`은 배포 시점에만 시스템 연동·배포 담당(환희)이 PR로 올리고 머지합니다.
 - 릴리스 순서: `package.json`의 `version` 올리기 → `dev` → `main` 머지 → `main`에 `vX.Y.Z` 태그 → `npm run make` 결과물을 GitHub Release에 첨부.
-- 의존성 추가는 `npm install <pkg>`로 하고 `package.json`과 `package-lock.json`을 같은 커밋에 넣습니다. 네이티브 모듈(`better-sqlite3` 등)은 PR 설명에 적습니다.
+- 의존성 추가는 `npm install <pkg>`로 하고 `package.json`과 `package-lock.json`을 같은 커밋에 넣습니다. 네이티브 모듈(C++ 빌드가 필요한 패키지)은 PR 설명에 적습니다.
 
 ## 5. 절대 하지 말 것
 
@@ -171,7 +172,7 @@ git add package-lock.json
 
 - 사용자가 요청하지 않으면 커밋·push·PR 생성을 하지 않습니다.
 - `dev`나 `main`에 있다면 커밋 전에 1장 규칙대로 작업 브랜치를 먼저 만듭니다.
-- 커밋 전에 `npm run lint`와 `npm run typecheck`를 실행하고, 실패하면 커밋하지 않고 결과를 보고합니다.
+- 커밋 전에 `npm run lint`, `npm run typecheck`, `npm test`를 실행하고, 실패하면 커밋하지 않고 결과를 보고합니다.
 - 머지, 브랜치 삭제, 태그, 릴리스, `git reset --hard`, `git clean`은 사람이 명시적으로 요청할 때만 합니다.
 - 커밋에 포함할 파일은 `git add <경로>`로 지정합니다. `git add .`/`-A`를 쓰지 않습니다.
 - PR 본문에 무엇을 바꿨는지, 어떻게 확인했는지(실행한 명령, 확인한 OS)를 적습니다.

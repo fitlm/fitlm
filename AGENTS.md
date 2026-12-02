@@ -15,7 +15,8 @@ FitLLM은 내 PC 사양에 맞는 로컬 LLM을 추천하고, 직접 테스트�
 
 - Electron 45, Electron Forge 8 (Vite 플러그인)
 - React 19 + React Compiler, TypeScript
-- oxlint + oxfmt (린트·포맷)
+- SQLite: Node 내장 `node:sqlite`
+- oxlint + oxfmt (린트·포맷), Vitest (테스트)
 - 로컬 LLM 실행: Ollama (`http://localhost:11434`)
 
 ## 자주 쓰는 명령
@@ -26,6 +27,8 @@ npm start           # 개발 모드로 앱 실행
 npm run lint        # oxlint + oxfmt 검사
 npm run lint:fix    # 자동 수정
 npm run typecheck   # tsc --noEmit
+npm test            # 테스트 실행 (Vitest)
+npm run test:watch  # 테스트 감시 모드
 npm run package     # 패키징 (forge.config.mts를 바꿨을 때)
 ```
 
@@ -33,5 +36,5 @@ npm run package     # 패키징 (forge.config.mts를 바꿨을 때)
 
 - 렌더러는 `window.fitlm`만 호출합니다. Node·Electron API는 Main에서만 씁니다.
 - IPC 채널과 타입은 `src/shared/ipc.ts` 한 곳에 정의하고, 모든 응답은 `IpcResult<T>`로 돌려줍니다.
-- 작업을 끝내기 전에 `npm run lint`와 `npm run typecheck`를 실행하고 결과를 보고합니다.
+- 작업을 끝내기 전에 `npm run lint`, `npm run typecheck`, `npm test`를 실행하고 결과를 보고합니다.
 - 사용자가 요청하지 않으면 커밋·push·PR 생성을 하지 않습니다. `main`, `dev`에는 직접 push하지 않습니다.
