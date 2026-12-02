@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   diffEntries,
   diffSnapshots,
+  listSnapshots,
   entryKey,
   resolveSnapshotPair,
   SnapshotNotFoundError,
@@ -244,5 +245,16 @@ describe('diffSnapshots', () => {
       code: 'SNAPSHOT_NOT_FOUND',
     });
     expect(repo.requested).toEqual([]);
+  });
+});
+
+describe('listSnapshots', () => {
+  it('저장소 순서와 관계없이 최신순으로 돌려준다', async () => {
+    const { items } = await listSnapshots({
+      listSnapshots: async () => [S1, S3, S2],
+      getEntries: async () => [],
+    });
+
+    expect(items).toEqual([S3, S2, S1]);
   });
 });

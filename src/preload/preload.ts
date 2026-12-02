@@ -6,6 +6,10 @@ const api: FitlmApi = {
     status: () => ipcRenderer.invoke(IPC.ollama.status),
     openDownload: () => ipcRenderer.invoke(IPC.ollama.openDownload),
   },
+  leaderboard: {
+    listSnapshots: () => ipcRenderer.invoke(IPC.leaderboard.listSnapshots),
+    diff: (input) => ipcRenderer.invoke(IPC.leaderboard.diff, input),
+  },
 };
 
 contextBridge.exposeInMainWorld('fitlm', api);
