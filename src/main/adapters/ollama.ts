@@ -25,9 +25,32 @@ export type OllamaClientOptions = {
   fetch?: FetchFn;
 };
 
+export type OllamaGenerateRequest = {
+  model: string;
+  prompt: string;
+  signal?: AbortSignal;
+};
+
+export type OllamaGenerateResult = {
+  response: string;
+  // 생성 토큰 수와 생성 시간(나노초). 응답에 없으면 null.
+  evalCount: number | null;
+  evalDurationNs: number | null;
+};
+
 export type OllamaClient = {
   getVersion: () => Promise<string>;
+  listModels: () => Promise<string[]>;
+  generate: (request: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 export function createOllamaClient(
   options: OllamaClientOptions = {},
@@ -36,13 +59,25 @@ export function createOllamaClient(
   const timeoutMs = options.timeoutMs ?? OLLAMA_TIMEOUT_MS;
   const fetchFn = options.fetch ?? fetch;
 
-  async function getJson(pathname: string): Promise<unknown> {
+  async function requestJson(
+    pathname: string,
+    init: { body?: unknown; signal?: AbortSignal } = {},
+  ): Promise<unknown> {
+    const timeout = AbortSignal.timeout(timeoutMs);
     let res: Response;
     try {
       res = await fetchFn(`${baseUrl}${pathname}`, {
-        signal: AbortSignal.timeout(timeoutMs),
+        method: init.body === undefined ? 'GET' : 'POST',
+        headers:
+          init.body === undefined
+            ? undefined
+            : { 'content-type': 'application/json' },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal: init.signal ? AbortSignal.any([timeout, init.signal]) : timeout,
       });
     } catch (e) {
+      // 호출한 쪽이 취소한 것은 Ollama 오류가 아니므로 그대로 던진다.
+      if (init.signal?.aborted) throw init.signal.reason;
       if (e instanceof Error && e.name === 'TimeoutError') {
         throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
           cause: e,
@@ -69,7 +104,7 @@ export function createOllamaClient(
 
   return {
     async getVersion() {
-      const body = await getJson('/api/version');
+      const body = await requestJson('/api/version');
       if (
         typeof body === 'object' &&
         body !== null &&
@@ -80,6 +115,32 @@ export function createOllamaClient(
       }
       // 11434 포트에 Ollama가 아닌 다른 프로그램이 떠 있는 경우다.
       throw new OllamaError('OLLAMA_UNAVAILABLE', '/api/version 형식 다름');
+    },
+
+    async listModels() {
+      const body = await requestJson('/api/tags');
+      if (!isRecord(body) || !Array.isArray(body.models)) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', '/api/tags 형식 다름');
+      }
+      return body.models.flatMap((m) =>
+        isRecord(m) && typeof m.name === 'string' ? [m.name] : [],
+      );
+    },
+
+    async generate({ model, prompt, signal }) {
+      const body = await requestJson('/api/generate', {
+        // temperature 0으로 같은 모델·문항이면 같은 답이 나오게 해 실행 간 비교를 가능하게 한다.
+        body: { model, prompt, stream: false, options: { temperature: 0 } },
+        signal,
+      });
+      if (!isRecord(body) || typeof body.response !== 'string') {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', '/api/generate 형식 다름');
+      }
+      return {
+        response: body.response,
+        evalCount: numberOrNull(body.eval_count),
+        evalDurationNs: numberOrNull(body.eval_duration),
+      };
     },
   };
 }

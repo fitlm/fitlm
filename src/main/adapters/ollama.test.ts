@@ -76,6 +76,128 @@ describe('createOllamaClient.getVersion', () => {
   });
 });
 
+describe('createOllamaClient.listModels', () => {
+  it('/api/tags의 모델 이름 목록을 돌려준다', async () => {
+    const client = createOllamaClient({
+      fetch: async () =>
+        jsonResponse({
+          models: [{ name: 'qwen2.5:7b' }, { name: 'llama3.1:latest' }, {}],
+        }),
+    });
+
+    await expect(client.listModels()).resolves.toEqual([
+      'qwen2.5:7b',
+      'llama3.1:latest',
+    ]);
+  });
+
+  it('형식이 다르면 OLLAMA_UNAVAILABLE', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ items: [] }),
+    });
+
+    await expectOllamaError(client.listModels(), 'OLLAMA_UNAVAILABLE');
+  });
+});
+
+describe('createOllamaClient.generate', () => {
+  it('stream false, temperature 0으로 POST하고 응답과 측정값을 돌려준다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return jsonResponse({
+          response: 'B',
+          eval_count: 3,
+          eval_duration: 150_000_000,
+        });
+      },
+    });
+
+    await expect(
+      client.generate({ model: 'qwen2.5:7b', prompt: 'Q' }),
+    ).resolves.toEqual({
+      response: 'B',
+      evalCount: 3,
+      evalDurationNs: 150_000_000,
+    });
+    expect(requests[0]?.url).toBe('http://ollama.test/api/generate');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen2.5:7b',
+      prompt: 'Q',
+      stream: false,
+      options: { temperature: 0 },
+    });
+  });
+
+  it('측정값이 없으면 null', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ response: 'B' }),
+    });
+
+    await expect(client.generate({ model: 'm', prompt: 'Q' })).resolves.toEqual(
+      { response: 'B', evalCount: null, evalDurationNs: null },
+    );
+  });
+
+  it('없는 모델(404)이면 OLLAMA_UNAVAILABLE', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'model not found' }, 404),
+    });
+
+    await expectOllamaError(
+      client.generate({ model: 'm', prompt: 'Q' }),
+      'OLLAMA_UNAVAILABLE',
+    );
+  });
+
+  it('호출한 쪽이 취소하면 Ollama 오류가 아니라 취소 사유를 그대로 던진다', async () => {
+    const controller = new AbortController();
+    const client = createOllamaClient({
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    const pending = client.generate({
+      model: 'm',
+      prompt: 'Q',
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(OllamaError);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
+
+  it('취소 신호를 넘겨도 타임아웃은 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    await expectOllamaError(
+      client.generate({
+        model: 'm',
+        prompt: 'Q',
+        signal: new AbortController().signal,
+      }),
+      'OLLAMA_TIMEOUT',
+    );
+  });
+});
+
 describe('ollamaExecutableCandidates', () => {
   it('Windows는 Path 변수와 LOCALAPPDATA 설치 위치를 확인한다', () => {
     const candidates = ollamaExecutableCandidates('win32', {

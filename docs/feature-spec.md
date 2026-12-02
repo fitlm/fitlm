@@ -365,6 +365,7 @@ DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶�
 | `RECOMMENDATION_NOT_FOUND` | 없는 `recommendationId`       | 다시 추천                                            |
 | `TEST_MODEL_NOT_INSTALLED` | 테스트할 모델이 Ollama에 없음 | 설치(F4-4) 버튼 표시                                 |
 | `TEST_RUN_NOT_FOUND`       | 없는 `runId`                  | 실행 목록 새로고침                                   |
+| `TEST_RUN_IN_PROGRESS`     | 다른 테스트가 이미 실행 중    | 실행 중인 테스트로 이동하거나 취소 후 재시도         |
 | `SNAPSHOT_NOT_FOUND`       | 없는 스냅샷 id                | 스냅샷 다시 선택                                     |
 | `INSTALLED_NOT_FOUND`      | 없거나 삭제된 `installedId`   | 목록 새로고침                                        |
 | `FILE_NOT_FOUND`           | 없는 파일 경로·접근 불가      | 파일 경로 다시 선택 안내                             |
