@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { IN_MEMORY, openUserDb } from './connection';
+import { createDecisionRepository } from './decision-repository';
 import { createRecommendationRepository } from './recommendation-repository';
 import { createSettingsRepository, SETTING_KEYS } from './settings-repository';
 
@@ -104,5 +105,45 @@ describe('createSettingsRepository 쓰기 (F1-9)', () => {
     settings.delete(SETTING_KEYS.geminiApiKey);
     settings.delete(SETTING_KEYS.geminiApiKey);
     expect(settings.get(SETTING_KEYS.geminiApiKey)).toBeNull();
+  });
+});
+
+describe('createDecisionRepository (F1-8)', () => {
+  it('결정을 저장하고 순위는 JSON으로 남긴다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    db.prepare(
+      `INSERT INTO recommendations (purpose, context_length, limit_count, hardware_json, created_at)
+       VALUES ('g', 4096, 5, '{}', ?)`,
+    ).run(T);
+    db.prepare(
+      `INSERT INTO test_runs (purpose, model_tags_json, item_ids_json, status, started_at)
+       VALUES ('g', '[]', '[]', 'done', ?)`,
+    ).run(T);
+
+    createDecisionRepository(db).saveDecision({
+      recommendationId: 1,
+      runId: 1,
+      source: 'rule',
+      fallbackReason: 'NO_KEY',
+      reason: '정답률이 가장 높음',
+      chosenOllamaTag: 'a:7b',
+      chosenModelId: null,
+      ranking: [{ ollamaTag: 'a:7b', reason: null }],
+      createdAt: T,
+    });
+
+    expect(
+      db.prepare('SELECT * FROM recommendation_decisions').get(),
+    ).toMatchObject({
+      source: 'rule',
+      fallback_reason: 'NO_KEY',
+      chosen_ollama_tag: 'a:7b',
+      chosen_model_id: null,
+      ranking_json: '[{"ollamaTag":"a:7b","reason":null}]',
+    });
+    // 0002 이전 기본값: 기존 추천 행은 규칙 기반
+    expect(db.prepare('SELECT source FROM recommendations').get()).toEqual({
+      source: 'rule',
+    });
   });
 });
