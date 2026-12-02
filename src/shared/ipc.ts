@@ -3,6 +3,11 @@ export type IpcResult<T> =
   | { ok: false; code: string; message: string };
 
 export const IPC = {
+  gemini: {
+    status: 'gemini:status',
+    setKey: 'gemini:setKey',
+    clearKey: 'gemini:clearKey',
+  },
   models: {
     list: 'models:list',
     get: 'models:get',
@@ -181,7 +186,20 @@ export type ModelListInput = {
   language?: string;
 };
 
+// F1-9. 키 원문은 어떤 형태로도 렌더러에 돌려주지 않는다.
+export type GeminiStatus = {
+  configured: boolean;
+  // OS 보안 저장소를 쓸 수 있는지. false면 키를 저장할 수 없다.
+  encryptionAvailable: boolean;
+};
+
 export type FitlmApi = {
+  gemini: {
+    status: () => Promise<IpcResult<GeminiStatus>>;
+    // 키를 Gemini로 확인한 뒤 암호화해 저장한다. 저장을 Gemini 사용 동의로 본다.
+    setKey: (input: { apiKey: string }) => Promise<IpcResult<null>>;
+    clearKey: () => Promise<IpcResult<null>>;
+  };
   models: {
     list: (
       input?: ModelListInput,

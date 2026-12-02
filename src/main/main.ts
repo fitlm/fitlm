@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
+import { registerGeminiIpc } from './ipc/gemini';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
 import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
@@ -63,6 +64,7 @@ app.whenReady().then(async () => {
   });
   // DB를 쓰는 IPC 핸들러가 창보다 먼저 준비되도록 창을 만들기 전에 연다.
   await initUserDb();
+  registerGeminiIpc(userDb);
   registerModelsIpc();
   registerOllamaIpc();
   registerLeaderboardIpc(userDb);
