@@ -7,6 +7,11 @@ import {
 } from '../shared/ipc';
 
 const api: FitlmApi = {
+  gemini: {
+    status: () => ipcRenderer.invoke(IPC.gemini.status),
+    setKey: (input) => ipcRenderer.invoke(IPC.gemini.setKey, input),
+    clearKey: () => ipcRenderer.invoke(IPC.gemini.clearKey),
+  },
   models: {
     list: (input) => ipcRenderer.invoke(IPC.models.list, input),
     get: (input) => ipcRenderer.invoke(IPC.models.get, input),
@@ -24,6 +29,7 @@ const api: FitlmApi = {
     explain: (input) => ipcRenderer.invoke(IPC.recommend.explain, input),
     cancelExplain: (input) =>
       ipcRenderer.invoke(IPC.recommend.explainCancel, input),
+    decide: (input) => ipcRenderer.invoke(IPC.recommend.decide, input),
     onExplainChunk: (callback) => {
       const listener = (_event: IpcRendererEvent, chunk: ExplanationChunk) =>
         callback(chunk);

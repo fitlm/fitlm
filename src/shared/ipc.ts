@@ -3,6 +3,11 @@ export type IpcResult<T> =
   | { ok: false; code: string; message: string };
 
 export const IPC = {
+  gemini: {
+    status: 'gemini:status',
+    setKey: 'gemini:setKey',
+    clearKey: 'gemini:clearKey',
+  },
   models: {
     list: 'models:list',
     get: 'models:get',
@@ -20,6 +25,7 @@ export const IPC = {
     explain: 'recommend:explain',
     explainChunk: 'recommend:explain:chunk',
     explainCancel: 'recommend:explain:cancel',
+    decide: 'recommend:decide',
   },
   test: {
     run: 'test:run',
@@ -43,6 +49,27 @@ export type ExplanationResponse = {
 export type ExplanationChunk = {
   recommendationId: RecommendationId;
   text: string;
+};
+
+// Gemini를 쓰지 못해 규칙으로 대체한 이유(기능명세 5장 "Gemini 연동").
+export type FallbackReason =
+  | 'NO_KEY'
+  | 'OFFLINE'
+  | 'KEY_INVALID'
+  | 'RATE_LIMITED'
+  | 'TIMEOUT'
+  | 'BAD_RESPONSE';
+
+// F1-8. 테스트 결과로 쓸 모델 하나를 정한다.
+export type DecisionResponse = {
+  recommendationId: RecommendationId;
+  runId: TestRunId;
+  source: 'gemini' | 'rule';
+  fallbackReason: FallbackReason | null;
+  chosen: { ollamaTag: string; modelId: ModelId | null };
+  reason: string;
+  // 테스트한 모델 전체의 순위. 규칙이면 reason은 null.
+  ranking: { ollamaTag: string; reason: string | null }[];
 };
 
 // F1-6·F1-7. 실행 id는 user.db 자동 증가 정수, 문항 id는 기준 데이터 slug다(docs/db-schema.md 3장).
@@ -181,7 +208,20 @@ export type ModelListInput = {
   language?: string;
 };
 
+// F1-9. 키 원문은 어떤 형태로도 렌더러에 돌려주지 않는다.
+export type GeminiStatus = {
+  configured: boolean;
+  // OS 보안 저장소를 쓸 수 있는지. false면 키를 저장할 수 없다.
+  encryptionAvailable: boolean;
+};
+
 export type FitlmApi = {
+  gemini: {
+    status: () => Promise<IpcResult<GeminiStatus>>;
+    // 키를 Gemini로 확인한 뒤 암호화해 저장한다. 저장을 Gemini 사용 동의로 본다.
+    setKey: (input: { apiKey: string }) => Promise<IpcResult<null>>;
+    clearKey: () => Promise<IpcResult<null>>;
+  };
   models: {
     list: (
       input?: ModelListInput,
@@ -211,6 +251,11 @@ export type FitlmApi = {
       recommendationId: RecommendationId;
     }) => Promise<IpcResult<null>>;
     onExplainChunk: (callback: (chunk: ExplanationChunk) => void) => () => void;
+    // F1-8. Gemini를 못 쓰면 규칙(정답률 → 속도)으로 정하고 source: rule로 알려 준다.
+    decide: (input: {
+      recommendationId: RecommendationId;
+      runId: TestRunId;
+    }) => Promise<IpcResult<DecisionResponse>>;
   };
   test: {
     // runId를 바로 돌려주고 실행은 백그라운드로 이어진다.

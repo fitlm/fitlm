@@ -2,15 +2,21 @@
 import { z } from 'zod';
 import { log } from '../logger';
 import {
+  DecisionRunNotFoundError,
+  DecisionRunNotReadyError,
+} from '../services/recommend-decide';
+import {
   RecommendationNotFoundError,
   type RecommendationExplainer,
   type RecommendationRecord,
 } from '../services/recommend-explain';
 import type {
+  DecisionResponse,
   ExplanationChunk,
   ExplanationResponse,
   IpcResult,
   RecommendationId,
+  TestRunId,
 } from '../../shared/ipc';
 import { fail, ok } from './result';
 
@@ -18,10 +24,19 @@ const RecommendationIdInputSchema = z.strictObject({
   recommendationId: z.number().int().positive(),
 });
 
+const DecideInputSchema = z.strictObject({
+  recommendationId: z.number().int().positive(),
+  runId: z.number().int().positive(),
+});
+
 export type RecommendHandlerDeps = {
   explainer: Pick<RecommendationExplainer, 'explain' | 'cancel'>;
   getRecommendation: (id: RecommendationId) => RecommendationRecord | null;
   onChunk: (chunk: ExplanationChunk) => void;
+  decide: (input: {
+    recommendationId: RecommendationId;
+    runId: TestRunId;
+  }) => Promise<DecisionResponse>;
 };
 
 const DB_UNAVAILABLE_MESSAGE = '데이터베이스를 열지 못했습니다';
@@ -69,6 +84,28 @@ export function createRecommendHandlers(deps: RecommendHandlerDeps | null) {
       } catch (e) {
         log.error('추천 이유 취소 확인 실패', e);
         return fail('INTERNAL_ERROR', '추천 이유 생성을 취소하지 못했습니다');
+      }
+    },
+
+    async decide(raw: unknown): Promise<IpcResult<DecisionResponse>> {
+      const input = DecideInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (!deps) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      try {
+        // Gemini 실패는 서비스가 규칙으로 대체하므로 여기까지 오는 것은 입력·데이터 문제다.
+        return ok(await deps.decide(input.data));
+      } catch (e) {
+        if (
+          e instanceof RecommendationNotFoundError ||
+          e instanceof DecisionRunNotFoundError ||
+          e instanceof DecisionRunNotReadyError
+        ) {
+          return fail(e.code, e.message);
+        }
+        log.error('최종 모델 결정 실패', e);
+        return fail('INTERNAL_ERROR', '최종 모델을 정하지 못했습니다');
       }
     },
   };

@@ -167,7 +167,8 @@ FitLLM은 사용자 PC 사양을 직접 읽어 실행 가능한 로컬 LLM을 �
 ### Gemini 연동 (F1-3·F1-4·F1-8·F1-9 공통)
 
 - **API 키**: 사용자가 설정 화면에서 직접 입력한다(F1-9). 앱에 키를 내장하지 않고 팀 중계 서버도 두지 않는다. Main이 Electron `safeStorage`로 암호화해 `user.db`의 `settings`에 보관하고, 키 원문은 렌더러로 돌려주지 않으며 로그에 남기지 않는다. OS 보안 저장소를 쓸 수 없으면(Linux에서 `safeStorage` 백엔드가 `basic_text`인 경우 등) 저장하지 않고 `SECURE_STORAGE_UNAVAILABLE`.
-- **호출**: Main이 Gemini REST API(`generateContent`)를 직접 호출한다. 키는 URL 쿼리가 아니라 `x-goog-api-key` 헤더로 보낸다. 응답은 JSON 스키마를 지정한 구조화 출력으로 받는다. 타임아웃 30초(스트리밍 아님). 기본 모델은 코드 상수로 두고, 구현할 때 최신 Flash 계열로 정해 이 문서에 적는다.
+- **호출**: Main이 Gemini **Interactions API**(`POST /v1beta/interactions`)를 직접 호출한다. `generateContent`는 2026-12 기준 레거시 API라 쓰지 않는다. 키는 URL 쿼리가 아니라 `x-goog-api-key` 헤더로 보낸다. 응답은 `response_format`(`type: text`, `mime_type: application/json`, `schema`)으로 구조화 출력을 받고, `steps[]`의 `model_output` 텍스트를 읽는다. 타임아웃 30초(스트리밍 아님). 기본 모델은 `gemini-3.8-flash`(2026-12 최신 안정 Flash, 코드 상수 `GEMINI_DEFAULT_MODEL`).
+- **서버 저장 끄기**: Interactions API는 기본으로 요청·응답을 Google 서버에 저장한다(무료 1일, 유료 55일). PC 사양을 보내므로 **항상 `store: false`**로 보낸다.
 - **보내는 정보** (이 목록 밖의 정보는 보내지 않는다)
   - 요청: `purpose`, `language`, `contextLength`
   - 내 PC 요약: `availableBytes`, `memoryType`, `ramBytes`, GPU 이름, `os`. CPU 모델명·사용자 경로·기기 식별자는 보내지 않는다
@@ -484,7 +485,7 @@ DB는 두 개로 나눈다. 팀이 관리하는 기준 데이터는 앱에 묶�
 - [ ] 모델 테스트 문항 10개를 어느 벤치마크에서, 어떤 기준으로 고를지
 - [ ] availableBytes 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정)
 - [x] 추천 점수(`score`) 규칙 확정 → 추천 순위는 Gemini가 정한다(F1-3). 대체 규칙은 판정 → LMArena 점수 → `paramsB` 순
-- [ ] Gemini 기본 모델과 요금·요청 한도: 구현할 때 최신 Flash 계열로 정하고 5장에 적는다
+- [x] Gemini 기본 모델 → `gemini-3.8-flash`(5장). 요금·요청 한도는 사용자 키 기준이라 앱에서 관리하지 않고, 한도 초과는 `RATE_LIMITED`로 규칙 대체
 - [ ] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드)
 - [ ] Ollama 설치 모델의 업데이트 확인 방식 검증 (레지스트리 manifest 비교)
 - [ ] 작업 유형별 모델 자동 전환을 이번 범위에 넣을지

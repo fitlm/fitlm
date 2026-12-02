@@ -1,13 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, ipcMain } from 'electron';
+import { createGeminiClient } from '../adapters/gemini';
 import { createOllamaClient } from '../adapters/ollama';
+import { createDecisionRepository } from '../db/decision-repository';
 import { createRecommendationRepository } from '../db/recommendation-repository';
 import {
   createSettingsRepository,
   SETTING_KEYS,
 } from '../db/settings-repository';
 import { createTestRunRepository } from '../db/test-run-repository';
+import type { GeminiKeyService } from '../services/gemini-key';
 import { findLatestModelSummaries } from '../services/model-test-results';
+import { decideModel } from '../services/recommend-decide';
 import {
   pickExplainModel,
   RecommendationExplainer,
@@ -24,7 +28,11 @@ function broadcastChunk(chunk: ExplanationChunk) {
 }
 
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
-export function registerRecommendIpc(db: DatabaseSync | null) {
+// gemini는 F1-9 키 서비스다. 키가 없거나 DB가 없으면 F1-8은 규칙으로 대체한다.
+export function registerRecommendIpc(
+  db: DatabaseSync | null,
+  gemini: GeminiKeyService | null,
+) {
   let handlers = createRecommendHandlers(null);
 
   if (db) {
@@ -32,6 +40,8 @@ export function registerRecommendIpc(db: DatabaseSync | null) {
     const settings = createSettingsRepository(db);
     const testRuns = createTestRunRepository(db);
     const ollama = createOllamaClient();
+    const geminiClient = createGeminiClient();
+    const decisions = createDecisionRepository(db);
     const explainer = new RecommendationExplainer({
       getRecommendation: recommendations.getRecommendation,
       findTestEvidence: (tags) => findLatestModelSummaries(testRuns, tags),
@@ -46,6 +56,18 @@ export function registerRecommendIpc(db: DatabaseSync | null) {
       explainer,
       getRecommendation: recommendations.getRecommendation,
       onChunk: broadcastChunk,
+      decide: (input) =>
+        decideModel(
+          {
+            getRecommendation: recommendations.getRecommendation,
+            getRun: testRuns.getRun,
+            getResults: testRuns.getResults,
+            loadKey: () => gemini?.loadKey() ?? null,
+            generateJson: geminiClient.generateJson,
+            saveDecision: decisions.saveDecision,
+          },
+          input,
+        ),
     });
   }
 
@@ -54,5 +76,8 @@ export function registerRecommendIpc(db: DatabaseSync | null) {
   );
   ipcMain.handle(IPC.recommend.explainCancel, (_event, raw: unknown) =>
     handlers.cancel(raw),
+  );
+  ipcMain.handle(IPC.recommend.decide, (_event, raw: unknown) =>
+    handlers.decide(raw),
   );
 }
