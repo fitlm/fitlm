@@ -27,6 +27,7 @@ npm start           # 개발 모드로 앱 실행
 npm run lint        # oxlint + oxfmt 검사
 npm run lint:fix    # 자동 수정
 npm run typecheck   # tsc --noEmit
+npm run seed:models # 모델 기준 데이터 생성 (docs/db-schema.md 5.5)
 npm test            # 테스트 실행 (Vitest)
 npm run test:watch  # 테스트 감시 모드
 npm run package     # 패키징 (forge.config.mts를 바꿨을 때)
