@@ -16,12 +16,12 @@ import {
   type TestRunProgress,
 } from './model-test-runner';
 
-function item(id: number, answer = 'B', purpose = 'general'): TestItem {
+function item(n: number, answer = 'B', purpose = 'general'): TestItem {
   return {
-    id,
+    id: `q${n}`,
     purpose,
     benchmark: 'mmlu',
-    question: `Q${id}`,
+    question: `Q${n}`,
     choices: ['w', 'x', 'y', 'z'],
     answer,
   };
@@ -117,7 +117,7 @@ describe('TestRunner.start', () => {
       {
         purpose: 'general',
         modelTags: ['qwen2.5:7b', 'llama3.1'],
-        itemIds: [1, 2],
+        itemIds: ['q1', 'q2'],
         startedAt: '2026-12-02T00:00:00.000Z',
       },
     ]);
@@ -129,7 +129,7 @@ describe('TestRunner.start', () => {
       'llama3.1:Q2',
     ]);
     expect(saved[0]).toEqual({
-      itemId: 1,
+      itemId: 'q1',
       ollamaTag: 'qwen2.5:7b',
       isCorrect: true,
       answer: 'B',
@@ -161,7 +161,7 @@ describe('TestRunner.start', () => {
     });
     await finished;
 
-    expect(saved.map((r) => r.itemId)).toEqual([1]);
+    expect(saved.map((r) => r.itemId)).toEqual(['q1']);
   });
 
   it('설치되지 않은 모델이 있으면 실행을 만들지 않고 TEST_MODEL_NOT_INSTALLED', async () => {
@@ -259,7 +259,7 @@ describe('TestRunner 실패·취소', () => {
     await expect(finished).resolves.toBe('done');
     expect(saved).toEqual([
       {
-        itemId: 1,
+        itemId: 'q1',
         ollamaTag: 'qwen2.5:7b',
         isCorrect: false,
         answer: null,
@@ -268,7 +268,7 @@ describe('TestRunner 실패·취소', () => {
         responseText: null,
         error: 'OLLAMA_TIMEOUT',
       },
-      expect.objectContaining({ itemId: 2, isCorrect: true, error: null }),
+      expect.objectContaining({ itemId: 'q2', isCorrect: true, error: null }),
     ]);
     expect(progress.map((p) => p.done)).toEqual([1, 2]);
   });
@@ -333,7 +333,7 @@ describe('TestRunner 실패·취소', () => {
     await expect(run.finished).resolves.toBe('cancelled');
     expect(calls[1]?.req.signal?.aborted).toBe(true);
     // 취소 전에 끝난 문항만 남는다.
-    expect(saved.map((r) => r.itemId)).toEqual([1]);
+    expect(saved.map((r) => r.itemId)).toEqual(['q1']);
     expect(finished.map((f) => f.status)).toEqual(['cancelled']);
     expect(runner.activeRunId).toBeNull();
   });

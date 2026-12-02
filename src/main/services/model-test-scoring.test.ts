@@ -13,7 +13,7 @@ const CHOICES = ['Berlin', 'Paris', 'Madrid', 'Rome'];
 
 function mcq(overrides: Partial<TestItem> = {}): TestItem {
   return {
-    id: 1,
+    id: 'mmlu-1',
     purpose: 'general',
     benchmark: 'mmlu',
     question: 'What is the capital of France?',
@@ -25,7 +25,7 @@ function mcq(overrides: Partial<TestItem> = {}): TestItem {
 
 function open(answer: string, overrides: Partial<TestItem> = {}): TestItem {
   return {
-    id: 2,
+    id: 'gsm8k-1',
     purpose: 'math',
     benchmark: 'gsm8k',
     question: 'How many?',
@@ -37,23 +37,24 @@ function open(answer: string, overrides: Partial<TestItem> = {}): TestItem {
 
 describe('selectTestItems', () => {
   const items = [
-    mcq({ id: 10 }),
-    mcq({ id: 2 }),
-    mcq({ id: 3, purpose: 'coding' }),
-    mcq({ id: 1 }),
+    mcq({ id: 'q10' }),
+    mcq({ id: 'q2' }),
+    mcq({ id: 'q3', purpose: 'coding' }),
+    mcq({ id: 'q1' }),
   ];
 
   it('목적이 같은 문항을 id 순으로 itemCount개 고른다', () => {
     expect(selectTestItems(items, 'general', 2).map((i) => i.id)).toEqual([
-      1, 2,
+      'q1',
+      'q2',
     ]);
   });
 
-  it('문자열 id도 숫자 크기 순으로 정렬한다', () => {
-    const stringIds = [mcq({ id: 'q10' }), mcq({ id: 'q2' })];
+  it('id 안의 숫자는 자릿수가 달라도 크기 순으로 정렬한다', () => {
+    const stringIds = [mcq({ id: 'mmlu-10' }), mcq({ id: 'mmlu-2' })];
     expect(selectTestItems(stringIds, 'general').map((i) => i.id)).toEqual([
-      'q2',
-      'q10',
+      'mmlu-2',
+      'mmlu-10',
     ]);
   });
 

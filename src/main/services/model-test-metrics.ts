@@ -8,14 +8,9 @@ export type ItemOutcome = {
   tokensPerSec: number | null;
 };
 
-export type TestModelSummary = {
-  ollamaTag: string;
-  correct: number;
-  total: number;
-  accuracyPct: number;
-  avgLatencyMs: number | null;
-  avgTokensPerSec: number | null;
-};
+import type { TestModelSummary } from '../../shared/ipc';
+
+export type { TestModelSummary } from '../../shared/ipc';
 
 const NANOS_PER_SEC = 1e9;
 

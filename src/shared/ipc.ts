@@ -11,7 +11,67 @@ export const IPC = {
     listSnapshots: 'leaderboard:listSnapshots',
     diff: 'leaderboard:diff',
   },
+  test: {
+    run: 'test:run',
+    runProgress: 'test:run:progress',
+    runCancel: 'test:run:cancel',
+    getResult: 'test:getResult',
+    listRuns: 'test:listRuns',
+  },
 } as const;
+
+// F1-6·F1-7. 실행 id는 user.db 자동 증가 정수, 문항 id는 기준 데이터 slug다(docs/db-schema.md 3장).
+export type TestRunId = number;
+export type TestItemId = string;
+export type TestRunStatus = 'running' | 'done' | 'cancelled' | 'failed';
+
+export type TestRunInput = {
+  modelTags: string[];
+  purpose: string;
+  itemCount?: number;
+};
+
+export type TestRunProgress = {
+  runId: TestRunId;
+  ollamaTag: string;
+  // 모델별 진행 문항 수
+  done: number;
+  total: number;
+};
+
+export type TestItemResult = {
+  itemId: TestItemId;
+  ollamaTag: string;
+  isCorrect: boolean;
+  // 응답에서 뽑은 답(객관식은 선택지 문자). 뽑지 못하면 null
+  answer: string | null;
+  // 타임아웃으로 응답을 받지 못한 문항은 null
+  latencyMs: number | null;
+  tokensPerSec: number | null;
+  responseText: string | null;
+  error: 'OLLAMA_TIMEOUT' | null;
+};
+
+export type TestModelSummary = {
+  ollamaTag: string;
+  correct: number;
+  total: number;
+  accuracyPct: number;
+  // 응답을 하나도 받지 못하면 null
+  avgLatencyMs: number | null;
+  avgTokensPerSec: number | null;
+};
+
+export type TestRunResult = {
+  runId: TestRunId;
+  purpose: string;
+  status: TestRunStatus;
+  // 실행 순서대로. 실행 중이면 지금까지의 결과로 계산한다.
+  models: TestModelSummary[];
+  items: TestItemResult[];
+  startedAt: string;
+  finishedAt: string | null;
+};
 
 // 엔티티 ID 타입(integer vs string)은 기능명세 미결 사항이라 둘 다 받는다.
 // docs/db-schema.md 3장 ID 규칙이 합의되면 좁힌다.
@@ -73,5 +133,18 @@ export type FitlmApi = {
     diff: (
       input?: LeaderboardDiffInput,
     ) => Promise<IpcResult<LeaderboardDiffResponse>>;
+  };
+  test: {
+    // runId를 바로 돌려주고 실행은 백그라운드로 이어진다.
+    run: (input: TestRunInput) => Promise<IpcResult<{ runId: TestRunId }>>;
+    cancel: (input: { runId: TestRunId }) => Promise<IpcResult<null>>;
+    getResult: (input: {
+      runId: TestRunId;
+    }) => Promise<IpcResult<TestRunResult>>;
+    listRuns: () => Promise<IpcResult<{ items: TestRunResult[] }>>;
+    // 구독 해제 함수를 돌려준다.
+    onRunProgress: (
+      callback: (progress: TestRunProgress) => void,
+    ) => () => void;
   };
 };
