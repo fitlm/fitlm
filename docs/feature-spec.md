@@ -90,43 +90,51 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 2026-12-03 변경: F5 챗봇·F6 대시보드·F1-10 비교 플레이그라운드·F4-5 모델 삭제를 추가하고, F4-4를 필수로 올렸다. F1-6 테스트는 "맞춤 테스트(Gemini 출제·채점)"와 "기본 테스트(벤치마크 문항)" 두 방식을 앱이 자동으로 고른다. 이미 구현 중인 기능의 ID·채널은 바꾸지 않고, 필드와 채널을 더하는 방식으로 고쳤다.
 
-| ID    | 세부 기능                                                   | 우선순위 | IPC 채널                                                                           | 웹 버전 대응                             |
-| ----- | ----------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
-| F3-1  | PC 사양 자동 감지                                           | 필수     | `hardware:detect`                                                                  | `POST /hardware/resolve` (대체)          |
-| F3-2  | GPU 직접 선택 (감지 실패·보정용)                            | 필수     | `gpus:list`                                                                        | `GET /gpus`                              |
-| F3-3  | 하드웨어 수동 보정 저장                                     | 필수     | `hardware:saveOverride`                                                            | 신규                                     |
-| F3-4  | 양자화·문맥 길이별 실행 가능 판정                           | 필수     | `compat:estimate`                                                                  | `POST /compatibility`                    |
-| F1-1  | 모델 목록 조회·필터                                         | 필수     | `models:list`                                                                      | `GET /models`                            |
-| F1-2  | 모델 상세·양자화 목록                                       | 필수     | `models:get`                                                                       | `GET /models/{id}`                       |
-| F1-3  | Gemini 후보 추천 (규칙 기반 대체)                           | 필수     | `recommend:create`                                                                 | `POST /recommendations`                  |
-| F1-4  | 추천 이유 (Gemini 요약·Ollama 대체)                         | 필수     | `recommend:explain`, `settings:get`, `settings:set`                                | `POST /recommendations/{id}/explanation` |
-| F1-5  | Ollama 연결 상태 확인                                       | 필수     | `ollama:status`, `ollama:openDownload`                                             | 신규                                     |
-| F1-6  | 모델 테스트 실행 (맞춤·기본 자동 선택)                      | 필수     | `test:run`                                                                         | 신규                                     |
-| F1-7  | 테스트 결과 조회·모델 간 비교                               | 필수     | `test:getResult`, `test:listRuns`                                                  | 신규                                     |
-| F1-8  | 테스트 결과로 최종 모델 결정 (Gemini)                       | 필수     | `recommend:decide`                                                                 | 신규                                     |
-| F1-9  | Gemini API 키 설정                                          | 필수     | `gemini:status`, `gemini:setKey`, `gemini:clearKey`                                | 신규                                     |
-| F1-10 | 비교 플레이그라운드 (같은 질문을 두 모델에)                 | 선택     | `compare:send`, `compare:send:cancel`                                              | 신규                                     |
-| F1-11 | 모델 카드 (README·구성 정보)                                | 필수     | `models:getCard`                                                                   | 신규                                     |
-| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`            | 신규                                     |
-| F2-1  | 리더보드 스냅샷 수집                                        | 필수     | `leaderboard:fetch`                                                                | 신규 (웹은 서버 배치)                    |
-| F2-2  | 스냅샷 목록                                                 | 필수     | `leaderboard:listSnapshots`                                                        | `GET /leaderboards/snapshots`            |
-| F2-3  | 두 스냅샷 비교                                              | 필수     | `leaderboard:diff`                                                                 | `GET /leaderboards/diff`                 |
-| F4-1  | 설치 모델 자동 감지                                         | 선택     | `installed:scan`                                                                   | 신규 (웹은 수동 등록)                    |
-| F4-2  | 설치 기록 목록·수동 등록                                    | 선택     | `installed:list`, `installed:selectFile`, `installed:create`                       | `GET`·`POST /installed-models`           |
-| F4-3  | 새 버전 확인                                                | 선택     | `installed:checkUpdate`                                                            | `GET /installed-models/{id}/updates`     |
-| F4-4  | 모델 설치 (`ollama pull`, 진행률)                           | **필수** | `installed:pull`                                                                   | 신규                                     |
-| F4-5  | 모델 삭제 (비교 후 남은 후보 정리)                          | 필수     | `installed:remove`                                                                 | 신규                                     |
-| F4-6  | 모델 실행 설정 (문맥 길이·GPU 레이어 등)                    | 필수     | `modelSettings:get`, `modelSettings:set`                                           | 신규                                     |
-| F5-1  | 대화 세션 만들기·목록·삭제                                  | 필수     | `chat:createSession`, `chat:listSessions`, `chat:getSession`, `chat:deleteSession` | 신규                                     |
-| F5-2  | Gemini 상담 대화                                            | 필수     | `chat:send`                                                                        | 신규                                     |
-| F5-3  | 상담 내용으로 추천 받기·비교                                | 필수     | `chat:recommend`, `chat:startCompare`                                              | 신규                                     |
-| F5-4  | 고른 로컬 모델로 이어서 해결 대화                           | 필수     | `chat:startSolve`, `chat:send`                                                     | 신규                                     |
-| F5-5  | 메시지별 추론 기록 (토큰·지연 시간)                         | 필수     | `chat:getSession`                                                                  | 신규                                     |
-| F5-6  | 답 잘림 안내 (길이 제한으로 끊긴 답)                        | 필수     | `chat:send` (화면 안내)                                                            | 신규                                     |
-| F6-1  | 실시간 자원 모니터링 (CPU·RAM·GPU)                          | 필수     | `dashboard:start`, `dashboard:stop`                                                | 신규                                     |
-| F6-2  | 실행 중인 모델과 GPU/CPU 분배                               | 필수     | `dashboard:start`(같은 이벤트), `ollama:unload`                                    | 신규                                     |
-| F6-3  | 추론 사용량 통계                                            | 필수     | `dashboard:usage`                                                                  | 신규                                     |
-| F6-4  | Ollama 로그 보기                                            | 필수     | `ollama:logs`                                                                      | 신규                                     |
+**발표(2026-12-08) 일정**: 시연 흐름 "상담 → 비교 → 해결"에 필요한 기능만 발표 전에 만들고, 이 흐름이 의존하지 않는 기능은 발표 뒤로 미룬다. 우선순위(필수·선택)는 바꾸지 않고 만드는 시점만 정한다.
+
+- `발표 전`: 시연 흐름에 꼭 필요하다. 화면(챗봇·추천 카드·진행률·A/B 비교 표)도 여기에 포함된다.
+- `여유 시`: 시연 흐름과 독립이라 다른 작업을 막지 않는다. 발표 전 작업이 끝나면 대시보드 게이지(F6-1·F6-2) → 모델 삭제(F4-5) → 리더보드 탭(F2-2·F2-3) 순으로 붙인다.
+- `발표 후`: 다른 기능이 의존하지 않아 빼도 흐름이 끊기지 않는다. 마이그레이션 `0004-extras`도 발표 후에 추가한다.
+- 기능 안에서도 일부는 발표 후로 미룬다: F1-6은 기본 테스트(문항 10개, 목적 1~2개)를 먼저 하고 맞춤 테스트는 그다음, 항목별 채점(`criteria`)과 F1-7 레이더 차트는 발표 후. 키가 없을 때의 추천 마법사 화면(5장)도 발표 후(규칙 대체 백엔드는 이미 있다).
+- F1-11·F4-6·F5-6·F6-3·F6-4는 우선순위가 필수지만 발표 후로 표시했다. 팀 합의가 필요하다.
+
+| ID    | 세부 기능                                                   | 우선순위 | 발표(12/8) | IPC 채널                                                                           | 웹 버전 대응                             |
+| ----- | ----------------------------------------------------------- | -------- | ---------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
+| F3-1  | PC 사양 자동 감지                                           | 필수     | 발표 전    | `hardware:detect`                                                                  | `POST /hardware/resolve` (대체)          |
+| F3-2  | GPU 직접 선택 (감지 실패·보정용)                            | 필수     | 발표 전    | `gpus:list`                                                                        | `GET /gpus`                              |
+| F3-3  | 하드웨어 수동 보정 저장                                     | 필수     | 발표 전    | `hardware:saveOverride`                                                            | 신규                                     |
+| F3-4  | 양자화·문맥 길이별 실행 가능 판정                           | 필수     | 발표 전    | `compat:estimate`                                                                  | `POST /compatibility`                    |
+| F1-1  | 모델 목록 조회·필터                                         | 필수     | 발표 전    | `models:list`                                                                      | `GET /models`                            |
+| F1-2  | 모델 상세·양자화 목록                                       | 필수     | 발표 전    | `models:get`                                                                       | `GET /models/{id}`                       |
+| F1-3  | Gemini 후보 추천 (규칙 기반 대체)                           | 필수     | 발표 전    | `recommend:create`                                                                 | `POST /recommendations`                  |
+| F1-4  | 추천 이유 (Gemini 요약·Ollama 대체)                         | 필수     | 발표 전    | `recommend:explain`, `settings:get`, `settings:set`                                | `POST /recommendations/{id}/explanation` |
+| F1-5  | Ollama 연결 상태 확인                                       | 필수     | 발표 전    | `ollama:status`, `ollama:openDownload`                                             | 신규                                     |
+| F1-6  | 모델 테스트 실행 (맞춤·기본 자동 선택)                      | 필수     | 발표 전    | `test:run`                                                                         | 신규                                     |
+| F1-7  | 테스트 결과 조회·모델 간 비교                               | 필수     | 발표 전    | `test:getResult`, `test:listRuns`                                                  | 신규                                     |
+| F1-8  | 테스트 결과로 최종 모델 결정 (Gemini)                       | 필수     | 발표 전    | `recommend:decide`                                                                 | 신규                                     |
+| F1-9  | Gemini API 키 설정                                          | 필수     | 발표 전    | `gemini:status`, `gemini:setKey`, `gemini:clearKey`                                | 신규                                     |
+| F1-10 | 비교 플레이그라운드 (같은 질문을 두 모델에)                 | 선택     | 발표 후    | `compare:send`, `compare:send:cancel`                                              | 신규                                     |
+| F1-11 | 모델 카드 (README·구성 정보)                                | 필수     | 발표 후    | `models:getCard`                                                                   | 신규                                     |
+| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | 발표 후    | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`            | 신규                                     |
+| F2-1  | 리더보드 스냅샷 수집                                        | 필수     | 발표 전    | `leaderboard:fetch`                                                                | 신규 (웹은 서버 배치)                    |
+| F2-2  | 스냅샷 목록                                                 | 필수     | 여유 시    | `leaderboard:listSnapshots`                                                        | `GET /leaderboards/snapshots`            |
+| F2-3  | 두 스냅샷 비교                                              | 필수     | 여유 시    | `leaderboard:diff`                                                                 | `GET /leaderboards/diff`                 |
+| F4-1  | 설치 모델 자동 감지                                         | 선택     | 발표 전    | `installed:scan`                                                                   | 신규 (웹은 수동 등록)                    |
+| F4-2  | 설치 기록 목록·수동 등록                                    | 선택     | 발표 후    | `installed:list`, `installed:selectFile`, `installed:create`                       | `GET`·`POST /installed-models`           |
+| F4-3  | 새 버전 확인                                                | 선택     | 발표 후    | `installed:checkUpdate`                                                            | `GET /installed-models/{id}/updates`     |
+| F4-4  | 모델 설치 (`ollama pull`, 진행률)                           | **필수** | 발표 전    | `installed:pull`                                                                   | 신규                                     |
+| F4-5  | 모델 삭제 (비교 후 남은 후보 정리)                          | 필수     | 여유 시    | `installed:remove`                                                                 | 신규                                     |
+| F4-6  | 모델 실행 설정 (문맥 길이·GPU 레이어 등)                    | 필수     | 발표 후    | `modelSettings:get`, `modelSettings:set`                                           | 신규                                     |
+| F5-1  | 대화 세션 만들기·목록·삭제                                  | 필수     | 발표 전    | `chat:createSession`, `chat:listSessions`, `chat:getSession`, `chat:deleteSession` | 신규                                     |
+| F5-2  | Gemini 상담 대화                                            | 필수     | 발표 전    | `chat:send`                                                                        | 신규                                     |
+| F5-3  | 상담 내용으로 추천 받기·비교                                | 필수     | 발표 전    | `chat:recommend`, `chat:startCompare`                                              | 신규                                     |
+| F5-4  | 고른 로컬 모델로 이어서 해결 대화                           | 필수     | 발표 전    | `chat:startSolve`, `chat:send`                                                     | 신규                                     |
+| F5-5  | 메시지별 추론 기록 (토큰·지연 시간)                         | 필수     | 발표 전    | `chat:getSession`                                                                  | 신규                                     |
+| F5-6  | 답 잘림 안내 (길이 제한으로 끊긴 답)                        | 필수     | 발표 후    | `chat:send` (화면 안내)                                                            | 신규                                     |
+| F6-1  | 실시간 자원 모니터링 (CPU·RAM·GPU)                          | 필수     | 여유 시    | `dashboard:start`, `dashboard:stop`                                                | 신규                                     |
+| F6-2  | 실행 중인 모델과 GPU/CPU 분배                               | 필수     | 여유 시    | `dashboard:start`(같은 이벤트), `ollama:unload`                                    | 신규                                     |
+| F6-3  | 추론 사용량 통계                                            | 필수     | 발표 후    | `dashboard:usage`                                                                  | 신규                                     |
+| F6-4  | Ollama 로그 보기                                            | 필수     | 발표 후    | `ollama:logs`                                                                      | 신규                                     |
 
 ## 4. 기능 3 · PC 사양 분석
 
