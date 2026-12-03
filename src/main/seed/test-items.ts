@@ -1,5 +1,7 @@
-// F1-6 테스트 문항 기준 데이터(docs/db-schema.md 5.3).
-// 문항 선정 기준이 기능명세 미결 사항이라 아직 비어 있다. 채워지면 JSON만 고치면 된다.
+// F1-6 기본 테스트 문항 기준 데이터(docs/db-schema.md 5.3). 원본은 모두 MIT 라이선스다.
+// - general: MMLU(cais/mmlu) 10개 과목에서 과목별 test 분할 첫 문항
+// - coding: CRUXEval-O(cruxeval-org/cruxeval) sample_0부터, 출력이 문자열·정수이고
+//   함수가 12줄 이하인 첫 10개(공백뿐인 출력 제외). 리스트 출력은 표기 차이로 오채점돼 뺐다.
 import { z } from 'zod';
 import type { TestItem } from '../services/model-test-scoring';
 import raw from './test-items.json';
