@@ -3,6 +3,10 @@ export type IpcResult<T> =
   | { ok: false; code: string; message: string };
 
 export const IPC = {
+  settings: {
+    get: 'settings:get',
+    set: 'settings:set',
+  },
   gemini: {
     status: 'gemini:status',
     setKey: 'gemini:setKey',
@@ -259,7 +263,25 @@ export type GeminiStatus = {
   encryptionAvailable: boolean;
 };
 
+// settings:get·set 허용 키와 값 형식(기능명세 8장 "설정 채널"). 비밀 값(Gemini 키)은 넣지 않는다.
+export type AppSettings = {
+  // F1-4 설명에 쓸 Ollama 태그. null이면 설치된 모델 중 가장 작은 것
+  explainModel: string | null;
+};
+
+export type AppSettingKey = keyof AppSettings;
+
 export type FitlmApi = {
+  settings: {
+    get: <K extends AppSettingKey>(input: {
+      key: K;
+    }) => Promise<IpcResult<{ key: K; value: AppSettings[K] }>>;
+    // value가 null이면 기본값으로 되돌린다.
+    set: <K extends AppSettingKey>(input: {
+      key: K;
+      value: AppSettings[K];
+    }) => Promise<IpcResult<null>>;
+  };
   gemini: {
     status: () => Promise<IpcResult<GeminiStatus>>;
     // 키를 Gemini로 확인한 뒤 암호화해 저장한다. 저장을 Gemini 사용 동의로 본다.

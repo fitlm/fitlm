@@ -1,6 +1,6 @@
 # 데이터 저장 설계
 
-> 상태: **확정** (#9 머지, 2026-12-03). 기능명세서 9장과 `docs/agent-coding-rules.md` 7장이 이 문서를 따른다.
+> 상태: **확정** (#9 머지, 2026-12-03). 기능명세서 11장과 `docs/agent-coding-rules.md` 7장이 이 문서를 따른다.
 > 기준 문서: `docs/feature-spec.md`
 
 ## 1. 요약
@@ -25,12 +25,15 @@
 - 최신순 목록, 실행별 결과 조회, 직전 스냅샷 해시 비교 같은 조회가 SQL 한 줄이다.
 - `node:sqlite`는 Node 내장이라 네이티브 모듈 빌드가 없다. Electron 45(Node 24.22)에서 플래그 없이 동작함을 확인했다(SQLite 3.54).
 
-## 3. ID 규칙 (명세 11장 미결 사항 해결 제안)
+## 3. ID 규칙 (명세 13장 미결 사항 해결 제안)
 
-| 엔티티                                                   | 타입                         | 예                    | 이유                                                                                    |
-| -------------------------------------------------------- | ---------------------------- | --------------------- | --------------------------------------------------------------------------------------- |
-| `modelId`, `gpuId`, 테스트 문항 `itemId`                 | **string** (kebab-case slug) | `qwen2.5-7b-instruct` | 앱 버전이 바뀌어도 같은 대상을 가리켜야 사용자 기록이 깨지지 않는다. JSON에서 읽기 쉽다 |
-| `recommendationId`, `runId`, `snapshotId`, `installedId` | **integer** (자동 증가)      | `42`                  | 한 PC 안에서만 쓰는 기록 번호. 명세의 `runId: integer`와 일치                           |
+| 엔티티                                                                                                             | 타입                         | 예                    | 이유                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------- | --------------------- | --------------------------------------------------------------------------------------- |
+| `modelId`, `gpuId`, 테스트 문항 `itemId`                                                                           | **string** (kebab-case slug) | `qwen2.5-7b-instruct` | 앱 버전이 바뀌어도 같은 대상을 가리켜야 사용자 기록이 깨지지 않는다. JSON에서 읽기 쉽다 |
+| `recommendationId`, `runId`, `snapshotId`, `installedId`, `decisionId`, `sessionId`, 채팅 메시지 `id`, `testSetId` | **integer** (자동 증가)      | `42`                  | 한 PC 안에서만 쓰는 기록 번호. 명세의 `runId: integer`와 일치                           |
+
+- 맞춤 테스트(F1-6 `custom`) 문항은 기준 데이터가 아니라 실행마다 Gemini가 만들므로 `itemId`를 `custom-{순번}`(1부터)으로 둔다. 실행 안에서만 유일하다. 문항 세트(F1-12)로 돌릴 때도 같은 형식이며 순번은 `test_set_items.seq`다.
+- 모델 실행 설정(F4-6)은 정수 id 없이 `ollamaTag`를 키로 쓴다(명세 11장). 모델마다 한 행이고 `installed_models` 행과 연결하지 않는다.
 
 - 기준 데이터 ID는 한 번 배포하면 바꾸지 않는다. 모델을 빼더라도 같은 ID를 다른 모델에 재사용하지 않는다.
 - 사용자 기록은 기준 데이터 ID를 FK 없이 문자열로 저장한다(기준 데이터는 DB 밖에 있음). 나중에 기준 데이터에서 빠진 모델도 기록이 남도록 모델 이름을 함께 저장한다.
@@ -151,7 +154,7 @@
 
 ## 6. 사용자 데이터 (SQLite `user.db`) 테이블
 
-명세 9장의 테이블 9개를 그대로 쓴다. 새 테이블은 없다.
+명세 11장의 테이블 15개를 쓴다. `0001-init`이 6.1~6.6의 9개, `0002-gemini`가 `recommendation_decisions`(6.7), `0003-chat`이 `chat_sessions`·`chat_messages`(6.8), `0004-extras`가 `test_sets`·`test_set_items`·`model_settings`(6.9)를 만든다.
 
 ### 6.1 `hardware_profile` (F3-1, F3-3)
 
@@ -221,7 +224,7 @@ CREATE TABLE recommendation_candidates (
 
 ### 6.4 `test_runs`, `test_results` (F1-6, F1-7)
 
-#8 `TestRunStore`(`createRun`, `saveItemResult`, `finishRun`)와 1:1로 맞춘다.
+#8 `TestRunStore`(`createRun`, `saveItemResult`, `finishRun`)와 1:1로 맞춘다. 아래는 `0001-init` 기준이며, 맞춤 테스트용 컬럼은 `0003-chat`에서 바뀐다(6.8).
 
 ```sql
 CREATE TABLE test_runs (
@@ -281,7 +284,9 @@ CREATE INDEX leaderboard_entries_snapshot ON leaderboard_entries (snapshot_id);
 
 - 용량 추정: 항목 1,000개 × 약 100바이트 = 스냅샷당 약 100KB. 하루 한 번 새로 생겨도 1년 약 36MB이고, 내용이 같으면 해시로 생성을 건너뛰므로 실제로는 더 작다. 보존 기간 정리는 당장 두지 않는다.
 
-### 6.6 `installed_models` (F4-1~F4-4)
+### 6.6 `installed_models` (F4-1~F4-5)
+
+`0001-init` 기준이며, `added_by_session_id`는 `0003-chat`에서 추가한다(6.8).
 
 ```sql
 CREATE TABLE installed_models (
@@ -342,13 +347,244 @@ CREATE INDEX recommendation_decisions_latest
 
 - Gemini 키는 새 테이블 없이 `settings`의 `geminiApiKey` 키에 `safeStorage` 암호문(base64 문자열)으로 둔다. 원문은 DB에도 남기지 않는다.
 
+### 6.8 챗봇·테스트 방식 (마이그레이션 `0003-chat`, F5·F1-6·F4-4·F4-5)
+
+챗봇(기능명세 8장), 맞춤·기본 테스트(F1-6), 비교 후 삭제(F4-5)를 위해 추가한다. `0001`·`0002`는 고치지 않는다.
+
+**`chat_sessions`** (F5-1~F5-4): 한 문제 = 한 세션.
+
+```sql
+CREATE TABLE chat_sessions (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',        -- 첫 사용자 메시지 전까지 빈 문자열
+  stage TEXT NOT NULL CHECK (stage IN ('consult', 'compare', 'solve')),
+  intake_json TEXT CHECK (intake_json IS NULL OR json_valid(intake_json)),  -- F5-2 intake
+  problem_summary TEXT,
+  recommendation_id INTEGER REFERENCES recommendations(id) ON DELETE SET NULL,
+  run_id INTEGER REFERENCES test_runs(id) ON DELETE SET NULL,
+  decision_id INTEGER REFERENCES recommendation_decisions(id) ON DELETE SET NULL,
+  chosen_ollama_tag TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX chat_sessions_updated_at ON chat_sessions (updated_at DESC);
+```
+
+- `intake_json`은 F5-2 구조화 출력의 `intake`(`ready`, `title`, `purpose`, `language`, `contextLength`, `problemSummary`)를 그대로 둔다. 조회 조건에 쓰지 않으므로 JSON이다(4장). `ready`가 true일 때만 갱신한다.
+- `problem_summary`는 `intake.problemSummary`와 같은 값이지만, F1-6 맞춤 출제와 F5-4 시스템 지시문이 읽으므로 컬럼으로 뺀다.
+- `recommendation_id`·`run_id`·`decision_id`는 가장 최근 값이다. 다시 추천하면 덮어쓰고, 이전 추천은 카드 메시지(`chat_messages.content`)가 가리킨다.
+- `updated_at`은 메시지 추가·단계 변경 때 갱신한다(`chat:listSessions` 최근 수정 순).
+
+**`chat_messages`** (F5-2·F5-5, F6-3 통계 원본)
+
+```sql
+CREATE TABLE chat_messages (
+  id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  kind TEXT NOT NULL DEFAULT 'text'
+    CHECK (kind IN ('text', 'recommendation', 'compare', 'decision', 'handoff')),
+  stage TEXT NOT NULL CHECK (stage IN ('consult', 'compare', 'solve')),
+  content TEXT NOT NULL,                 -- 카드 kind는 가리키는 id의 JSON
+  provider TEXT CHECK (provider IS NULL OR provider IN ('gemini', 'ollama')),
+  model TEXT,                            -- provider가 NULL이면 NULL
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  ttft_ms INTEGER,
+  latency_ms INTEGER,
+  load_ms INTEGER,                       -- Ollama load_duration, Gemini는 NULL
+  tokens_per_sec REAL,                   -- Gemini는 NULL
+  options_json TEXT CHECK (options_json IS NULL OR json_valid(options_json)),
+  finish_reason TEXT
+    CHECK (finish_reason IS NULL OR finish_reason IN ('stop', 'length', 'cancelled', 'error')),
+  error TEXT,                            -- 허용 값은 아래 목록, CHECK 없음
+  created_at TEXT NOT NULL
+);
+CREATE INDEX chat_messages_session ON chat_messages (session_id, id);
+-- F6-3: 기간으로 자르고 provider·model로 묶는다. 사용자 메시지·앱 카드는 provider가 NULL이라 뺀다.
+CREATE INDEX chat_messages_usage
+  ON chat_messages (created_at, provider, model) WHERE provider IS NOT NULL;
+```
+
+- 대화 순서는 `id` 순이다(`chat:getSession`의 시간순). 같은 밀리초에 생긴 메시지도 순서가 섞이지 않는다.
+- `provider`·`model`은 Gemini나 Ollama가 답한 메시지에만 채운다. 사용자 메시지와 앱이 만든 카드·구분선은 NULL이므로 F6-3 요청 수에 들어가지 않는다.
+- **카드 메시지의 `content`**: 화면이 기존 IPC로 내용을 불러오도록 가리키는 id만 JSON으로 둔다. 데이터는 원래 테이블에 이미 있으므로 복사하지 않는다.
+
+| `kind`           | `content`                  |
+| ---------------- | -------------------------- |
+| `text`           | 메시지 본문                |
+| `recommendation` | `{"recommendationId": 12}` |
+| `compare`        | `{"runId": 5}`             |
+| `decision`       | `{"decisionId": 3}`        |
+| `handoff`        | 구분선 문구(본문 그대로)   |
+
+- 생성 중인 어시스턴트 메시지는 `content`를 빈 문자열, `finish_reason`을 NULL로 먼저 만들고 끝나면 채운다. 취소하면 받은 데까지 저장하고 `finish_reason = 'cancelled'`.
+- `error` 허용 값: Gemini 상담(F5-2)은 5장 `fallbackReason` 값(`NO_KEY`·`OFFLINE`·`KEY_INVALID`·`RATE_LIMITED`·`TIMEOUT`·`BAD_RESPONSE`), 해결 대화(F5-4)는 `OLLAMA_TIMEOUT`·`OLLAMA_UNAVAILABLE`. CHECK로 고정하지 않는다. SQLite는 CHECK를 바꾸려면 테이블을 다시 만들어야 해서, 값이 늘 때마다 마이그레이션이 생기기 때문이다. 대신 `db/` 계층에서 zod로 검증한다.
+- 세션을 지우면(F5-1) 메시지도 같이 지워지므로 F6-3 통계에서도 빠진다.
+
+**`test_runs` 컬럼 추가** (F1-6)
+
+```sql
+-- 기존 실행은 모두 기본 테스트였다.
+ALTER TABLE test_runs ADD COLUMN mode TEXT NOT NULL DEFAULT 'benchmark'
+  CHECK (mode IN ('custom', 'benchmark'));
+ALTER TABLE test_runs ADD COLUMN fallback_reason TEXT
+  CHECK (fallback_reason IS NULL OR fallback_reason IN
+    ('NO_KEY', 'OFFLINE', 'KEY_INVALID', 'RATE_LIMITED', 'TIMEOUT', 'BAD_RESPONSE'));
+-- 세션을 지워도 테스트 기록은 남긴다(F1-7 지난 실행, F6-3 통계)
+ALTER TABLE test_runs ADD COLUMN session_id INTEGER
+  REFERENCES chat_sessions(id) ON DELETE SET NULL;
+```
+
+- `mode`는 실제로 쓴 방식이다. `auto`는 저장하지 않는다. 맞춤 출제가 실패해 기본 테스트로 바뀌면 `mode = 'benchmark'`로 고치고 `fallback_reason`을 채운다.
+- 맞춤 테스트는 실행을 만든 뒤 출제가 끝나야 문항이 정해지므로, `item_ids_json`은 `[]`로 만들고 출제 뒤 `["custom-1", …]`로 갱신한다.
+
+**`test_results` 다시 만들기** (F1-6, F1-7)
+
+맞춤 테스트는 `is_correct`가 NULL이어야 하는데(F1-7), `0001`에서 `NOT NULL`로 만들었고 SQLite는 `ALTER`로 이를 풀 수 없다. 그래서 새 테이블을 만들어 옮긴다. `test_results`를 참조하는 테이블이 없으므로 외래 키를 끄지 않아도 되고, 마이그레이션 트랜잭션 하나 안에서 끝난다.
+
+```sql
+CREATE TABLE test_results_new (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES test_runs(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,                 -- 맞춤 테스트는 custom-{순번}
+  ollama_tag TEXT NOT NULL,
+  question TEXT,                         -- 문항 원문. 0003 이전 행은 NULL
+  is_correct INTEGER CHECK (is_correct IS NULL OR is_correct IN (0, 1)),  -- 맞춤 테스트는 NULL
+  answer TEXT,
+  score REAL CHECK (score IS NULL OR score BETWEEN 0 AND 10),
+  judge_reason TEXT,                     -- 맞춤 테스트 Gemini 채점 이유
+  latency_ms INTEGER,                    -- 실패(타임아웃) 문항은 NULL
+  tokens_per_sec REAL,
+  response_text TEXT,
+  error TEXT CHECK (error IS NULL OR error = 'OLLAMA_TIMEOUT'),
+  created_at TEXT NOT NULL,
+  UNIQUE (run_id, ollama_tag, item_id)
+);
+-- 기존 행은 기본 테스트: 정답 10점·오답 0점, 타임아웃은 NULL
+INSERT INTO test_results_new
+  (id, run_id, item_id, ollama_tag, question, is_correct, answer, score, judge_reason,
+   latency_ms, tokens_per_sec, response_text, error, created_at)
+SELECT
+  id, run_id, item_id, ollama_tag, NULL, is_correct, answer,
+  CASE WHEN error IS NULL THEN is_correct * 10.0 END, NULL,
+  latency_ms, tokens_per_sec, response_text, error, created_at
+FROM test_results;
+DROP TABLE test_results;
+ALTER TABLE test_results_new RENAME TO test_results;
+CREATE INDEX test_results_created_at ON test_results (created_at);  -- F6-3
+```
+
+- `score` 규칙(새 행도 같음): 기본 테스트는 정답 10·오답 0, 타임아웃은 NULL. 맞춤 테스트는 Gemini 점수(0~10), 채점을 받지 못하면 NULL. NULL은 `avgScore` 평균에서 빠진다.
+- `question`은 두 방식 모두 새 행부터 저장한다. 0003 이전 행(기본 테스트)이 NULL이면 `db/` 계층이 `test-items.json`에서 `item_id`로 채운다.
+- 맞춤 테스트의 채점 기준(`rubric`)은 0003에서는 저장하지 않았지만, 문항 세트 저장(F1-12)과 다시 채점에 필요해 `0004-extras`에서 `test_results.rubric`으로 저장한다(6.9).
+
+**`installed_models` 컬럼 추가** (F4-4·F4-5)
+
+```sql
+-- 비교 단계에서 새로 받은 모델 표시. 세션을 지워도 설치 기록은 남긴다.
+ALTER TABLE installed_models ADD COLUMN added_by_session_id INTEGER
+  REFERENCES chat_sessions(id) ON DELETE SET NULL;
+```
+
+- F4-4가 `sessionId`와 함께 새로 받은 모델만 채운다. 이미 있던 태그는 NULL로 둔다(F4-5 삭제 대상에서 빠짐).
+- F4-1 동기화의 upsert는 이 컬럼을 덮어쓰지 않는다.
+- F4-5 안전장치: `sessionId`를 받으면 `added_by_session_id = sessionId`이고 그 세션의 `chosen_ollama_tag`가 아닌 행만 지운다.
+
+### 6.9 2차 추가분 (마이그레이션 `0004-extras`, F1-6·F1-7·F1-12·F4-6·F5-6)
+
+항목별 채점(F1-6·F1-7), 테스트 문항 세트(F1-12), 모델 실행 설정(F4-6)을 위해 추가한다. `0001`~`0003`은 고치지 않는다.
+
+**`test_results` 컬럼 추가** (F1-6·F1-7·F1-12·F5-6)
+
+```sql
+-- 항목별 채점 (F1-6·F1-7). { accuracy, completeness, instruction, fluency }, 각 0~10
+ALTER TABLE test_results ADD COLUMN criteria_json TEXT
+  CHECK (criteria_json IS NULL OR json_valid(criteria_json));
+-- 맞춤 테스트 채점 기준. 세트 저장(F1-12)과 다시 채점에 쓴다
+ALTER TABLE test_results ADD COLUMN rubric TEXT;
+-- 응답 잘림 (F5-6). 0004 이전 행은 NULL(알 수 없음)
+ALTER TABLE test_results ADD COLUMN finish_reason TEXT
+  CHECK (finish_reason IS NULL OR finish_reason IN ('stop', 'length', 'error'));
+```
+
+- `criteria_json`은 맞춤 테스트에서 채점을 받은 행만 채운다. 기본 테스트이거나 채점을 받지 못하면 NULL이다(F1-7). 항목 키와 0~10 범위는 조회 조건에 쓰지 않으므로 JSON으로 두고(4장) `db/` 계층에서 zod로 검증한다. `score`는 네 항목 평균(소수 첫째 자리)이다.
+- `rubric`은 맞춤 테스트 행만 채운다. 모델이 2개면 같은 문항의 rubric이 행마다 들어가지만 문항이 10개 안팎이라 따로 테이블을 두지 않는다(`question`과 같은 방식).
+- `finish_reason`은 Ollama `done_reason`이다. 타임아웃 문항은 `error`. 테스트 결과 화면의 "잘린 응답 n개"(F5-6)와 F6-3의 잘린 응답 수(`truncated`)를 셀 때 `'length'`를 센다. 채팅은 0003의 `chat_messages.finish_reason`을 쓴다.
+
+**`test_sets`, `test_set_items`** (F1-12)
+
+```sql
+CREATE TABLE test_sets (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  problem_summary TEXT,                  -- 원본 세션이 없거나 요약이 없으면 NULL
+  baseline_ollama_tag TEXT,              -- 원본 실행의 F1-8 최종 선택, 결정이 없으면 NULL
+  source_run_id INTEGER NOT NULL REFERENCES test_runs(id),  -- 세트가 있는 동안 원본 실행은 지울 수 없다
+  created_at TEXT NOT NULL,
+  last_run_at TEXT                       -- 이 세트로 마지막으로 실행한 시각, 없으면 NULL
+);
+
+CREATE TABLE test_set_items (
+  id INTEGER PRIMARY KEY,
+  test_set_id INTEGER NOT NULL REFERENCES test_sets(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL CHECK (seq >= 1), -- 1부터. 실행 때 item_id는 custom-{seq}
+  question TEXT NOT NULL,
+  rubric TEXT NOT NULL,
+  UNIQUE (test_set_id, seq)
+);
+
+-- 세트를 지워도 그 세트로 돌린 실행 기록은 남긴다
+ALTER TABLE test_runs ADD COLUMN test_set_id INTEGER
+  REFERENCES test_sets(id) ON DELETE SET NULL;
+```
+
+- `testSets:save`는 원본 실행의 `test_results`에서 `item_id`별로 `question`·`rubric`을 한 번씩 골라 `seq` 순서로 복사한다. 원본 실행을 다시 읽지 않아도 세트만으로 돌릴 수 있게 하기 위해서다. `name` 1~50자는 IPC에서 검증한다.
+- `problem_summary`는 저장할 때 원본 실행의 세션(`test_runs.session_id` → `chat_sessions.problem_summary`)에서 복사한다. 나중에 세션을 고치거나 지워도 세트는 바뀌지 않는다.
+- `baseline_ollama_tag`는 저장할 때 원본 실행의 가장 최근 `recommendation_decisions.chosen_ollama_tag`를 복사한다.
+- `source_run_id`는 `ON DELETE` 동작 없이 참조한다. 앱은 테스트 실행을 지우지 않으므로(12장) 실제로 막히는 일은 없고, 나중에 실행 삭제 기능이 생기면 세트가 있는 실행은 외래 키 오류로 막힌다.
+- `testSets:list`의 `itemCount`는 `test_set_items` 개수로 계산한다. `last_run_at`은 `test:run`이 `testSetId`로 시작할 때 갱신한다.
+- `test_runs.test_set_id`가 있는 실행은 `mode = 'custom'`이고 `item_ids_json`은 `["custom-1", …]`이다. 키가 없거나 오프라인이라 채점하지 못하면 `score`·`criteria_json`은 NULL로 두고, 나중에 다시 채점할 때 같은 행의 `rubric`을 쓴다.
+
+**`model_settings`** (F4-6)
+
+```sql
+-- NULL은 기본값을 쓴다는 뜻
+CREATE TABLE model_settings (
+  ollama_tag TEXT PRIMARY KEY,
+  num_ctx INTEGER CHECK (num_ctx IS NULL OR num_ctx >= 1024),
+  num_predict INTEGER
+    CHECK (num_predict IS NULL OR num_predict = -1 OR num_predict BETWEEN 64 AND 32768),
+  temperature REAL CHECK (temperature IS NULL OR temperature BETWEEN 0 AND 2),
+  num_gpu INTEGER CHECK (num_gpu IS NULL OR num_gpu >= 0),
+  keep_alive TEXT CHECK (keep_alive IS NULL OR keep_alive IN ('0', '5m', '30m', '-1')),
+  updated_at TEXT NOT NULL
+);
+```
+
+- **제약은 기존 관례를 따른다**: 고정된 범위·목록(`score` 0~10, 상태 값 등)은 CHECK로 두고, 모델마다 달라지는 상한은 앱에서 검증한다. 그래서 `num_ctx`의 상한(모델 `maxContext`)과 `num_gpu`의 상한(모델 레이어 수)은 CHECK에 넣지 않고 `modelSettings:set`이 기준 데이터를 보고 `VALIDATION_ERROR`로 막는다. 기준 데이터에 없는 모델이면 Ollama `POST /api/show` 값을 쓴다.
+- `keep_alive`는 Ollama에 그대로 보내는 문자열이다(`'-1'`은 계속 남김).
+- `modelSettings:set`은 부분 업데이트다. 값이 null인 키는 NULL로 바꾸고, 모든 키가 NULL이 되어도 행은 남긴다(`updated_at` 유지).
+- 기본값 적용 순서(모델 설정 → 세션 값 → Ollama 기본값)는 `db/`가 아니라 서비스에서 정한다. 테이블에는 사용자가 정한 값만 둔다.
+
 ## 7. 마이그레이션
 
 - 파일: `src/main/db/migrations/NNNN-설명.ts`가 `export const up = \`...SQL...\``을 내보내고, `migrations/index.ts`가 순서대로 배열로 모은다. `.sql` 파일 대신 TS 문자열로 두어 Vite 번들·타입 검사를 그대로 탄다.
 - 버전: `PRAGMA user_version`. 앱 시작 시 현재 버전보다 큰 마이그레이션만 순서대로 실행한다.
 - 마이그레이션 하나는 트랜잭션 하나(`BEGIN` … `PRAGMA user_version = N` … `COMMIT`). 실패하면 롤백하고 앱은 `INTERNAL_ERROR`로 안내한다.
-- 이미 배포한 마이그레이션 파일은 고치지 않는다(코딩 규칙 7장). 첫 마이그레이션 `0001-init.ts`가 6장의 테이블을 모두 만든다.
+- 이미 배포한 마이그레이션 파일은 고치지 않는다(코딩 규칙 7장). 바꿀 것이 생기면 새 마이그레이션을 더한다.
 - 앱이 아는 버전보다 `user_version`이 크면(구버전 앱으로 되돌린 경우) 열지 않고 오류로 안내한다.
+
+| 버전 | 파일             | 내용                                                                                                                                           | 문서    |
+| ---: | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+|    1 | `0001-init.ts`   | 6.1~6.6 테이블 9개                                                                                                                             | 6.1~6.6 |
+|    2 | `0002-gemini.ts` | `recommendations`·`recommendation_candidates` 컬럼 추가, `recommendation_decisions`                                                            | 6.7     |
+|    3 | `0003-chat.ts`   | `chat_sessions`, `chat_messages`, `test_runs`·`installed_models` 컬럼 추가, `test_results` 다시 만들기                                         | 6.8     |
+|    4 | `0004-extras.ts` | `test_results` 컬럼 추가(`criteria_json`, `rubric`, `finish_reason`), `test_sets`, `test_set_items`, `test_runs.test_set_id`, `model_settings` | 6.9     |
+
+- `0003-chat`은 `test_results`를 다시 만드므로 `migrate.test.ts`에서 0002까지 적용한 DB에 기존 행(정답·오답·타임아웃)을 넣고 0003 뒤 `score`·`is_correct`·`id`가 맞게 옮겨졌는지, `PRAGMA foreign_key_check`가 비어 있는지 확인한다.
+- `0004-extras`는 `ALTER TABLE ADD COLUMN`과 새 테이블만 있어 기존 행을 바꾸지 않는다. 테스트에서는 0003 뒤 기존 행의 새 컬럼이 NULL인지, 세트를 지우면 `test_set_items`는 지워지고 `test_runs.test_set_id`는 NULL이 되는지, `model_settings`의 CHECK가 범위 밖 값을 막는지 확인한다.
 
 ## 8. 코드 구조
 
@@ -359,7 +595,7 @@ src/main/seed/
   seed.test.ts         # 5.4 검증
 src/main/db/
   connection.ts        # openUserDb(filePath): DatabaseSync, PRAGMA 설정, 마이그레이션 실행
-  migrations/0001-init.ts, index.ts
+  migrations/0001-init.ts, 0002-gemini.ts, 0003-chat.ts, 0004-extras.ts, index.ts
   migrate.test.ts      # ':memory:' DB로 마이그레이션·제약 검사
   test-run-store.ts    # TestRunStore 구현 (#8)
   leaderboard-repository.ts  # LeaderboardRepository 구현 (#6)
@@ -372,15 +608,25 @@ src/main/db/
 
 ## 9. 기능별 사용 위치
 
-| 기능                | 읽기                                                                     | 쓰기                                           |
-| ------------------- | ------------------------------------------------------------------------ | ---------------------------------------------- |
-| F1-1·F1-2 모델      | `models.json`, `installed_models`                                        | —                                              |
-| F1-3·F1-4 추천      | `models.json`, `hardware_profile`, `leaderboard_entries`, `test_results` | `recommendations`, `recommendation_candidates` |
-| F1-6·F1-7 테스트    | `test-items.json`, `test_runs`, `test_results`                           | `test_runs`, `test_results`                    |
-| F2-1~F2-3 리더보드  | `leaderboard_*`, `models.json`(매칭)                                     | `leaderboard_snapshots`, `leaderboard_entries` |
-| F3-1~F3-4 하드웨어  | `gpus.json`, `hardware_profile`                                          | `hardware_profile`                             |
-| F4-1~F4-4 설치 모델 | `installed_models`, `models.json`                                        | `installed_models`                             |
-| 설정                | `settings`                                                               | `settings`                                     |
+| 기능                        | 읽기                                                                                                                                                        | 쓰기                                                                                             |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| F1-1·F1-2 모델              | `models.json`, `installed_models`                                                                                                                           | —                                                                                                |
+| F1-3·F1-4 추천              | `models.json`, `hardware_profile`, `leaderboard_entries`, `test_results`                                                                                    | `recommendations`, `recommendation_candidates`                                                   |
+| F1-6·F1-7 테스트            | `test-items.json`, `test_runs`, `test_results`, `chat_sessions`(맞춤 출제용 `problem_summary`), `test_set_items`(세트로 실행할 때)                          | `test_runs`, `test_results`, `test_sets`(`last_run_at`)                                          |
+| F1-10 비교 플레이그라운드   | `model_settings`                                                                                                                                            | 없음(결과를 저장하지 않음)                                                                       |
+| F1-11 모델 카드             | `models.json`                                                                                                                                               | 테이블 없음. `userData/cache/model-cards/` 파일 캐시(7일)                                        |
+| F1-12 문항 세트             | `test_sets`, `test_set_items`, `test_runs`, `test_results`, `recommendation_decisions`, `chat_sessions`, `leaderboard_*`(새 모델 제안)                      | `test_sets`, `test_set_items`                                                                    |
+| F2-1~F2-3 리더보드          | `leaderboard_*`, `models.json`(매칭)                                                                                                                        | `leaderboard_snapshots`, `leaderboard_entries`                                                   |
+| F3-1~F3-4 하드웨어          | `gpus.json`, `hardware_profile`                                                                                                                             | `hardware_profile`                                                                               |
+| F4-1~F4-4 설치 모델         | `installed_models`, `models.json`                                                                                                                           | `installed_models`(F4-4는 `added_by_session_id` 포함)                                            |
+| F4-5 모델 삭제              | `installed_models`, `chat_sessions`(`chosen_ollama_tag`)                                                                                                    | `installed_models`(`removed_at`)                                                                 |
+| F4-6 모델 실행 설정         | `model_settings`, `models.json`(`maxContext`·`numLayers` 상한)                                                                                              | `model_settings`                                                                                 |
+| F5-1~F5-5 챗봇              | `chat_sessions`, `chat_messages`, `model_settings`(F5-4 실행 옵션), 카드가 가리키는 `recommendations`·`test_runs`·`test_results`·`recommendation_decisions` | `chat_sessions`, `chat_messages`(추천·테스트·결정·설치는 F1-3·F1-6·F1-8·F4-4를 거쳐 각 테이블에) |
+| F5-6 답 잘림 안내           | `chat_messages.finish_reason`(0003), `test_results.finish_reason`(0004)                                                                                     | 새 테이블 없음. 위 두 컬럼에 `'length'`를 기록                                                   |
+| F6-1·F6-2 자원·실행 중 모델 | 없음(Main 메모리, Ollama `/api/ps`)                                                                                                                         | 없음(12장)                                                                                       |
+| F6-3 사용량 통계, 요약 카드 | `chat_messages`, `test_results`, `chat_sessions`, `test_runs`, `installed_models`                                                                           | —                                                                                                |
+| F6-4 Ollama 로그            | 없음(OS별 로그 파일·`journalctl`을 읽기만 함)                                                                                                               | 없음                                                                                             |
+| 설정                        | `settings`                                                                                                                                                  | `settings`                                                                                       |
 
 ## 10. 다른 기능 담당자에게 확인할 것
 
@@ -394,12 +640,18 @@ src/main/db/
 - [x] ID 규칙(3장) 합의 → 명세 11장 "엔티티 ID 타입 통일" 해결
 - [ ] 허용 `purpose`·`language` 값 목록 확정
 - [x] 추천 설명(F1-4) 결과 캐시 → Gemini 요약만 `recommendations.summary`에 저장한다(6.7, 0002). Ollama 설명은 저장하지 않는다
+- [x] 세트 저장·다시 채점(F1-12)에 필요한 채점 기준 → `test_results.rubric`에 저장(6.9, 0004)
+- [x] 테스트 응답 잘림(F5-6) 기록 → `test_results.finish_reason`에 저장(6.9, 0004)
+- [x] F4-5로 모델을 지울 때 `model_settings` 행은 지우지 않는다(2026-12-03 결정). 같은 태그를 다시 받으면 예전 설정이 그대로 쓰인다. 명세 F4-5에 반영
 
 ## 12. 하지 않는 것
 
 - ORM·쿼리 빌더 도입 (테이블이 적고 `node:sqlite`로 충분)
 - 기준 데이터를 SQLite로 복사해 조인하기 (JSON은 메모리에서 조회)
 - 사용자 기록 자동 삭제·보존 기간 (필요해지면 마이그레이션으로 추가)
+- 대시보드 자원 샘플(F6-1) 저장. 최근 30분을 Main 메모리에만 두고 앱을 끄면 사라진다(기능명세 9장). 5초 간격이면 하루 17,280행이 쌓이는데 지난 기록 조회는 명세 범위 밖이라 테이블을 만들지 않는다. 실행 중인 모델(F6-2)도 샘플과 함께 메모리에만 둔다
+- 모델 카드(F1-11)를 `user.db`에 저장하기. README가 최대 200KB이고 7일마다 다시 받는 캐시라 `userData/cache/model-cards/` 파일로 둔다. 지워져도 다시 받으면 되므로 마이그레이션 대상이 아니다
+- Ollama 로그(F6-4)를 복사해 저장하기. 원본 로그 파일을 그때그때 읽기만 한다
 
 ## 13. 합의 후 고친 문서 (완료)
 
