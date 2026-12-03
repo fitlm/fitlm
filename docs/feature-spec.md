@@ -717,10 +717,10 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 
 저장소는 두 가지로 나눈다. 팀이 관리하는 **기준 데이터는 JSON 파일**로 앱에 묶어 읽기 전용으로 배포하고, **사용자 데이터는 SQLite(`user.db`)**로 각자 PC에만 저장한다. 기준 데이터는 앱 업데이트 때 새 값으로 바뀐다. 이렇게 나눈 이유와 테이블 DDL·마이그레이션 규칙은 [`docs/db-schema.md`](db-schema.md)에 있다.
 
-| DB                           | 위치                                             | 테이블                                                                                                                                                                                                                                        | 갱신 방법                                                                 |
-| ---------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 기준 데이터 JSON (읽기 전용) | `src/main/seed/*.json` (Vite가 Main 번들에 포함) | `models.json`(양자화 목록 `variants` 포함), `test-items.json`, `gpus.json`(F3에서 추가)                                                                                                                                                       | 팀이 PR로 수정(`models.json`은 `npm run seed:models`로 생성) 후 앱 재배포 |
-| `user.db`                    | `app.getPath('userData')`                        | `hardware_profile`, `recommendations`, `recommendation_candidates`, `recommendation_decisions`, `test_runs`, `test_results`, `leaderboard_snapshots`, `leaderboard_entries`, `installed_models`, `settings`, `chat_sessions`, `chat_messages` | 앱이 실행 중 기록                                                         |
+| DB                           | 위치                                             | 테이블                                                                                                                                                                                                                                                                                         | 갱신 방법                                                                 |
+| ---------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| 기준 데이터 JSON (읽기 전용) | `src/main/seed/*.json` (Vite가 Main 번들에 포함) | `models.json`(양자화 목록 `variants` 포함), `test-items.json`, `gpus.json`(F3에서 추가)                                                                                                                                                                                                        | 팀이 PR로 수정(`models.json`은 `npm run seed:models`로 생성) 후 앱 재배포 |
+| `user.db`                    | `app.getPath('userData')`                        | `hardware_profile`, `recommendations`, `recommendation_candidates`, `recommendation_decisions`, `test_runs`, `test_results`, `leaderboard_snapshots`, `leaderboard_entries`, `installed_models`, `settings`, `chat_sessions`, `chat_messages`, `test_sets`, `test_set_items`, `model_settings` | 앱이 실행 중 기록                                                         |
 
 **웹 버전 대비 추가·변경**
 
@@ -749,6 +749,8 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | test_results              | `criteria`(JSON: `accuracy`·`completeness`·`instruction`·`fluency`)                                                                              | 추가      | 항목별 채점·레이더 차트(F1-6·F1-7)             |
 | test_sets, test_set_items | 세트(`name`, `purpose`, `problemSummary`, `baselineOllamaTag`, `sourceRunId`)와 문항(`question`, `rubric`)                                       | 신규      | 문항 세트 재사용(F1-12)                        |
 | test_runs                 | `testSetId`                                                                                                                                      | 추가      | 세트로 돌린 실행 구분(F1-12)                   |
+| test_results              | `rubric`                                                                                                                                         | 추가      | 세트 저장·다시 채점(F1-12)                     |
+| test_results              | `finishReason`                                                                                                                                   | 추가      | 테스트 응답 잘림 표시·통계(F5-6, F6-3)         |
 | model_settings            | `ollamaTag`(PK), `numCtx`, `numPredict`, `temperature`, `numGpu`, `keepAlive`, `updatedAt`                                                       | 신규      | 모델 실행 설정(F4-6)                           |
 
 대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. 2차 추가분(`criteria`, `test_sets`, `test_set_items`, `test_runs.testSetId`, `model_settings`)은 마이그레이션 `0004-extras`로 `docs/db-schema.md`에 이어서 적는다(후속 작업). 위 추가 테이블·필드의 DDL과 마이그레이션 `0003-chat`은 [`docs/db-schema.md`](db-schema.md)에 이어서 적는다(후속 작업).
@@ -822,7 +824,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 맞춤 테스트 채점 항목 4개(`accuracy`·`completeness`·`instruction`·`fluency`)와 항목별 채점 지시문 확정. 목적(코딩 등)에 따라 항목을 바꿀지
 - [ ] 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지
 - [ ] Linux에서 `journalctl` 권한이 없는 경우가 얼마나 흔한지 확인(F6-4)
-- [ ] `docs/db-schema.md`에 2차 추가분 DDL과 마이그레이션 `0004-extras` 반영
+- [x] `docs/db-schema.md`에 2차 추가분 DDL과 마이그레이션 `0004-extras` 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
