@@ -3,9 +3,10 @@ import type {
   TestResultQueries,
   TestRunRecord,
 } from '../services/model-test-results';
-import type {
-  FinishedTestRunStatus,
-  TestRunStore,
+import {
+  TestSessionNotFoundError,
+  type FinishedTestRunStatus,
+  type TestRunStore,
 } from '../services/model-test-runner';
 import type {
   FallbackReason,
@@ -134,9 +135,11 @@ export function createTestRunRepository(
   questionOf: (itemId: TestItemId) => string | null = () => null,
 ): TestRunRepository {
   const insertRun = db.prepare(
-    `INSERT INTO test_runs (purpose, model_tags_json, item_ids_json, status, started_at)
-     VALUES (?, ?, ?, 'running', ?)`,
+    `INSERT INTO test_runs
+       (purpose, mode, session_id, model_tags_json, item_ids_json, status, started_at)
+     VALUES (?, ?, ?, ?, ?, 'running', ?)`,
   );
+  const selectSession = db.prepare('SELECT 1 FROM chat_sessions WHERE id = ?');
   const insertResult = db.prepare(
     `INSERT INTO test_results
        (run_id, item_id, ollama_tag, question, is_correct, answer, score,
@@ -163,9 +166,22 @@ export function createTestRunRepository(
   );
 
   return {
-    async createRun({ purpose, modelTags, itemIds, startedAt }) {
+    async createRun({
+      purpose,
+      mode,
+      sessionId,
+      modelTags,
+      itemIds,
+      startedAt,
+    }) {
+      // 외래 키 오류(INTERNAL_ERROR) 대신 명세의 SESSION_NOT_FOUND로 알리기 위해 먼저 확인한다
+      if (sessionId !== null && !selectSession.get(sessionId)) {
+        throw new TestSessionNotFoundError(sessionId);
+      }
       const { lastInsertRowid } = insertRun.run(
         purpose,
+        mode,
+        sessionId,
         JSON.stringify(modelTags),
         JSON.stringify(itemIds),
         startedAt,

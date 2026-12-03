@@ -127,10 +127,16 @@ export type TestRunId = number;
 export type TestItemId = string;
 export type TestRunStatus = 'running' | 'done' | 'cancelled' | 'failed';
 
+// auto는 앱이 정한다(기본). custom·benchmark 지정은 개발·디버그용(기능명세 F1-6)
+export type TestRunModeInput = 'auto' | TestRunMode;
+
 export type TestRunInput = {
   modelTags: string[];
   purpose: string;
   itemCount?: number;
+  mode?: TestRunModeInput;
+  // 챗봇 비교 단계(F5-3)에서 부를 때 그 세션
+  sessionId?: number;
 };
 
 export type TestRunProgress = {
@@ -352,7 +358,10 @@ export type FitlmApi = {
   };
   test: {
     // runId를 바로 돌려주고 실행은 백그라운드로 이어진다.
-    run: (input: TestRunInput) => Promise<IpcResult<{ runId: TestRunId }>>;
+    // mode는 실제로 정해진 방식
+    run: (
+      input: TestRunInput,
+    ) => Promise<IpcResult<{ runId: TestRunId; mode: TestRunMode }>>;
     cancel: (input: { runId: TestRunId }) => Promise<IpcResult<null>>;
     getResult: (input: {
       runId: TestRunId;

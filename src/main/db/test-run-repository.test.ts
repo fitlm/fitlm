@@ -43,6 +43,8 @@ describe('createTestRunRepository', () => {
   async function newRun(startedAt = T0, modelTags = ['qwen2.5:7b']) {
     return repo.createRun({
       purpose: 'general',
+      mode: 'benchmark',
+      sessionId: null,
       modelTags,
       itemIds: ['mmlu-1', 'mmlu-2'],
       startedAt,
@@ -132,6 +134,28 @@ describe('createTestRunRepository', () => {
       '기준 데이터 문항',
       null,
     ]);
+  });
+
+  it('세션과 함께 만든 실행은 세션 id를 남기고, 없는 세션이면 SESSION_NOT_FOUND', async () => {
+    db.exec(
+      `INSERT INTO chat_sessions (stage, created_at, updated_at) VALUES ('compare', '${T0}', '${T0}')`,
+    );
+    const create = (sessionId: number) =>
+      repo.createRun({
+        purpose: 'general',
+        mode: 'benchmark',
+        sessionId,
+        modelTags: ['qwen2.5:7b'],
+        itemIds: ['mmlu-1'],
+        startedAt: T0,
+      });
+
+    const runId = await create(1);
+    expect(repo.getRun(runId)).toMatchObject({ sessionId: 1 });
+    await expect(create(99)).rejects.toMatchObject({
+      code: 'SESSION_NOT_FOUND',
+    });
+    expect(repo.listRuns()).toHaveLength(1);
   });
 
   it('실행의 테스트 방식·대체 이유·세션을 읽는다', async () => {

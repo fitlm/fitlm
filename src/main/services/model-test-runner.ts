@@ -18,6 +18,7 @@ import type {
   TestItemResult,
   TestRunId,
   TestRunInput,
+  TestRunMode,
   TestRunProgress,
   TestRunStatus,
 } from '../../shared/ipc';
@@ -33,8 +34,11 @@ export type {
 export type FinishedTestRunStatus = Exclude<TestRunStatus, 'running'>;
 
 export type TestRunStore = {
+  // sessionId가 가리키는 세션이 없으면 TestSessionNotFoundError를 던진다
   createRun: (run: {
     purpose: string;
+    mode: TestRunMode;
+    sessionId: number | null;
     modelTags: string[];
     itemIds: TestItemId[];
     startedAt: string;
@@ -60,6 +64,8 @@ export type TestRunnerDeps = {
 
 export type StartedTestRun = {
   runId: TestRunId;
+  // 실제로 정해진 테스트 방식
+  mode: TestRunMode;
   // 백그라운드 실행이 끝나면 최종 상태로 resolve된다. reject되지 않는다.
   finished: Promise<FinishedTestRunStatus>;
 };
@@ -70,6 +76,15 @@ export class TestRunInputError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'TestRunInputError';
+  }
+}
+
+export class TestSessionNotFoundError extends Error {
+  readonly code = 'SESSION_NOT_FOUND';
+
+  constructor(readonly sessionId: number) {
+    super(`sessionId=${sessionId}`);
+    this.name = 'TestSessionNotFoundError';
   }
 }
 
@@ -99,7 +114,24 @@ export function normalizeOllamaTag(tag: string): string {
   return name.includes(':') ? trimmed : `${trimmed}:latest`;
 }
 
-function validateInput(input: TestRunInput): Required<TestRunInput> {
+type ValidatedInput = {
+  modelTags: string[];
+  purpose: string;
+  itemCount: number;
+  mode: TestRunMode;
+  sessionId: number | null;
+};
+
+// 맞춤 테스트(Gemini 출제·채점)는 아직 구현 전이라 auto는 항상 기본 테스트다.
+// 맞춤 테스트를 붙일 때 여기서 "키·온라인·problemSummary가 있으면 custom"으로 정한다(F1-6).
+function resolveMode(requested: TestRunInput['mode']): TestRunMode {
+  if (requested === 'custom') {
+    throw new TestRunInputError('맞춤 테스트는 아직 지원하지 않습니다');
+  }
+  return 'benchmark';
+}
+
+function validateInput(input: TestRunInput): ValidatedInput {
   const modelTags = [
     ...new Set(input.modelTags.map((t) => t.trim()).filter((t) => t)),
   ];
@@ -112,7 +144,17 @@ function validateInput(input: TestRunInput): Required<TestRunInput> {
   if (!Number.isInteger(itemCount) || itemCount < 1) {
     throw new TestRunInputError(`itemCount는 1 이상의 정수: ${itemCount}`);
   }
-  return { modelTags, purpose, itemCount };
+  const sessionId = input.sessionId ?? null;
+  if (sessionId !== null && (!Number.isInteger(sessionId) || sessionId < 1)) {
+    throw new TestRunInputError(`sessionId는 1 이상의 정수: ${sessionId}`);
+  }
+  return {
+    modelTags,
+    purpose,
+    itemCount,
+    mode: resolveMode(input.mode),
+    sessionId,
+  };
 }
 
 export class TestRunner {
@@ -159,6 +201,8 @@ export class TestRunner {
 
       const runId = await this.deps.store.createRun({
         purpose: input.purpose,
+        mode: input.mode,
+        sessionId: input.sessionId,
         modelTags: input.modelTags,
         itemIds: items.map((item) => item.id),
         startedAt: this.now().toISOString(),
@@ -166,7 +210,7 @@ export class TestRunner {
       const controller = new AbortController();
       this.active = { runId, controller };
       const finished = this.execute(runId, input.modelTags, items, controller);
-      return { runId, finished };
+      return { runId, mode: input.mode, finished };
     } finally {
       this.starting = false;
     }
