@@ -49,6 +49,11 @@ export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
   onChunk: (text: string) => void;
 };
 
+export type OllamaPullStreamRequest = {
+  model: string;
+  signal?: AbortSignal;
+};
+
 export type OllamaClient = {
   getVersion: () => Promise<string>;
   listModels: () => Promise<OllamaModelInfo[]>;
@@ -57,6 +62,10 @@ export type OllamaClient = {
   generateStream: (
     request: OllamaGenerateStreamRequest,
   ) => Promise<OllamaGenerateResult>;
+  // 핸드셰이크만 timeoutMs로 제한하고, 이후 본문 스트림은 호출자가 제어한다.
+  pullStream: (
+    request: OllamaPullStreamRequest,
+  ) => Promise<AsyncIterable<Uint8Array>>;
 };
 
 function stringOrNull(value: unknown): string | null {
@@ -69,6 +78,71 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+async function* streamResponseBody(
+  body: NonNullable<Response['body']>,
+  pathname: string,
+  signal?: AbortSignal,
+): AsyncIterable<Uint8Array> {
+  const reader = body.getReader();
+  let finished = false;
+  let onAbort: (() => void) | undefined;
+  const abortPromise = signal
+    ? new Promise<never>((_resolve, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      })
+    : null;
+  // Promise.race에서 한쪽이 탈락해도 미처리 거부가 남지 않도록 막는다.
+  abortPromise?.catch(() => {});
+
+  try {
+    for (;;) {
+      if (signal?.aborted) {
+        throw signal.reason;
+      }
+      let readResult: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        const readPromise = reader.read();
+        readPromise.catch(() => {});
+        readResult = abortPromise
+          ? await Promise.race([readPromise, abortPromise])
+          : await readPromise;
+      } catch (e) {
+        if (signal?.aborted) {
+          throw signal.reason;
+        }
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} 스트림 읽기 실패`,
+          { cause: e },
+        );
+      }
+      if (signal?.aborted) {
+        throw signal.reason;
+      }
+      if (readResult.done) {
+        finished = true;
+        break;
+      }
+      if (readResult.value) {
+        yield readResult.value;
+      }
+    }
+  } finally {
+    if (signal && onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
+    reader.releaseLock();
+  }
 }
 
 export function createOllamaClient(
@@ -269,6 +343,61 @@ export function createOllamaClient(
         evalCount: numberOrNull(body.eval_count),
         evalDurationNs: numberOrNull(body.eval_duration),
       };
+    },
+
+    async pullStream({ model, signal }) {
+      const pathname = '/api/pull';
+      if (signal?.aborted) {
+        throw signal.reason;
+      }
+
+      // AbortSignal.timeout을 직접 넘기면 응답 본문 스트림 전체에 제한 시간이 걸려
+      // 대용량 모델 pull이 중단되므로 핸드셰이크 구간만 타이머로 감시한다.
+      const handshake = new AbortController();
+      const timer = setTimeout(
+        () =>
+          handshake.abort(new DOMException('pull 연결 무응답', 'TimeoutError')),
+        timeoutMs,
+      );
+      const combined = signal
+        ? AbortSignal.any([handshake.signal, signal])
+        : handshake.signal;
+
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}${pathname}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model, stream: true }),
+          signal: combined,
+        });
+      } catch (e) {
+        if (signal?.aborted) throw signal.reason;
+        if (handshake.signal.aborted) {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (signal?.aborted) {
+        await res.body?.cancel().catch(() => {});
+        throw signal.reason;
+      }
+      if (!res.ok || !res.body) {
+        await res.body?.cancel().catch(() => {});
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
+
+      return streamResponseBody(res.body, pathname, signal);
     },
   };
 }

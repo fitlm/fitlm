@@ -1,0 +1,639 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  computeInstalledSyncDiff,
+  type CatalogVariantRef,
+  type InstalledOllamaUpsert,
+} from '../services/installed-sync';
+import { IN_MEMORY, openUserDb } from './connection';
+import {
+  createInstalledRepository,
+  type InstalledRepository,
+} from './installed-repository';
+
+const T0 = '2026-12-01T00:00:00.000Z';
+const T1 = '2026-12-02T00:00:00.000Z';
+const T2 = '2026-12-03T00:00:00.000Z';
+const T3 = '2026-12-04T00:00:00.000Z';
+
+function makeOllamaUpsert(
+  overrides: Partial<InstalledOllamaUpsert<string>> = {},
+): InstalledOllamaUpsert<string> {
+  return {
+    modelId: 'qwen2.5-7b-instruct',
+    model: 'Qwen2.5 7B Instruct',
+    ollamaTag: 'qwen2.5:7b-instruct-q4_k_m',
+    quantization: 'Q4_K_M',
+    revisionSha: null,
+    digest: 'sha256:aaa111',
+    installedAt: T0,
+    source: 'ollama',
+    sizeBytes: 4_683_073_536,
+    filePath: null,
+    removedAt: null,
+    ...overrides,
+  };
+}
+
+describe('createInstalledRepository', () => {
+  let db: DatabaseSync;
+  let currentTime: string;
+  let repo: InstalledRepository;
+
+  beforeEach(async () => {
+    db = await openUserDb(IN_MEMORY);
+    currentTime = T0;
+    repo = createInstalledRepository(db, () => new Date(currentTime));
+  });
+
+  afterEach(() => {
+    if (db.isOpen) {
+      db.close();
+    }
+  });
+
+  describe('createManualHf', () => {
+    it('수동 HF 등록 시 model_name과 model을 매핑하고 hf 전용 기본 필드를 채운다', () => {
+      const created = repo.createManualHf({
+        modelId: 'qwen2.5-7b-instruct',
+        model: 'Qwen2.5 7B Instruct',
+        filePath: '/models/qwen2.5-7b-instruct-q4_k_m.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: 'abc123def456',
+        sizeBytes: 4_683_073_536,
+      });
+
+      expect(created).toEqual({
+        id: 1,
+        modelId: 'qwen2.5-7b-instruct',
+        model: 'Qwen2.5 7B Instruct',
+        ollamaTag: null,
+        quantization: 'Q4_K_M',
+        revisionSha: 'abc123def456',
+        digest: null,
+        installedAt: T0,
+        source: 'hf',
+        sizeBytes: 4_683_073_536,
+        filePath: '/models/qwen2.5-7b-instruct-q4_k_m.gguf',
+        removedAt: null,
+      });
+
+      const raw = db
+        .prepare('SELECT model_name, source FROM installed_models WHERE id = ?')
+        .get(created.id);
+      expect(raw).toEqual({
+        model_name: 'Qwen2.5 7B Instruct',
+        source: 'hf',
+      });
+    });
+
+    it('quantization과 revisionSha가 null이고 installedAt을 지정한 수동 HF 등록도 그대로 저장한다', () => {
+      const created = repo.createManualHf({
+        modelId: 'custom-gguf',
+        model: 'Custom GGUF',
+        filePath: '/models/custom.gguf',
+        quantization: null,
+        revisionSha: null,
+        sizeBytes: 1_234_567,
+        installedAt: T1,
+      });
+
+      expect(created).toEqual({
+        id: 1,
+        modelId: 'custom-gguf',
+        model: 'Custom GGUF',
+        ollamaTag: null,
+        quantization: null,
+        revisionSha: null,
+        digest: null,
+        installedAt: T1,
+        source: 'hf',
+        sizeBytes: 1_234_567,
+        filePath: '/models/custom.gguf',
+        removedAt: null,
+      });
+    });
+  });
+
+  describe('listActive 및 listActiveBySource', () => {
+    it('설치 시각 내림차순, 같으면 id 내림차순으로 반환하고 삭제된 행은 제외한다', () => {
+      const hfOlder = repo.createManualHf({
+        modelId: 'm-1',
+        model: 'Model 1',
+        filePath: '/models/m1.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: 'rev1',
+        sizeBytes: 100,
+        installedAt: T0,
+      });
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            modelId: 'm-2',
+            model: 'Model 2',
+            ollamaTag: 'm2:latest',
+            installedAt: T1,
+          }),
+        ],
+        removals: [],
+      });
+      const hfSameTimeFirst = repo.createManualHf({
+        modelId: 'm-3',
+        model: 'Model 3',
+        filePath: '/models/m3.gguf',
+        quantization: 'Q5_K_M',
+        revisionSha: null,
+        sizeBytes: 300,
+        installedAt: T2,
+      });
+      const hfSameTimeSecond = repo.createManualHf({
+        modelId: 'm-4',
+        model: 'Model 4',
+        filePath: '/models/m4.gguf',
+        quantization: 'Q8_0',
+        revisionSha: 'rev4',
+        sizeBytes: 400,
+        installedAt: T2,
+      });
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            modelId: 'm-5',
+            model: 'Model 5',
+            ollamaTag: 'm5:latest',
+            installedAt: T1,
+          }),
+        ],
+        removals: [],
+      });
+
+      // 삭제된 행(hfSameTimeFirst)과 m2(ollama) 제거 후 조회 결과를 확인한다.
+      expect(repo.markRemoved(hfSameTimeFirst.id, T3)).toBe(true);
+      const activeOllamaM2 = repo
+        .listActiveBySource('ollama')
+        .find((r) => r.ollamaTag === 'm2:latest');
+      expect(activeOllamaM2).toBeDefined();
+      repo.applyOllamaSyncDiff({
+        upserts: [],
+        removals: [
+          {
+            id: activeOllamaM2!.id,
+            ollamaTag: 'm2:latest',
+            removedAt: T3,
+          },
+        ],
+      });
+
+      expect(repo.listActive().map((r) => r.model)).toEqual([
+        'Model 4',
+        'Model 5',
+        'Model 1',
+      ]);
+      expect(repo.listActiveBySource('hf').map((r) => r.id)).toEqual([
+        hfSameTimeSecond.id,
+        hfOlder.id,
+      ]);
+      expect(repo.listActiveBySource('ollama').map((r) => r.ollamaTag)).toEqual(
+        ['m5:latest'],
+      );
+    });
+  });
+
+  describe('getById 및 getActiveById', () => {
+    it('삭제되지 않은 항목은 둘 다 반환하고, 삭제된 항목은 getById만 반환한다', () => {
+      const created = repo.createManualHf({
+        modelId: 'gemma-3-12b-it',
+        model: 'Gemma 3 12B IT',
+        filePath: '/models/gemma-3-12b-it.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: 'sha-1',
+        sizeBytes: 7_000_000_000,
+      });
+
+      expect(repo.getById(999)).toBeNull();
+      expect(repo.getActiveById(999)).toBeNull();
+      expect(repo.getById(created.id)).toEqual(created);
+      expect(repo.getActiveById(created.id)).toEqual(created);
+
+      expect(repo.markRemoved(created.id, T1)).toBe(true);
+
+      expect(repo.getActiveById(created.id)).toBeNull();
+      expect(repo.getById(created.id)).toEqual({
+        ...created,
+        removedAt: T1,
+      });
+    });
+  });
+
+  describe('applyOllamaSyncDiff', () => {
+    it('빈 diff를 전달해도 예외 없이 상태를 유지한다', () => {
+      const hf = repo.createManualHf({
+        modelId: 'm-1',
+        model: 'Model 1',
+        filePath: '/models/m1.gguf',
+        quantization: null,
+        revisionSha: null,
+        sizeBytes: 100,
+      });
+
+      repo.applyOllamaSyncDiff({ upserts: [], removals: [] });
+
+      expect(repo.listActive()).toEqual([hf]);
+    });
+
+    it('최초 Ollama 모델을 삽입하고, 동일 태그 변경 시 id와 최초 installedAt을 유지하며 갱신한다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            modelId: null,
+            model: 'custom-local',
+            ollamaTag: 'custom-local:latest',
+            quantization: null,
+            digest: 'sha256:old',
+            sizeBytes: 1_000,
+            installedAt: T0,
+          }),
+        ],
+        removals: [],
+      });
+
+      const firstList = repo.listActiveBySource('ollama');
+      expect(firstList).toEqual([
+        {
+          id: 1,
+          modelId: null,
+          model: 'custom-local',
+          ollamaTag: 'custom-local:latest',
+          quantization: null,
+          revisionSha: null,
+          digest: 'sha256:old',
+          installedAt: T0,
+          source: 'ollama',
+          sizeBytes: 1_000,
+          filePath: null,
+          removedAt: null,
+        },
+      ]);
+
+      // 이후 카탈로그에 등록되거나 digest·sizeBytes가 바뀐 경우 새 installedAt이 들어와도 최초 시각을 유지한다.
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            modelId: 'custom-local-catalog',
+            model: 'Custom Local Catalog',
+            ollamaTag: 'custom-local:latest',
+            quantization: 'Q4_K_M',
+            digest: 'sha256:new',
+            sizeBytes: 2_500,
+            installedAt: T2,
+          }),
+        ],
+        removals: [],
+      });
+
+      expect(repo.listActiveBySource('ollama')).toEqual([
+        {
+          id: 1,
+          modelId: 'custom-local-catalog',
+          model: 'Custom Local Catalog',
+          ollamaTag: 'custom-local:latest',
+          quantization: 'Q4_K_M',
+          revisionSha: null,
+          digest: 'sha256:new',
+          installedAt: T0,
+          source: 'ollama',
+          sizeBytes: 2_500,
+          filePath: null,
+          removedAt: null,
+        },
+      ]);
+    });
+
+    it('삭제된 Ollama 태그를 재설치하면 부분 유일 인덱스 충돌 없이 새 행이 생기고 과거 이력 행이 유지된다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'llama3.1:8b',
+            modelId: 'llama-3.1-8b-instruct',
+            model: 'Llama 3.1 8B Instruct',
+            digest: 'sha256:v1',
+            sizeBytes: 4_000,
+            installedAt: T0,
+          }),
+        ],
+        removals: [],
+      });
+      const firstId = repo.listActiveBySource('ollama')[0]!.id;
+
+      // 삭제 마킹
+      repo.applyOllamaSyncDiff({
+        upserts: [],
+        removals: [{ id: firstId, ollamaTag: 'llama3.1:8b', removedAt: T1 }],
+      });
+      expect(repo.getActiveById(firstId)).toBeNull();
+      expect(repo.getById(firstId)?.removedAt).toBe(T1);
+
+      // 동일 태그 재설치
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'llama3.1:8b',
+            modelId: 'llama-3.1-8b-instruct',
+            model: 'Llama 3.1 8B Instruct',
+            digest: 'sha256:v2',
+            sizeBytes: 4_500,
+            installedAt: T2,
+          }),
+        ],
+        removals: [],
+      });
+
+      const active = repo.listActiveBySource('ollama');
+      expect(active).toHaveLength(1);
+      expect(active[0]).toEqual({
+        id: 2,
+        modelId: 'llama-3.1-8b-instruct',
+        model: 'Llama 3.1 8B Instruct',
+        ollamaTag: 'llama3.1:8b',
+        quantization: 'Q4_K_M',
+        revisionSha: null,
+        digest: 'sha256:v2',
+        installedAt: T2,
+        source: 'ollama',
+        sizeBytes: 4_500,
+        filePath: null,
+        removedAt: null,
+      });
+
+      // 과거 이력 행도 보존된다.
+      expect(repo.getById(firstId)).toEqual({
+        id: firstId,
+        modelId: 'llama-3.1-8b-instruct',
+        model: 'Llama 3.1 8B Instruct',
+        ollamaTag: 'llama3.1:8b',
+        quantization: 'Q4_K_M',
+        revisionSha: null,
+        digest: 'sha256:v1',
+        installedAt: T0,
+        source: 'ollama',
+        sizeBytes: 4_000,
+        filePath: null,
+        removedAt: T1,
+      });
+    });
+
+    it('한 번의 diff에 동일 태그의 removal과 upsert가 함께 와도 removals를 먼저 처리해 충돌하지 않는다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'qwen2.5:7b',
+            digest: 'sha256:old',
+            installedAt: T0,
+          }),
+        ],
+        removals: [],
+      });
+      const oldId = repo.listActiveBySource('ollama')[0]!.id;
+
+      repo.applyOllamaSyncDiff({
+        removals: [{ id: oldId, ollamaTag: 'qwen2.5:7b', removedAt: T1 }],
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'qwen2.5:7b',
+            digest: 'sha256:recreated',
+            installedAt: T2,
+          }),
+        ],
+      });
+
+      expect(repo.getById(oldId)?.removedAt).toBe(T1);
+      const active = repo.listActiveBySource('ollama');
+      expect(active).toHaveLength(1);
+      expect(active[0]?.id).not.toBe(oldId);
+      expect(active[0]?.digest).toBe('sha256:recreated');
+    });
+
+    it('HF 수동 등록 레코드는 applyOllamaSyncDiff의 영향을 받지 않는다', () => {
+      const hfRecord = repo.createManualHf({
+        modelId: 'qwen2.5-7b-instruct',
+        model: 'Qwen2.5 7B Instruct',
+        filePath: '/models/qwen2.5-7b.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: 'rev-hf',
+        sizeBytes: 4_600_000_000,
+        installedAt: T0,
+      });
+
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'qwen2.5:7b',
+            installedAt: T1,
+          }),
+        ],
+        removals: [],
+      });
+
+      expect(repo.getActiveById(hfRecord.id)).toEqual(hfRecord);
+      expect(repo.listActiveBySource('hf')).toEqual([hfRecord]);
+    });
+
+    it('동기화 중 제약 위반으로 실패하면 트랜잭션 내 이전 삭제·삽입도 롤백한다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({ ollamaTag: 'stay:latest', installedAt: T0 }),
+        ],
+        removals: [],
+      });
+      const existingId = repo.listActiveBySource('ollama')[0]!.id;
+
+      expect(() =>
+        repo.applyOllamaSyncDiff({
+          removals: [
+            { id: existingId, ollamaTag: 'stay:latest', removedAt: T1 },
+          ],
+          upserts: [
+            makeOllamaUpsert({
+              ollamaTag: 'broken:latest',
+              // SQLite는 NaN을 NULL로 바인딩해 size_bytes NOT NULL 제약을 위반한다.
+              sizeBytes: Number.NaN,
+              installedAt: T1,
+            }),
+          ],
+        }),
+      ).toThrow();
+
+      expect(repo.getActiveById(existingId)).not.toBeNull();
+      expect(repo.listActiveBySource('ollama')).toHaveLength(1);
+    });
+
+    it('computeInstalledSyncDiff와 연동해 초기 동기화·변경·삭제·재설치·HF 유지 흐름을 처리한다', () => {
+      const catalogVariants: CatalogVariantRef<string>[] = [
+        {
+          modelId: 'qwen2.5-7b-instruct',
+          model: 'Qwen2.5 7B Instruct',
+          ollamaTag: 'qwen2.5:7b-instruct-q4_K_M',
+          quantization: 'Q4_K_M',
+        },
+        {
+          modelId: 'llama-3.1-8b-instruct',
+          model: 'Llama 3.1 8B Instruct',
+          ollamaTag: 'llama3.1:8b',
+          quantization: 'Q4_K_M',
+        },
+      ];
+
+      // 수동 HF 모델 사전 등록
+      const hfRecord = repo.createManualHf({
+        modelId: 'gemma-3-12b-it',
+        model: 'Gemma 3 12B IT',
+        filePath: '/models/gemma-3-12b-it.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: 'hf-sha-1',
+        sizeBytes: 7_100_000_000,
+        installedAt: T0,
+      });
+
+      // 1차 동기화: 카탈로그 매칭 2개 + 로컬 커스텀 모델 1개 설치
+      const firstDiff = computeInstalledSyncDiff({
+        tagsResponse: {
+          models: [
+            {
+              name: 'qwen2.5:7b-instruct-q4_K_M',
+              size: 4_683_073_536,
+              digest: 'sha256:qwen-v1',
+              details: { quantization_level: 'Q4_K_M' },
+            },
+            {
+              name: 'llama3.1:8b',
+              size: 4_900_000_000,
+              digest: 'sha256:llama-v1',
+            },
+            {
+              name: 'my-custom',
+              size: 1_500_000_000,
+              digest: 'sha256:custom-v1',
+              details: { quantization_level: 'Q8_0' },
+            },
+          ],
+        },
+        catalogVariants,
+        existingRecords: repo.listActive(),
+        nowIso: T1,
+      });
+      repo.applyOllamaSyncDiff(firstDiff);
+
+      const afterFirst = repo.listActiveBySource('ollama');
+      expect(afterFirst).toHaveLength(3);
+      const qwenFirst = afterFirst.find(
+        (r) => r.ollamaTag === 'qwen2.5:7b-instruct-q4_k_m',
+      )!;
+      const llamaFirst = afterFirst.find((r) => r.ollamaTag === 'llama3.1:8b')!;
+      const customFirst = afterFirst.find(
+        (r) => r.ollamaTag === 'my-custom:latest',
+      )!;
+      expect(qwenFirst.modelId).toBe('qwen2.5-7b-instruct');
+      expect(customFirst.modelId).toBeNull();
+      expect(customFirst.model).toBe('my-custom');
+
+      // 2차 동기화: qwen 유지, llama digest·size 변경, my-custom 삭제
+      const secondDiff = computeInstalledSyncDiff({
+        tagsResponse: {
+          models: [
+            {
+              name: 'qwen2.5:7b-instruct-q4_K_M',
+              size: 4_683_073_536,
+              digest: 'sha256:qwen-v1',
+              details: { quantization_level: 'Q4_K_M' },
+            },
+            {
+              name: 'llama3.1:8b',
+              size: 5_100_000_000,
+              digest: 'sha256:llama-v2',
+            },
+          ],
+        },
+        catalogVariants,
+        existingRecords: repo.listActive(),
+        nowIso: T2,
+      });
+      expect(secondDiff.unchangedCount).toBe(1);
+      repo.applyOllamaSyncDiff(secondDiff);
+
+      const qwenSecond = repo.getActiveById(qwenFirst.id);
+      const llamaSecond = repo.getActiveById(llamaFirst.id);
+      expect(qwenSecond).toEqual(qwenFirst);
+      expect(llamaSecond).toEqual({
+        ...llamaFirst,
+        digest: 'sha256:llama-v2',
+        sizeBytes: 5_100_000_000,
+        installedAt: T1,
+      });
+      expect(repo.getActiveById(customFirst.id)).toBeNull();
+      expect(repo.getById(customFirst.id)?.removedAt).toBe(T2);
+
+      // 3차 동기화: 삭제됐던 my-custom 재설치
+      const thirdDiff = computeInstalledSyncDiff({
+        tagsResponse: {
+          models: [
+            {
+              name: 'qwen2.5:7b-instruct-q4_K_M',
+              size: 4_683_073_536,
+              digest: 'sha256:qwen-v1',
+              details: { quantization_level: 'Q4_K_M' },
+            },
+            {
+              name: 'llama3.1:8b',
+              size: 5_100_000_000,
+              digest: 'sha256:llama-v2',
+            },
+            {
+              name: 'my-custom',
+              size: 1_800_000_000,
+              digest: 'sha256:custom-v2',
+              details: { quantization_level: 'Q8_0' },
+            },
+          ],
+        },
+        catalogVariants,
+        existingRecords: repo.listActive(),
+        nowIso: T3,
+      });
+      repo.applyOllamaSyncDiff(thirdDiff);
+
+      const customReinstalled = repo
+        .listActiveBySource('ollama')
+        .find((r) => r.ollamaTag === 'my-custom:latest');
+      expect(customReinstalled).toBeDefined();
+      expect(customReinstalled!.id).not.toBe(customFirst.id);
+      expect(customReinstalled!.installedAt).toBe(T3);
+      expect(customReinstalled!.digest).toBe('sha256:custom-v2');
+      expect(repo.getById(customFirst.id)?.removedAt).toBe(T2);
+      expect(repo.getActiveById(hfRecord.id)).toEqual(hfRecord);
+    });
+  });
+
+  describe('markRemoved', () => {
+    it('활성 레코드를 삭제 표시하면 true를 반환하고, 이미 삭제됐거나 없으면 false를 반환한다', () => {
+      const created = repo.createManualHf({
+        modelId: 'm-1',
+        model: 'Model 1',
+        filePath: '/models/m1.gguf',
+        quantization: 'Q4_K_M',
+        revisionSha: null,
+        sizeBytes: 100,
+      });
+
+      currentTime = T1;
+      expect(repo.markRemoved(created.id)).toBe(true);
+      expect(repo.getById(created.id)?.removedAt).toBe(T1);
+
+      // 이미 삭제된 행은 재호출 시 false를 반환하고 기존 removedAt을 유지한다.
+      expect(repo.markRemoved(created.id, T2)).toBe(false);
+      expect(repo.getById(created.id)?.removedAt).toBe(T1);
+
+      // 존재하지 않는 id도 false를 반환한다.
+      expect(repo.markRemoved(999, T2)).toBe(false);
+    });
+  });
+});
