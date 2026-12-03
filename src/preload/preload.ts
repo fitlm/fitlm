@@ -7,6 +7,10 @@ import {
 } from '../shared/ipc';
 
 const api: FitlmApi = {
+  settings: {
+    get: (input) => ipcRenderer.invoke(IPC.settings.get, input),
+    set: (input) => ipcRenderer.invoke(IPC.settings.set, input),
+  },
   gemini: {
     status: () => ipcRenderer.invoke(IPC.gemini.status),
     setKey: (input) => ipcRenderer.invoke(IPC.gemini.setKey, input),
