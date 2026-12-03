@@ -729,6 +729,6 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] 챗봇 세션 구조 → 한 문제 = 한 세션, 상담·비교·해결을 한 대화로 이어가고 로컬 모델에는 문제 요약만 넘김(8장)
 - [ ] 상담 응답 스트리밍: Interactions API 스트리밍을 쓸지(지금은 완성된 답을 한 번에 표시)
 - [ ] 해결 단계에서 다른 모델로 바꿀 때, 이전 모델이 쓴 답을 새 모델에 넘길지
-- [ ] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영
+- [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
