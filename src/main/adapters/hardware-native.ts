@@ -646,7 +646,7 @@ export function matchGpuCatalogEntry<TId extends string | number = string>(
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-function isAmdGpuHint(gpu: SystemGpuInput): boolean {
+function isAmdGpuHint(gpu: Pick<SystemGpuInput, 'name' | 'vendor'>): boolean {
   const vendor = gpu.vendor.toLowerCase();
   const name = gpu.name.toLowerCase();
   return (
@@ -655,6 +655,63 @@ function isAmdGpuHint(gpu: SystemGpuInput): boolean {
     name.includes('amd') ||
     name.includes('radeon')
   );
+}
+
+// Intel은 외장 Arc 계열만 골라내고 나머지는 모두 내장으로 본다.
+// Panther Lake 내장 Arc B370·B390을 외장 Battlemage(B570·B580, Pro B50·B60)와 구분하려고 B 시리즈는 외장 모델 번호를 직접 나열한다.
+const INTEL_DISCRETE_GPU_PATTERNS: readonly RegExp[] = [
+  /\barc (?:pro )?a\d{2,3}m?\b/,
+  /\barc (?:pro )?b(?:570|580|50|60)\b/,
+  /\bxe (?:max|dedicated)\b/,
+  /\bdg[12]\b/,
+  /\bdata center gpu\b/,
+];
+
+// AMD는 내장 APU로 알려진 이름만 모은다. 여기에 없으면 외장으로 둔다(RX·Pro·Instinct 등).
+const AMD_INTEGRATED_GPU_PATTERNS: readonly RegExp[] = [
+  // Windows "AMD Radeon(TM) Graphics", lspci "[Radeon Graphics]"
+  /\bradeon graphics\b/,
+  // Radeon 680M·780M·890M, Strix Halo의 8060S처럼 RX·Pro 없이 모델 번호만 있는 이름
+  /\bradeon \d{3,4}[ms]\b/,
+  // Radeon Vega 8 Graphics, lspci "[Radeon Vega Series / Radeon Vega Mobile Series]". RX Vega 56·64는 "Graphics"가 붙지 않는다.
+  /\bvega \d+ graphics\b/,
+  /\bvega (?:mobile )?series\b/,
+  // 구형 APU: Radeon R7 Graphics, Radeon HD 7660D
+  /\bradeon r[2-9] graphics\b/,
+  /\bradeon hd \d{4}d\b/,
+  /\bryzen\b/,
+  // lspci는 모델명 대신 코드명을 주기도 한다.
+  /\b(?:renoir|cezanne|lucienne|barcelo|rembrandt|mendocino|phoenix\d?|hawk point|raphael|granite ridge|strix (?:point|halo)|krackan(?: point)?|picasso|raven(?: ridge)?|van ?gogh|kaveri|carrizo|stoney|kabini|wrestler|trinity|richland|llano|beema|mullins|godavari)\b/,
+];
+
+function toGpuClassificationText(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll(/(?:\(r\)|\(tm\)|\(c\)|®|™|©)/g, ' ')
+    .replaceAll(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * 이름과 제조사만으로 내장 GPU(iGPU)·APU인지 판정한다.
+ * Linux `systeminformation`은 `vramDynamic`을 항상 false로 주고 VRAM 칸에 PCI BAR 크기나 BIOS UMA 할당량을 넣어서,
+ * 이 값만으로는 내장 GPU를 외장으로 오분류한다. Intel·AMD만 판정하고 그 밖의 제조사는 외장으로 둔다.
+ */
+export function isIntegratedGpu(
+  gpu: Pick<SystemGpuInput, 'name' | 'vendor'>,
+): boolean {
+  const name = toGpuClassificationText(gpu.name);
+  const vendor = toGpuClassificationText(gpu.vendor);
+
+  if (/\bintel\b/.test(vendor) || /\bintel\b/.test(name)) {
+    return !INTEL_DISCRETE_GPU_PATTERNS.some((pattern) => pattern.test(name));
+  }
+
+  if (isAmdGpuHint(gpu)) {
+    return AMD_INTEGRATED_GPU_PATTERNS.some((pattern) => pattern.test(name));
+  }
+
+  return false;
 }
 
 /** 시스템 조회 GPU 목록에 `nvidia-smi`와 Linux AMD `sysfs` 감지 결과를 중복 없이 병합한다. */
@@ -786,7 +843,12 @@ export function mergeGpuDetections(
         continue;
       }
       const gpu = merged[idx];
-      if (gpu.vramDynamic === true || !isAmdGpuHint(gpu)) {
+      // Linux에서는 vramDynamic이 항상 false라 내장 APU도 이름으로 걸러야 sysfs의 외장 VRAM이 APU로 가지 않는다.
+      if (
+        gpu.vramDynamic === true ||
+        !isAmdGpuHint(gpu) ||
+        isIntegratedGpu(gpu)
+      ) {
         continue;
       }
       const sysBusId = normalizePciBusId(gpu.pciBusId);
@@ -977,8 +1039,12 @@ export function buildHardwareProfile<
 
   const classified = mergedGpus.map((gpu) => {
     const matched = matchGpuCatalogEntry(gpu.name, input.catalog);
+    // 내장 GPU·APU는 전용 VRAM이 없어 통합 메모리로 취급하고 외장 후보에서 뺀다.
+    // 기준 데이터가 외장(dedicated)으로 확정한 GPU는 이름 규칙으로 뒤집지 않는다.
     const isUnified =
-      gpu.vramDynamic === true || matched?.memoryType === 'unified';
+      gpu.vramDynamic === true ||
+      matched?.memoryType === 'unified' ||
+      (matched?.memoryType !== 'dedicated' && isIntegratedGpu(gpu));
     const validVramBytes = isUnified
       ? null
       : isPositiveSafeByteNumber(gpu.vramBytes)
