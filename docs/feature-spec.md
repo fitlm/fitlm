@@ -451,7 +451,7 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 - 비교 후 고르지 않은 모델을 지우는 데 쓴다(F1-8 "결정 뒤 정리"). 설치 모델 탭의 "삭제" 버튼에서도 쓴다.
 - **입력**: `ollamaTag`, `sessionId`(선택)
-- **처리**: Ollama `DELETE /api/delete`(`{ model: ollamaTag }`)를 호출하고 `installed_models`의 해당 행에 `removedAt`을 찍는다. 디스크에서 돌려받은 용량을 응답에 담는다.
+- **처리**: Ollama `DELETE /api/delete`(`{ model: ollamaTag }`)를 호출하고 `installed_models`의 해당 행에 `removedAt`을 찍는다. 디스크에서 돌려받은 용량을 응답에 담는다. 모델 실행 설정(F4-6 `model_settings`)은 지우지 않는다. 같은 태그를 다시 받으면(예: F1-12 리더보드 제안) 예전 설정이 그대로 쓰인다(2026-12-03 결정).
 - **안전장치**: `sessionId`를 보낸 경우, 그 세션이 새로 설치한 모델(`addedBySessionId`가 같음)이 아니면 지우지 않고 `MODEL_NOT_REMOVABLE`. 세션에서 최종 선택된 모델(`chosenOllamaTag`)도 `MODEL_NOT_REMOVABLE`. 설치 모델 탭에서 사용자가 직접 지울 때는 `sessionId` 없이 부르며 확인 창을 거친다.
 - 지금 생성 중인 모델이면 `LOCAL_MODEL_BUSY`. Ollama에 없는 태그면 `INSTALLED_NOT_FOUND`. Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`.
 - **출력**: `{ ollamaTag, freedBytes }`
