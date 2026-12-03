@@ -303,22 +303,22 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **비교 화면** (DidimLLMOps의 A/B 평가 화면 참고): 위쪽에 모델 A·B 카드와 앞선 모델의 "우세" 배지, 가운데에 지표별 막대(점수·토큰/초·응답 시간·필요 메모리), 아래 "문항별" 탭에서 같은 문항에 대한 두 모델의 응답과 점수(맞춤 테스트면 채점 이유)를 나란히 본다. 우세 배지는 F1-8 대체 규칙과 같은 순서로 정한다.
 - **항목별 비교** (맞춤 테스트만): 비교 화면에 네 항목(`accuracy`·`completeness`·`instruction`·`fluency`)의 모델별 평균을 **레이더 차트**로 겹쳐 보여 주고, 옆에 항목별 차이 표(A, B, 차이)를 둔다. "A는 정확하지만 B가 더 자연스럽다" 같은 차이를 한눈에 보기 위해서다. 기본 테스트는 항목 점수가 없으므로 레이더 차트 대신 정답률 막대만 보여 준다.
 
-| 출력 필드 (`TestRunResult`) | 타입                                        | 설명                                                                                                                                                      |
-| --------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runId`                     | integer                                     |                                                                                                                                                           |
-| `purpose`                   | string                                      |                                                                                                                                                           |
-| `mode`                      | `custom` / `benchmark`                      | 실제로 쓴 테스트 방식                                                                                                                                     |
-| `fallbackReason`            | string (null 가능)                          | 맞춤 테스트를 못 해 기본 테스트로 바뀐 이유(5장 표의 값)                                                                                                  |
-| `sessionId`                 | integer (null 가능)                         | 챗봇 세션에서 돌렸으면 그 세션                                                                                                                            |
-| `status`                    | `running` / `done` / `cancelled` / `failed` |                                                                                                                                                           |
-| `models`                    | TestModelSummary[]                          | 모델별 `ollamaTag`, `correct`, `total`, `accuracyPct`, `avgScore`, `avgCriteria`, `avgLatencyMs`, `avgTokensPerSec`                                       |
-| `items`                     | TestItemResult[]                            | 문항별 `itemId`, `question`, `ollamaTag`, `isCorrect`, `answer`, `score`, `criteria`, `judgeReason`, `latencyMs`, `tokensPerSec`, `responseText`, `error` |
-| `startedAt`, `finishedAt`   | string (`finishedAt`은 실행 중이면 null)    |                                                                                                                                                           |
+| 출력 필드 (`TestRunResult`) | 타입                                        | 설명                                                                                                                                                                      |
+| --------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runId`                     | integer                                     |                                                                                                                                                                           |
+| `purpose`                   | string                                      |                                                                                                                                                                           |
+| `mode`                      | `custom` / `benchmark`                      | 실제로 쓴 테스트 방식                                                                                                                                                     |
+| `fallbackReason`            | string (null 가능)                          | 맞춤 테스트를 못 해 기본 테스트로 바뀐 이유(5장 표의 값)                                                                                                                  |
+| `sessionId`                 | integer (null 가능)                         | 챗봇 세션에서 돌렸으면 그 세션                                                                                                                                            |
+| `status`                    | `running` / `done` / `cancelled` / `failed` |                                                                                                                                                                           |
+| `models`                    | TestModelSummary[]                          | 모델별 `ollamaTag`, `correct`, `total`, `accuracyPct`, `avgScore`, `avgCriteria`, `avgLatencyMs`, `avgTokensPerSec`                                                       |
+| `items`                     | TestItemResult[]                            | 문항별 `itemId`, `question`, `ollamaTag`, `isCorrect`, `answer`, `score`, `criteria`, `judgeReason`, `latencyMs`, `tokensPerSec`, `responseText`, `finishReason`, `error` |
+| `startedAt`, `finishedAt`   | string (`finishedAt`은 실행 중이면 null)    |                                                                                                                                                                           |
 
 - `models`는 실행 순서대로 문항 결과에서 계산한다. 실행 중이면 지금까지의 결과로 계산한다. `avgLatencyMs`·`avgTokensPerSec`는 응답을 하나도 받지 못하면 null이다. 타임아웃 문항은 오답으로 `total`에 넣되 평균에서는 뺀다.
 - `avgScore`는 0~10 평균(소수 첫째 자리)이다. 기본 테스트는 정답 10점·오답 0점으로 계산해 두 방식을 같은 칸에 보여 줄 수 있게 한다. 맞춤 테스트에서 채점을 받지 못한 문항은 평균에서 뺀다. `correct`·`accuracyPct`는 맞춤 테스트에서 7점 이상을 정답으로 센다.
 - `criteria`는 문항별 `{ accuracy, completeness, instruction, fluency }`(각 0~10), `avgCriteria`는 모델별 항목 평균이다. 기본 테스트이거나 채점을 받지 못하면 null이다.
-- 맞춤 테스트의 `itemId`는 `custom-{순번}`, 기본 테스트는 기준 데이터의 문항 id다. `question`은 두 방식 모두 문항 원문이다. `isCorrect`·`answer`는 기본 테스트에서, `score`는 두 방식 모두, `judgeReason`은 맞춤 테스트에서만 값이 있다.
+- 맞춤 테스트의 `itemId`는 `custom-{순번}`, 기본 테스트는 기준 데이터의 문항 id다. `question`은 두 방식 모두 문항 원문이다. `isCorrect`·`answer`는 기본 테스트에서, `score`는 두 방식 모두, `judgeReason`은 맞춤 테스트에서만 값이 있다. `finishReason`은 `stop` / `length` / `error`(타임아웃 포함)이며 F5-6 "잘림" 표시와 결과 화면의 "잘린 응답 n개"에 쓴다. 이 필드를 더하면 `src/shared/ipc.ts`의 `TestItemResult` 타입도 바뀌므로 프론트엔드 담당자에게 알린다.
 - `TestItemResult.answer`는 응답에서 뽑은 답(객관식은 선택지 문자)이고 뽑지 못하면 null이다. `responseText`는 모델 응답 원문, `error`는 타임아웃이면 `OLLAMA_TIMEOUT`, 아니면 null이다. 타임아웃 문항은 `latencyMs`·`tokensPerSec`·`responseText`가 null이다.
 - `test:run:progress`의 `done`/`total`은 해당 `ollamaTag` 모델의 진행 문항 수다.
 - `test:run:cancel`은 이미 끝난 실행이면 그대로 성공(`null`)을 돌려주고, 없는 `runId`면 `TEST_RUN_NOT_FOUND`다.
@@ -753,7 +753,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | test_results              | `finishReason`                                                                                                                                   | 추가      | 테스트 응답 잘림 표시·통계(F5-6, F6-3)         |
 | model_settings            | `ollamaTag`(PK), `numCtx`, `numPredict`, `temperature`, `numGpu`, `keepAlive`, `updatedAt`                                                       | 신규      | 모델 실행 설정(F4-6)                           |
 
-대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. 2차 추가분(`criteria`, `test_sets`, `test_set_items`, `test_runs.testSetId`, `model_settings`)은 마이그레이션 `0004-extras`로 `docs/db-schema.md`에 이어서 적는다(후속 작업). 위 추가 테이블·필드의 DDL과 마이그레이션 `0003-chat`은 [`docs/db-schema.md`](db-schema.md)에 이어서 적는다(후속 작업).
+대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(마이그레이션 `0004-extras`)이다.
 
 **에러 코드** (`IpcResult.code`)
 
