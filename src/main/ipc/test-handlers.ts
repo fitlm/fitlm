@@ -11,15 +11,23 @@ import {
   TestModelNotInstalledError,
   TestRunInProgressError,
   TestRunInputError,
+  TestSessionNotFoundError,
   type TestRunner,
 } from '../services/model-test-runner';
-import type { IpcResult, TestRunId, TestRunResult } from '../../shared/ipc';
+import type {
+  IpcResult,
+  TestRunId,
+  TestRunMode,
+  TestRunResult,
+} from '../../shared/ipc';
 import { fail, ok } from './result';
 
 export const TestRunInputSchema = z.strictObject({
   modelTags: z.array(z.string().min(1)).min(1),
   purpose: z.string().min(1),
   itemCount: z.number().int().min(1).optional(),
+  mode: z.enum(['auto', 'custom', 'benchmark']).optional(),
+  sessionId: z.number().int().positive().optional(),
 });
 
 const RunIdInputSchema = z.strictObject({
@@ -46,6 +54,7 @@ function toRunError(e: unknown): IpcResult<never> {
   if (e instanceof TestRunInputError) return fail(e.code, e.message);
   if (e instanceof TestModelNotInstalledError) return fail(e.code, e.message);
   if (e instanceof TestRunInProgressError) return fail(e.code, e.message);
+  if (e instanceof TestSessionNotFoundError) return fail(e.code, e.message);
   if (e instanceof OllamaError) return fail(e.code, e.message);
   log.error('테스트 시작 실패', e);
   return fail('INTERNAL_ERROR', '테스트를 시작하지 못했습니다');
@@ -53,13 +62,15 @@ function toRunError(e: unknown): IpcResult<never> {
 
 export function createTestHandlers(deps: TestHandlerDeps | null) {
   return {
-    async run(raw: unknown): Promise<IpcResult<{ runId: TestRunId }>> {
+    async run(
+      raw: unknown,
+    ): Promise<IpcResult<{ runId: TestRunId; mode: TestRunMode }>> {
       const input = TestRunInputSchema.safeParse(raw);
       if (!input.success) return validationError(input.error);
       if (!deps) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
       try {
-        const { runId } = await deps.runner.start(input.data);
-        return ok({ runId });
+        const { runId, mode } = await deps.runner.start(input.data);
+        return ok({ runId, mode });
       } catch (e) {
         return toRunError(e);
       }

@@ -116,6 +116,8 @@ describe('TestRunner.start', () => {
     expect(created).toEqual([
       {
         purpose: 'general',
+        mode: 'benchmark',
+        sessionId: null,
         modelTags: ['qwen2.5:7b', 'llama3.1'],
         itemIds: ['q1', 'q2'],
         startedAt: '2026-12-02T00:00:00.000Z',
@@ -130,15 +132,20 @@ describe('TestRunner.start', () => {
     ]);
     expect(saved[0]).toEqual({
       itemId: 'q1',
+      question: 'Q1',
       ollamaTag: 'qwen2.5:7b',
       isCorrect: true,
       answer: 'B',
+      score: 10,
+      judgeReason: null,
       latencyMs: 250,
       tokensPerSec: 20,
       responseText: 'B',
       error: null,
     });
     expect(saved.map((r) => r.isCorrect)).toEqual([true, false, true, false]);
+    // 기본 테스트는 정답 10·오답 0
+    expect(saved.map((r) => r.score)).toEqual([10, 0, 10, 0]);
     expect(progress).toEqual([
       { runId: 7, ollamaTag: 'qwen2.5:7b', done: 1, total: 2 },
       { runId: 7, ollamaTag: 'qwen2.5:7b', done: 2, total: 2 },
@@ -186,11 +193,38 @@ describe('TestRunner.start', () => {
     [{ modelTags: ['qwen2.5:7b'], purpose: ' ' }],
     [{ modelTags: ['qwen2.5:7b'], purpose: 'general', itemCount: 0 }],
     [{ modelTags: ['qwen2.5:7b'], purpose: 'unknown' }],
+    [{ modelTags: ['qwen2.5:7b'], purpose: 'general', sessionId: 0 }],
+    // 맞춤 테스트는 아직 구현 전이라 직접 지정하면 막는다
+    [
+      {
+        modelTags: ['qwen2.5:7b'],
+        purpose: 'general',
+        mode: 'custom' as const,
+      },
+    ],
   ])('입력이 잘못되면 VALIDATION_ERROR: %j', async (input) => {
     const { runner } = setup();
 
     await expect(runner.start(input)).rejects.toBeInstanceOf(TestRunInputError);
   });
+
+  it.each([['auto' as const], ['benchmark' as const], [undefined]])(
+    'mode %s는 기본 테스트로 정하고 세션 id를 실행에 남긴다',
+    async (mode) => {
+      const { runner, created } = setup();
+
+      const started = await runner.start({
+        modelTags: ['qwen2.5:7b'],
+        purpose: 'general',
+        mode,
+        sessionId: 3,
+      });
+
+      expect(started.mode).toBe('benchmark');
+      expect(created[0]).toMatchObject({ mode: 'benchmark', sessionId: 3 });
+      await started.finished;
+    },
+  );
 
   it('중복된 모델 태그는 한 번만 실행한다', async () => {
     const { runner, created } = setup();
@@ -260,9 +294,12 @@ describe('TestRunner 실패·취소', () => {
     expect(saved).toEqual([
       {
         itemId: 'q1',
+        question: 'Q1',
         ollamaTag: 'qwen2.5:7b',
         isCorrect: false,
         answer: null,
+        score: null,
+        judgeReason: null,
         latencyMs: null,
         tokensPerSec: null,
         responseText: null,

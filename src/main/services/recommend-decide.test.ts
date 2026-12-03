@@ -64,6 +64,9 @@ const REC: RecommendationRecord = {
 const RUN: TestRunRecord = {
   runId: 7,
   purpose: 'coding',
+  mode: 'benchmark',
+  fallbackReason: null,
+  sessionId: null,
   modelTags: ['qwen:7b', 'llama3.1:latest'],
   status: 'done',
   startedAt: '2026-12-03T00:00:00.000Z',
@@ -78,9 +81,12 @@ function result(
 ): TestItemResult {
   return {
     itemId: 'mmlu-1',
+    question: '문항 원문(보내면 안 됨)',
     ollamaTag,
     isCorrect,
     answer: null,
+    score: latencyMs === null ? null : isCorrect ? 10 : 0,
+    judgeReason: null,
     latencyMs,
     tokensPerSec,
     responseText: '모델 응답 원문(보내면 안 됨)',
@@ -96,20 +102,24 @@ const RESULTS = [
   result('llama3.1:latest', true),
 ];
 
+// 기본 테스트처럼 평균 점수는 정답률 ÷ 10으로 둔다. 다르게 둘 때는 overrides로 바꾼다.
 function summary(
   ollamaTag: string,
   accuracyPct: number,
   avgTokensPerSec: number | null,
   avgLatencyMs: number | null,
   total = 2,
+  overrides: Partial<TestModelSummary> = {},
 ): TestModelSummary {
   return {
     ollamaTag,
     correct: Math.round((accuracyPct / 100) * total),
     total,
     accuracyPct,
+    avgScore: total === 0 ? null : accuracyPct / 10,
     avgLatencyMs,
     avgTokensPerSec,
+    ...overrides,
   };
 }
 
@@ -142,7 +152,7 @@ function setup(overrides: Partial<DecideDeps> = {}) {
 const INPUT = { recommendationId: 3, runId: 7 };
 
 describe('rankByTestResults', () => {
-  it('정답률 → 토큰/초 → 응답 시간 순, 응답을 못 받은 모델은 맨 뒤', () => {
+  it('평균 점수 → 토큰/초 → 응답 시간 순, 응답을 못 받은 모델은 맨 뒤', () => {
     const ranked = rankByTestResults([
       summary('none', 0, null, null, 0),
       summary('slow-accurate', 90, 10, 900),
@@ -160,9 +170,36 @@ describe('rankByTestResults', () => {
     ]);
   });
 
-  it('규칙 이유는 정답률과 속도를 담는다', () => {
-    expect(ruleReason(summary('a', 100, 42.1, 300))).toBe(
-      '정답률 100%(2/2)로 가장 높고, 평균 42.1 토큰/초입니다.',
+  it('정답률이 같거나 낮아도 평균 점수가 높으면 앞이다', () => {
+    // 타임아웃은 오답으로 정답률을 낮추지만 평균 점수에서는 빠진다(F1-7)
+    const ranked = rankByTestResults([
+      summary('timeouts', 50, 10, 900, 4, { avgScore: 10 }),
+      summary('steady', 75, 50, 100, 4, { avgScore: 7.5 }),
+    ]);
+
+    expect(ranked.map((s) => s.ollamaTag)).toEqual(['timeouts', 'steady']);
+  });
+
+  it('점수가 null인 모델(채점 실패)은 점수가 있는 모델 뒤, 응답이 없는 모델 앞이다', () => {
+    const ranked = rankByTestResults([
+      summary('none', 0, null, null, 0),
+      summary('unscored-fast', 0, 90, 50, 2, { avgScore: null }),
+      summary('scored-slow', 50, 5, 3000, 2, { avgScore: 2 }),
+    ]);
+
+    expect(ranked.map((s) => s.ollamaTag)).toEqual([
+      'scored-slow',
+      'unscored-fast',
+      'none',
+    ]);
+  });
+
+  it('규칙 이유는 평균 점수와 속도를 담는다', () => {
+    expect(ruleReason(summary('a', 100, 42.1, 300, 2, { avgScore: 8.2 }))).toBe(
+      '평균 8.2점으로 가장 높고, 평균 42.1 토큰/초입니다.',
+    );
+    expect(ruleReason(summary('a', 0, 30, 300, 2, { avgScore: null }))).toBe(
+      '채점 결과가 없어 속도로 골랐습니다(평균 30 토큰/초).',
     );
     expect(ruleReason(summary('a', 0, null, null, 0))).toContain(
       '응답을 받은 모델이 없어',
@@ -202,6 +239,7 @@ describe('buildDecisionInput', () => {
     expect(Object.keys(parsed.testResults[0]).sort()).toEqual([
       'accuracyPct',
       'avgLatencyMs',
+      'avgScore',
       'avgTokensPerSec',
       'correct',
       'ollamaTag',
@@ -258,7 +296,7 @@ describe('decideModel', () => {
       source: 'rule',
       fallbackReason: 'NO_KEY',
       chosen: { ollamaTag: 'llama3.1:latest' },
-      reason: '정답률 100%(2/2)로 가장 높고, 평균 20 토큰/초입니다.',
+      reason: '평균 10점으로 가장 높고, 평균 20 토큰/초입니다.',
       ranking: [
         { ollamaTag: 'llama3.1:latest', reason: null },
         { ollamaTag: 'qwen:7b', reason: null },

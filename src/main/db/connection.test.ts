@@ -47,6 +47,8 @@ describe('openUserDb', () => {
     expect(pragma(db, 'user_version')).toBe(MIGRATIONS.length);
     expect(pragma(db, 'foreign_keys')).toBe(1);
     expect(tableNames(db)).toEqual([
+      'chat_messages',
+      'chat_sessions',
       'hardware_profile',
       'installed_models',
       'leaderboard_entries',
