@@ -1,4 +1,4 @@
-// F1-8 테스트 결과로 최종 모델 결정. Gemini가 고르고, 못 쓰면 규칙(정답률 → 속도 → 응답 시간)으로 정한다.
+// F1-8 테스트 결과로 최종 모델 결정. Gemini가 고르고, 못 쓰면 규칙(평균 점수 → 속도 → 응답 시간)으로 정한다.
 // 추천 기록·테스트 결과·키·Gemini 호출·저장은 주입받아 네트워크·DB 없이 테스트한다.
 import { z } from 'zod';
 import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
@@ -62,14 +62,21 @@ function hasAnswers(s: TestModelSummary) {
   return s.total > 0 && s.avgLatencyMs !== null;
 }
 
-// 응답을 하나도 받지 못한 모델은 맨 뒤. 그다음 정답률 → 평균 토큰/초 → 평균 응답 시간 순.
+function hasScore(s: TestModelSummary) {
+  return hasAnswers(s) && s.avgScore !== null;
+}
+
+// 기능명세 F1-8 대체 규칙. 평균 점수 → 평균 토큰/초 → 평균 응답 시간 순.
+// 점수가 null인 모델(맞춤 테스트 채점 실패)과 응답을 하나도 받지 못한 모델은 마지막이고,
+// 그중에서는 응답을 받은 모델이 앞이다.
 export function rankByTestResults(
   summaries: TestModelSummary[],
 ): TestModelSummary[] {
   return [...summaries].sort(
     (a, b) =>
+      Number(hasScore(b)) - Number(hasScore(a)) ||
       Number(hasAnswers(b)) - Number(hasAnswers(a)) ||
-      b.accuracyPct - a.accuracyPct ||
+      (b.avgScore ?? -1) - (a.avgScore ?? -1) ||
       (b.avgTokensPerSec ?? -1) - (a.avgTokensPerSec ?? -1) ||
       (a.avgLatencyMs ?? Number.POSITIVE_INFINITY) -
         (b.avgLatencyMs ?? Number.POSITIVE_INFINITY),
@@ -82,7 +89,13 @@ export function ruleReason(top: TestModelSummary): string {
   }
   const speed =
     top.avgTokensPerSec === null ? '' : `, 평균 ${top.avgTokensPerSec} 토큰/초`;
-  return `정답률 ${top.accuracyPct}%(${top.correct}/${top.total})로 가장 높고${speed}입니다.`;
+  if (top.avgScore === null) {
+    // 맞춤 테스트 채점을 하나도 받지 못하면 속도로만 고른다
+    return top.avgTokensPerSec === null
+      ? '채점 결과가 없어 응답 시간으로 골랐습니다.'
+      : `채점 결과가 없어 속도로 골랐습니다(평균 ${top.avgTokensPerSec} 토큰/초).`;
+  }
+  return `평균 ${top.avgScore}점으로 가장 높고${speed}입니다.`;
 }
 
 export function buildDecisionInput(
@@ -111,6 +124,7 @@ export function buildDecisionInput(
       correct: s.correct,
       total: s.total,
       accuracyPct: s.accuracyPct,
+      avgScore: s.avgScore,
       avgLatencyMs: s.avgLatencyMs,
       avgTokensPerSec: s.avgTokensPerSec,
     })),
@@ -122,7 +136,8 @@ export const DECISION_SYSTEM_INSTRUCTION = [
   '입력 JSON의 testResults는 사용자 PC에서 같은 문항으로 직접 테스트한 결과입니다.',
   'testResults에 있는 ollamaTag 중에서만 하나를 골라 chosenOllamaTag에 넣고, 이유를 한국어 1~3문장으로 쓰세요.',
   'ranking에는 testResults의 모든 ollamaTag를 추천 순서대로 넣고 각각 한국어 한 문장 이유를 쓰세요.',
-  '입력에 없는 수치를 지어내지 마세요. 정답률과 속도, 메모리 여유(usagePct, status)를 함께 고려하세요.',
+  'avgScore는 문항별 0~10점의 평균이고 null이면 채점을 받지 못한 것입니다.',
+  '입력에 없는 수치를 지어내지 마세요. 평균 점수와 속도, 메모리 여유(usagePct, status)를 함께 고려하세요.',
 ].join('\n');
 
 export const DECISION_SCHEMA = {

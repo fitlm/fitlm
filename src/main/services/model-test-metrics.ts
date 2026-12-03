@@ -2,7 +2,10 @@
 
 export type ItemOutcome = {
   ollamaTag: string;
-  isCorrect: boolean;
+  // 기본 테스트만 값이 있다. 맞춤 테스트(null)는 score로 정답 여부를 판단한다
+  isCorrect: boolean | null;
+  // 0~10. 타임아웃이거나 채점을 받지 못하면 null
+  score: number | null;
   // 타임아웃·연결 실패로 응답을 받지 못한 문항은 null
   latencyMs: number | null;
   tokensPerSec: number | null;
@@ -34,6 +37,14 @@ export function tokensPerSec(
   return evalCount / (evalDurationNs / NANOS_PER_SEC);
 }
 
+// 맞춤 테스트에서 정답으로 세는 최소 점수(기능명세 F1-7)
+export const CUSTOM_CORRECT_MIN_SCORE = 7;
+
+function isCorrectOutcome(outcome: ItemOutcome): boolean {
+  if (outcome.isCorrect !== null) return outcome.isCorrect;
+  return outcome.score !== null && outcome.score >= CUSTOM_CORRECT_MIN_SCORE;
+}
+
 function average(values: number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -54,8 +65,12 @@ export function summarizeModels(
 
   return modelTags.map((ollamaTag) => {
     const mine = outcomes.filter((o) => o.ollamaTag === ollamaTag);
-    const correct = mine.filter((o) => o.isCorrect).length;
+    const correct = mine.filter(isCorrectOutcome).length;
     const total = mine.length;
+    // 타임아웃·채점 실패(score null)는 total에는 넣고 점수 평균에서는 뺀다(F1-7)
+    const score = average(
+      mine.flatMap((o) => (o.score === null ? [] : [o.score])),
+    );
     const latency = average(
       mine.flatMap((o) => (o.latencyMs === null ? [] : [o.latencyMs])),
     );
@@ -67,6 +82,7 @@ export function summarizeModels(
       correct,
       total,
       accuracyPct: total === 0 ? 0 : roundTo1((correct / total) * 100),
+      avgScore: score === null ? null : roundTo1(score),
       avgLatencyMs: latency === null ? null : Math.round(latency),
       avgTokensPerSec: speed === null ? null : roundTo1(speed),
     };

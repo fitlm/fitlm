@@ -202,7 +202,25 @@ export function extractFinalAnswer(response: string): string | null {
 
 const NUMBER_IN_TEXT = /-?\d[\d,]*(?:\.\d+)?/g;
 
+// 정답이 따옴표로 감싼 파이썬 문자열(CRUXEval-O 등 코드 출력 문항)이면 그 안의 값
+const QUOTED_LITERAL = /^(['"])([\s\S]*)\1$/;
+const QUOTED_IN_TEXT = /(['"])((?:(?!\1)[^\n])*)\1/g;
+
+function quotedLiteralValue(answer: string): string | null {
+  return QUOTED_LITERAL.exec(answer.trim())?.[2] ?? null;
+}
+
+// 코드 출력은 대소문자·공백·기호가 답의 일부라 정규화하지 않고 그대로 비교한다.
+// 모델이 따옴표를 붙였으면 마지막 따옴표 값을, 안 붙였으면 앞뒤 공백·백틱만 지운 값을 쓴다.
+function matchesQuotedLiteral(extracted: string, expected: string): boolean {
+  const quoted = lastMatch(extracted, QUOTED_IN_TEXT)?.[2];
+  const actual = quoted ?? extracted.trim().replace(/^`+|`+$/g, '');
+  return actual === expected;
+}
+
 function matchesStringAnswer(extracted: string, answer: string): boolean {
+  const literal = quotedLiteralValue(answer);
+  if (literal !== null) return matchesQuotedLiteral(extracted, literal);
   const expectedNumber = parseNumber(answer);
   if (expectedNumber !== null) {
     // "The total is $1,000." 같은 문장에서 마지막 숫자를 답으로 본다.

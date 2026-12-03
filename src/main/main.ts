@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   registerModelsIpc();
   registerOllamaIpc();
   registerLeaderboardIpc(userDb);
-  registerTestIpc(userDb);
+  registerTestIpc(userDb, gemini);
   registerRecommendIpc(userDb, gemini);
   createWindow();
 

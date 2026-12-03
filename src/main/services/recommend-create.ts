@@ -15,6 +15,8 @@ import { summarizeHardwareForGemini } from './gemini-payload';
 
 export const DEFAULT_CONTEXT_LENGTH = 4096;
 export const DEFAULT_LIMIT = 5;
+// 상담 요약(F5-2 intake.problemSummary)과 같은 상한
+export const PROBLEM_SUMMARY_MAX = 2000;
 
 export type RecommendRequest = {
   purpose: string;
@@ -22,6 +24,8 @@ export type RecommendRequest = {
   contextLength: number;
   limit: number;
   hardware: HardwareInput;
+  // 챗봇 상담 요약(F5-3). 추천 마법사에서 부르면 null
+  problemSummary: string | null;
 };
 
 // 저장할 추천. 후보 순서가 곧 순위다.
@@ -137,6 +141,7 @@ export function buildRecommendInput(
       language: request.language,
       contextLength: request.contextLength,
       limit: request.limit,
+      problemSummary: request.problemSummary,
     },
     hardware: summarizeHardwareForGemini(request.hardware),
     candidates: candidates.map((c) => ({
@@ -157,6 +162,7 @@ export const RECOMMEND_SYSTEM_INSTRUCTION = [
   '입력 JSON의 candidates는 사용자 PC에서 실행할 수 있는 모델만 앱이 미리 골라 둔 목록입니다.',
   'candidates의 modelId 중에서만 request.limit개 이하를 골라 추천 순서대로 ranking에 넣고, 각각 한국어 한 문장 이유를 쓰세요.',
   'summary에는 추천 전체를 한국어 2~4문장으로 설명하세요.',
+  'request.problemSummary가 있으면 사용자가 풀려는 문제의 요약입니다. 그 문제에 맞는 모델을 앞에 두고 이유에 연결 지어 쓰세요. null이면 무시하세요.',
   '판정 tight는 메모리가 빠듯해 느려질 수 있다는 뜻입니다. leaderboardScore는 LMArena 사용자 투표 점수(Elo)이며 null이면 정보가 없습니다.',
   '입력에 없는 수치를 지어내지 마세요.',
 ].join('\n');

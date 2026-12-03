@@ -5,6 +5,7 @@ import {
   TestModelNotInstalledError,
   TestRunInProgressError,
   TestRunInputError,
+  TestSessionNotFoundError,
   type StartedTestRun,
   type TestRunInput,
 } from '../services/model-test-runner';
@@ -13,6 +14,9 @@ import { createTestHandlers, type TestHandlerDeps } from './test-handlers';
 const RUN = {
   runId: 5,
   purpose: 'general',
+  mode: 'benchmark' as const,
+  fallbackReason: null,
+  sessionId: null,
   modelTags: ['a:7b'],
   status: 'done' as const,
   startedAt: '2026-12-03T00:00:00.000Z',
@@ -28,6 +32,7 @@ const queries: TestResultQueries = {
 function deps(
   start: (input: TestRunInput) => Promise<StartedTestRun> = async () => ({
     runId: 5,
+    mode: 'benchmark',
     finished: Promise.resolve('done'),
   }),
   cancel: (runId: number) => boolean = () => false,
@@ -38,19 +43,24 @@ function deps(
 const VALID = { modelTags: ['a:7b'], purpose: 'general' };
 
 describe('test:run', () => {
-  it('검증한 입력으로 실행을 시작하고 runId만 돌려준다', async () => {
+  it('검증한 입력으로 실행을 시작하고 runId와 정해진 방식을 돌려준다', async () => {
     const received: TestRunInput[] = [];
     const handlers = createTestHandlers(
       deps(async (input) => {
         received.push(input);
-        return { runId: 5, finished: Promise.resolve('done') };
+        return {
+          runId: 5,
+          mode: 'benchmark',
+          finished: Promise.resolve('done'),
+        };
       }),
     );
 
-    const res = await handlers.run({ ...VALID, itemCount: 3 });
+    const input = { ...VALID, itemCount: 3, mode: 'auto', sessionId: 2 };
+    const res = await handlers.run(input);
 
-    expect(res).toEqual({ ok: true, data: { runId: 5 } });
-    expect(received).toEqual([{ ...VALID, itemCount: 3 }]);
+    expect(res).toEqual({ ok: true, data: { runId: 5, mode: 'benchmark' } });
+    expect(received).toEqual([input]);
   });
 
   it.each([
@@ -62,6 +72,9 @@ describe('test:run', () => {
     [{ ...VALID, itemCount: 0 }],
     [{ ...VALID, itemCount: 2.5 }],
     [{ ...VALID, extra: true }],
+    [{ ...VALID, mode: 'fast' }],
+    [{ ...VALID, sessionId: 0 }],
+    [{ ...VALID, sessionId: 1.5 }],
   ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
     const res = await createTestHandlers(deps()).run(raw);
 
@@ -72,6 +85,7 @@ describe('test:run', () => {
     [new TestRunInputError('문항 없음'), 'VALIDATION_ERROR'],
     [new TestModelNotInstalledError(['x:1b']), 'TEST_MODEL_NOT_INSTALLED'],
     [new TestRunInProgressError(4), 'TEST_RUN_IN_PROGRESS'],
+    [new TestSessionNotFoundError(9), 'SESSION_NOT_FOUND'],
     [new OllamaError('OLLAMA_UNAVAILABLE', '꺼짐'), 'OLLAMA_UNAVAILABLE'],
     [new OllamaError('OLLAMA_TIMEOUT', '느림'), 'OLLAMA_TIMEOUT'],
     [new Error('예상 못 함'), 'INTERNAL_ERROR'],

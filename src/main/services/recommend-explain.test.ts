@@ -60,6 +60,7 @@ const EVIDENCE: TestModelSummary[] = [
     correct: 8,
     total: 10,
     accuracyPct: 80,
+    avgScore: 8,
     avgLatencyMs: 900,
     avgTokensPerSec: 42.1,
   },

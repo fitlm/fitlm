@@ -9,10 +9,16 @@ import {
   type TestRunRecord,
 } from './model-test-results';
 
-function run(runId: number, overrides: Partial<TestRunRecord> = {}) {
+function run(
+  runId: number,
+  overrides: Partial<TestRunRecord> = {},
+): TestRunRecord {
   return {
     runId,
     purpose: 'general',
+    mode: 'benchmark',
+    fallbackReason: null,
+    sessionId: null,
     modelTags: ['a:7b', 'b:8b'],
     status: 'done' as const,
     startedAt: '2026-12-03T00:00:00.000Z',
@@ -28,9 +34,12 @@ function item(
 ): TestItemResult {
   return {
     itemId: 'mmlu-1',
+    question: '문항 원문',
     ollamaTag,
     isCorrect,
     answer: isCorrect ? 'B' : null,
+    score: latencyMs === null ? null : isCorrect ? 10 : 0,
+    judgeReason: null,
     latencyMs,
     tokensPerSec: latencyMs === null ? null : 10,
     responseText: null,
@@ -68,6 +77,7 @@ describe('buildTestRunResult', () => {
       correct: 0,
       total: 0,
       accuracyPct: 0,
+      avgScore: null,
       avgLatencyMs: null,
       avgTokensPerSec: null,
     });

@@ -77,6 +77,7 @@ const REQUEST: RecommendRequest = {
   contextLength: 4096,
   limit: 5,
   hardware: HW,
+  problemSummary: null,
 };
 
 describe('pickVariant', () => {
@@ -161,6 +162,13 @@ describe('buildRecommendInput', () => {
       os: 'darwin',
       gpus: ['Apple M4 Pro'],
     });
+    expect(parsed.request).toEqual({
+      purpose: 'coding',
+      language: 'ko',
+      contextLength: 4096,
+      limit: 5,
+      problemSummary: null,
+    });
     expect(Object.keys(parsed.candidates[0]).sort()).toEqual([
       'leaderboardScore',
       'modelId',
@@ -171,6 +179,20 @@ describe('buildRecommendInput', () => {
       'status',
       'usagePct',
     ]);
+  });
+});
+
+describe('buildRecommendInput: 상담 요약', () => {
+  it('챗봇 상담 요약이 있으면 request.problemSummary로 보낸다', () => {
+    const summary = '사내 위키 문서를 한국어로 요약하는 챗봇을 만들고 싶다';
+    const parsed = JSON.parse(
+      buildRecommendInput(
+        { ...REQUEST, problemSummary: summary },
+        buildCandidates(MODELS, REQUEST, new Map()),
+      ),
+    );
+
+    expect(parsed.request.problemSummary).toBe(summary);
   });
 });
 
