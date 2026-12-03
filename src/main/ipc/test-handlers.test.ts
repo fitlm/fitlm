@@ -13,6 +13,9 @@ import { createTestHandlers, type TestHandlerDeps } from './test-handlers';
 const RUN = {
   runId: 5,
   purpose: 'general',
+  mode: 'benchmark' as const,
+  fallbackReason: null,
+  sessionId: null,
   modelTags: ['a:7b'],
   status: 'done' as const,
   startedAt: '2026-12-03T00:00:00.000Z',

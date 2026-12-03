@@ -130,15 +130,20 @@ describe('TestRunner.start', () => {
     ]);
     expect(saved[0]).toEqual({
       itemId: 'q1',
+      question: 'Q1',
       ollamaTag: 'qwen2.5:7b',
       isCorrect: true,
       answer: 'B',
+      score: 10,
+      judgeReason: null,
       latencyMs: 250,
       tokensPerSec: 20,
       responseText: 'B',
       error: null,
     });
     expect(saved.map((r) => r.isCorrect)).toEqual([true, false, true, false]);
+    // 기본 테스트는 정답 10·오답 0
+    expect(saved.map((r) => r.score)).toEqual([10, 0, 10, 0]);
     expect(progress).toEqual([
       { runId: 7, ollamaTag: 'qwen2.5:7b', done: 1, total: 2 },
       { runId: 7, ollamaTag: 'qwen2.5:7b', done: 2, total: 2 },
@@ -260,9 +265,12 @@ describe('TestRunner 실패·취소', () => {
     expect(saved).toEqual([
       {
         itemId: 'q1',
+        question: 'Q1',
         ollamaTag: 'qwen2.5:7b',
         isCorrect: false,
         answer: null,
+        score: null,
+        judgeReason: null,
         latencyMs: null,
         tokensPerSec: null,
         responseText: null,

@@ -64,6 +64,9 @@ const REC: RecommendationRecord = {
 const RUN: TestRunRecord = {
   runId: 7,
   purpose: 'coding',
+  mode: 'benchmark',
+  fallbackReason: null,
+  sessionId: null,
   modelTags: ['qwen:7b', 'llama3.1:latest'],
   status: 'done',
   startedAt: '2026-12-03T00:00:00.000Z',
@@ -78,9 +81,12 @@ function result(
 ): TestItemResult {
   return {
     itemId: 'mmlu-1',
+    question: '문항 원문(보내면 안 됨)',
     ollamaTag,
     isCorrect,
     answer: null,
+    score: latencyMs === null ? null : isCorrect ? 10 : 0,
+    judgeReason: null,
     latencyMs,
     tokensPerSec,
     responseText: '모델 응답 원문(보내면 안 됨)',
@@ -108,6 +114,7 @@ function summary(
     correct: Math.round((accuracyPct / 100) * total),
     total,
     accuracyPct,
+    avgScore: accuracyPct / 10,
     avgLatencyMs,
     avgTokensPerSec,
   };

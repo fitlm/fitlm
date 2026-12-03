@@ -17,9 +17,12 @@ const T1 = '2026-12-03T00:05:00.000Z';
 function result(overrides: Partial<TestItemResult> = {}): TestItemResult {
   return {
     itemId: 'mmlu-1',
+    question: '문항 원문',
     ollamaTag: 'qwen2.5:7b',
     isCorrect: true,
     answer: 'B',
+    score: 10,
+    judgeReason: null,
     latencyMs: 1200,
     tokensPerSec: 41.5,
     responseText: 'The answer is B',
@@ -53,6 +56,9 @@ describe('createTestRunRepository', () => {
     expect(repo.getRun(runId)).toEqual({
       runId: 1,
       purpose: 'general',
+      mode: 'benchmark',
+      fallbackReason: null,
+      sessionId: null,
       modelTags: ['qwen2.5:7b'],
       status: 'running',
       startedAt: T0,
@@ -69,6 +75,7 @@ describe('createTestRunRepository', () => {
         itemId: 'mmlu-2',
         isCorrect: false,
         answer: null,
+        score: null,
         latencyMs: null,
         tokensPerSec: null,
         responseText: null,
@@ -80,15 +87,67 @@ describe('createTestRunRepository', () => {
       result(),
       {
         itemId: 'mmlu-2',
+        question: '문항 원문',
         ollamaTag: 'qwen2.5:7b',
         isCorrect: false,
         answer: null,
+        score: null,
+        judgeReason: null,
         latencyMs: null,
         tokensPerSec: null,
         responseText: null,
         error: 'OLLAMA_TIMEOUT',
       },
     ]);
+  });
+
+  it('맞춤 테스트 결과는 isCorrect null과 점수·채점 이유를 그대로 저장한다', async () => {
+    const runId = await newRun();
+    const custom = result({
+      itemId: 'custom-1',
+      question: '이 함수의 버그를 찾아 주세요',
+      isCorrect: null,
+      answer: null,
+      score: 7.5,
+      judgeReason: '원인은 맞췄지만 수정 코드가 없음',
+    });
+    await repo.saveItemResult(runId, custom);
+
+    expect(repo.getResults(runId)).toEqual([custom]);
+  });
+
+  it('question이 비어 있는 예전 행은 기준 데이터에서 문항 원문을 채운다', async () => {
+    const withSeed = createTestRunRepository(
+      db,
+      () => new Date(T0),
+      (itemId) => (itemId === 'mmlu-1' ? '기준 데이터 문항' : null),
+    );
+    const runId = await newRun();
+    db.prepare(
+      `INSERT INTO test_results (run_id, item_id, ollama_tag, is_correct, score, created_at)
+       VALUES (?, 'mmlu-1', 'qwen2.5:7b', 1, 10, ?), (?, 'gone-1', 'qwen2.5:7b', 0, 0, ?)`,
+    ).run(runId, T0, runId, T0);
+
+    expect(withSeed.getResults(runId).map((r) => r.question)).toEqual([
+      '기준 데이터 문항',
+      null,
+    ]);
+  });
+
+  it('실행의 테스트 방식·대체 이유·세션을 읽는다', async () => {
+    const runId = await newRun();
+    db.exec(
+      `INSERT INTO chat_sessions (stage, created_at, updated_at) VALUES ('compare', '${T0}', '${T0}')`,
+    );
+    db.prepare(
+      `UPDATE test_runs SET mode = 'benchmark', fallback_reason = 'OFFLINE', session_id = 1 WHERE id = ?`,
+    ).run(runId);
+
+    expect(repo.getRun(runId)).toMatchObject({
+      mode: 'benchmark',
+      fallbackReason: 'OFFLINE',
+      sessionId: 1,
+    });
   });
 
   it('종료 상태와 시각을 기록한다', async () => {
@@ -172,6 +231,9 @@ describe('createTestRunRepository', () => {
     expect(getTestRunResult(repo, runId)).toEqual({
       runId,
       purpose: 'general',
+      mode: 'benchmark',
+      fallbackReason: null,
+      sessionId: null,
       status: 'done',
       models: [
         {
@@ -179,13 +241,24 @@ describe('createTestRunRepository', () => {
           correct: 1,
           total: 2,
           accuracyPct: 50,
+          avgScore: 5,
           avgLatencyMs: 500,
           avgTokensPerSec: 20,
         },
       ],
       items: [
-        expect.objectContaining({ itemId: 'mmlu-1', isCorrect: true }),
-        expect.objectContaining({ itemId: 'mmlu-2', isCorrect: false }),
+        expect.objectContaining({
+          itemId: 'mmlu-1',
+          question: 'Q1',
+          isCorrect: true,
+          score: 10,
+        }),
+        expect.objectContaining({
+          itemId: 'mmlu-2',
+          question: 'Q2',
+          isCorrect: false,
+          score: 0,
+        }),
       ],
       startedAt: T0,
       finishedAt: T0,

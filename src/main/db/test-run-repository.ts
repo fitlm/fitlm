@@ -8,8 +8,11 @@ import type {
   TestRunStore,
 } from '../services/model-test-runner';
 import type {
+  FallbackReason,
+  TestItemId,
   TestItemResult,
   TestRunId,
+  TestRunMode,
   TestRunStatus,
 } from '../../shared/ipc';
 import {
@@ -33,11 +36,44 @@ const STATUSES: readonly TestRunStatus[] = [
   'failed',
 ];
 
+const MODES: readonly TestRunMode[] = ['custom', 'benchmark'];
+
+const FALLBACK_REASONS: readonly FallbackReason[] = [
+  'NO_KEY',
+  'OFFLINE',
+  'KEY_INVALID',
+  'RATE_LIMITED',
+  'TIMEOUT',
+  'BAD_RESPONSE',
+];
+
 function readStatus(row: Row): TestRunStatus {
   const value = readString(row, 'status');
   const status = STATUSES.find((s) => s === value);
   if (!status) throw new Error(`알 수 없는 test_runs.status: ${value}`);
   return status;
+}
+
+function readMode(row: Row): TestRunMode {
+  const value = readString(row, 'mode');
+  const mode = MODES.find((m) => m === value);
+  if (!mode) throw new Error(`알 수 없는 test_runs.mode: ${value}`);
+  return mode;
+}
+
+function readFallbackReason(row: Row): FallbackReason | null {
+  const value = readNullableString(row, 'fallback_reason');
+  if (value === null) return null;
+  const reason = FALLBACK_REASONS.find((r) => r === value);
+  if (!reason) {
+    throw new Error(`알 수 없는 test_runs.fallback_reason: ${value}`);
+  }
+  return reason;
+}
+
+function readNullableBoolean(row: Row, column: string): boolean | null {
+  const value = readNullableNumber(row, column);
+  return value === null ? null : value === 1;
 }
 
 function readStringArray(row: Row, column: string): string[] {
@@ -52,6 +88,9 @@ function toRun(row: Row): TestRunRecord {
   return {
     runId: readNumber(row, 'id'),
     purpose: readString(row, 'purpose'),
+    mode: readMode(row),
+    fallbackReason: readFallbackReason(row),
+    sessionId: readNullableNumber(row, 'session_id'),
     modelTags: readStringArray(row, 'model_tags_json'),
     status: readStatus(row),
     startedAt: readString(row, 'started_at'),
@@ -59,16 +98,24 @@ function toRun(row: Row): TestRunRecord {
   };
 }
 
-function toResult(row: Row): TestItemResult {
+function toResult(
+  row: Row,
+  questionOf: (itemId: TestItemId) => string | null,
+): TestItemResult {
   const error = readNullableString(row, 'error');
   if (error !== null && error !== 'OLLAMA_TIMEOUT') {
     throw new Error(`알 수 없는 test_results.error: ${error}`);
   }
+  const itemId = readString(row, 'item_id');
   return {
-    itemId: readString(row, 'item_id'),
+    itemId,
+    // 0003 이전 행은 question이 NULL이라 기준 데이터에서 채운다(docs/db-schema.md 6.8)
+    question: readNullableString(row, 'question') ?? questionOf(itemId),
     ollamaTag: readString(row, 'ollama_tag'),
-    isCorrect: readNumber(row, 'is_correct') === 1,
+    isCorrect: readNullableBoolean(row, 'is_correct'),
     answer: readNullableString(row, 'answer'),
+    score: readNullableNumber(row, 'score'),
+    judgeReason: readNullableString(row, 'judge_reason'),
     latencyMs: readNullableNumber(row, 'latency_ms'),
     tokensPerSec: readNullableNumber(row, 'tokens_per_sec'),
     responseText: readNullableString(row, 'response_text'),
@@ -77,11 +124,14 @@ function toResult(row: Row): TestItemResult {
 }
 
 const RUN_COLUMNS =
-  'id, purpose, model_tags_json, status, started_at, finished_at';
+  'id, purpose, mode, fallback_reason, session_id, model_tags_json, status, started_at, finished_at';
 
+// questionOf: question이 비어 있는 예전 행의 문항 원문을 기준 데이터에서 찾는다.
+// db/가 seed/에 의존하지 않도록 호출하는 쪽(ipc/test.ts)에서 넘긴다.
 export function createTestRunRepository(
   db: DatabaseSync,
   now: () => Date = () => new Date(),
+  questionOf: (itemId: TestItemId) => string | null = () => null,
 ): TestRunRepository {
   const insertRun = db.prepare(
     `INSERT INTO test_runs (purpose, model_tags_json, item_ids_json, status, started_at)
@@ -89,9 +139,9 @@ export function createTestRunRepository(
   );
   const insertResult = db.prepare(
     `INSERT INTO test_results
-       (run_id, item_id, ollama_tag, is_correct, answer, latency_ms,
-        tokens_per_sec, response_text, error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (run_id, item_id, ollama_tag, question, is_correct, answer, score,
+        judge_reason, latency_ms, tokens_per_sec, response_text, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const updateFinished = db.prepare(
     'UPDATE test_runs SET status = ?, finished_at = ? WHERE id = ?',
@@ -103,8 +153,8 @@ export function createTestRunRepository(
     `SELECT ${RUN_COLUMNS} FROM test_runs ORDER BY started_at DESC, id DESC`,
   );
   const selectResults = db.prepare(
-    `SELECT item_id, ollama_tag, is_correct, answer, latency_ms,
-            tokens_per_sec, response_text, error
+    `SELECT item_id, question, ollama_tag, is_correct, answer, score,
+            judge_reason, latency_ms, tokens_per_sec, response_text, error
        FROM test_results WHERE run_id = ? ORDER BY id`,
   );
   const failRunning = db.prepare(
@@ -128,8 +178,11 @@ export function createTestRunRepository(
         runId,
         result.itemId,
         result.ollamaTag,
-        result.isCorrect ? 1 : 0,
+        result.question,
+        result.isCorrect === null ? null : result.isCorrect ? 1 : 0,
         result.answer,
+        result.score,
+        result.judgeReason,
         result.latencyMs,
         result.tokensPerSec,
         result.responseText,
@@ -156,7 +209,7 @@ export function createTestRunRepository(
     },
 
     getResults(runId) {
-      return selectResults.all(runId).map(toResult);
+      return selectResults.all(runId).map((row) => toResult(row, questionOf));
     },
 
     failInterruptedRuns(finishedAt) {

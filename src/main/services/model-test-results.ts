@@ -1,8 +1,10 @@
 // F1-7 테스트 결과 조회. 모델별 요약은 저장하지 않고 문항 결과로 매번 계산한다.
 import type {
+  FallbackReason,
   TestItemResult,
   TestModelSummary,
   TestRunId,
+  TestRunMode,
   TestRunResult,
   TestRunStatus,
 } from '../../shared/ipc';
@@ -12,6 +14,9 @@ import { normalizeOllamaTag } from './model-test-runner';
 export type TestRunRecord = {
   runId: TestRunId;
   purpose: string;
+  mode: TestRunMode;
+  fallbackReason: FallbackReason | null;
+  sessionId: number | null;
   modelTags: string[];
   status: TestRunStatus;
   startedAt: string;
@@ -31,6 +36,9 @@ export function buildTestRunResult(
   return {
     runId: run.runId,
     purpose: run.purpose,
+    mode: run.mode,
+    fallbackReason: run.fallbackReason,
+    sessionId: run.sessionId,
     status: run.status,
     models: summarizeModels(run.modelTags, items),
     items,

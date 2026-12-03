@@ -11,7 +11,9 @@ function outcome(
   latencyMs: number | null,
   speed: number | null = null,
 ): ItemOutcome {
-  return { ollamaTag, isCorrect, latencyMs, tokensPerSec: speed };
+  // 기본 테스트 규칙: 정답 10·오답 0, 타임아웃(latencyMs null)은 점수 없음
+  const score = latencyMs === null ? null : isCorrect ? 10 : 0;
+  return { ollamaTag, isCorrect, score, latencyMs, tokensPerSec: speed };
 }
 
 describe('tokensPerSec', () => {
@@ -50,6 +52,7 @@ describe('summarizeModels', () => {
         correct: 2,
         total: 3,
         accuracyPct: 66.7,
+        avgScore: 6.7,
         avgLatencyMs: 1500,
         avgTokensPerSec: 45,
       },
@@ -58,6 +61,7 @@ describe('summarizeModels', () => {
         correct: 1,
         total: 2,
         accuracyPct: 50,
+        avgScore: 5,
         avgLatencyMs: 3001,
         avgTokensPerSec: 20.1,
       },
@@ -86,6 +90,7 @@ describe('summarizeModels', () => {
         correct: 0,
         total: 0,
         accuracyPct: 0,
+        avgScore: null,
         avgLatencyMs: null,
         avgTokensPerSec: null,
       },
@@ -94,10 +99,42 @@ describe('summarizeModels', () => {
         correct: 0,
         total: 1,
         accuracyPct: 0,
+        avgScore: null,
         avgLatencyMs: null,
         avgTokensPerSec: null,
       },
     ]);
+  });
+
+  it('타임아웃 문항은 오답으로 세지만 평균 점수에서는 뺀다', () => {
+    const [summary] = summarizeModels(
+      ['m'],
+      [outcome('m', true, 1000), outcome('m', false, null)],
+    );
+
+    expect(summary).toMatchObject({ correct: 1, total: 2, avgScore: 10 });
+  });
+
+  it('맞춤 테스트(isCorrect null)는 7점 이상을 정답으로 세고 점수 평균을 낸다', () => {
+    const custom = (score: number | null): ItemOutcome => ({
+      ollamaTag: 'm',
+      isCorrect: null,
+      score,
+      latencyMs: 100,
+      tokensPerSec: 10,
+    });
+    const [summary] = summarizeModels(
+      ['m'],
+      [custom(7), custom(6.9), custom(9.5), custom(null)],
+    );
+
+    expect(summary).toMatchObject({
+      correct: 2,
+      total: 4,
+      accuracyPct: 50,
+      // 채점을 받지 못한 문항(null)은 평균에서 뺀다: (7 + 6.9 + 9.5) / 3
+      avgScore: 7.8,
+    });
   });
 
   it('실행 대상이 아닌 모델의 결과가 섞이면 RangeError', () => {

@@ -238,9 +238,13 @@ export class TestRunner {
       const score = scoreResponse(item, res.response);
       return {
         itemId: item.id,
+        question: item.question,
         ollamaTag,
         isCorrect: score.isCorrect,
         answer: score.answer,
+        // 기본 테스트는 정답 10·오답 0으로 맞춤 테스트와 같은 칸에 보여 준다(F1-7)
+        score: score.isCorrect ? 10 : 0,
+        judgeReason: null,
         latencyMs,
         tokensPerSec: tokensPerSec(res.evalCount, res.evalDurationNs),
         responseText: res.response,
@@ -253,9 +257,13 @@ export class TestRunner {
       if (e instanceof OllamaError && e.code === 'OLLAMA_TIMEOUT') {
         return {
           itemId: item.id,
+          question: item.question,
           ollamaTag,
+          // 오답으로 total에는 넣지만 점수가 없어 avgScore에서는 빠진다
           isCorrect: false,
           answer: null,
+          score: null,
+          judgeReason: null,
           latencyMs: null,
           tokensPerSec: null,
           responseText: null,

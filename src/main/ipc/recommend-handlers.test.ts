@@ -190,6 +190,9 @@ describe('recommend:decide', () => {
       new DecisionRunNotReadyError({
         runId: 7,
         purpose: 'g',
+        mode: 'benchmark',
+        fallbackReason: null,
+        sessionId: null,
         modelTags: ['a'],
         status: 'running',
         startedAt: '',
@@ -201,6 +204,9 @@ describe('recommend:decide', () => {
       new DecisionRunNotReadyError({
         runId: 7,
         purpose: 'g',
+        mode: 'benchmark',
+        fallbackReason: null,
+        sessionId: null,
         modelTags: ['a'],
         status: 'cancelled',
         startedAt: '',

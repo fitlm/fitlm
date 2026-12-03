@@ -139,12 +139,24 @@ export type TestRunProgress = {
   total: number;
 };
 
+// F1-6 테스트 방식. custom은 Gemini 출제·채점, benchmark는 기준 데이터 문항·정답 비교
+export type TestRunMode = 'custom' | 'benchmark';
+
 export type TestItemResult = {
+  // 기본 테스트는 기준 데이터 문항 id, 맞춤 테스트는 custom-{순번}
   itemId: TestItemId;
+  // 문항 원문. 0003 이전에 저장됐고 기준 데이터에서도 빠진 문항이면 null
+  question: string | null;
   ollamaTag: string;
-  isCorrect: boolean;
+  // 기본 테스트만 값이 있다. 맞춤 테스트는 null
+  isCorrect: boolean | null;
   // 응답에서 뽑은 답(객관식은 선택지 문자). 뽑지 못하면 null
   answer: string | null;
+  // 0~10. 기본 테스트는 정답 10·오답 0, 맞춤 테스트는 Gemini 점수.
+  // 타임아웃이거나 채점을 받지 못하면 null
+  score: number | null;
+  // 맞춤 테스트 Gemini 채점 이유. 기본 테스트는 null
+  judgeReason: string | null;
   // 타임아웃으로 응답을 받지 못한 문항은 null
   latencyMs: number | null;
   tokensPerSec: number | null;
@@ -154,9 +166,12 @@ export type TestItemResult = {
 
 export type TestModelSummary = {
   ollamaTag: string;
+  // 맞춤 테스트는 7점 이상을 정답으로 센다
   correct: number;
   total: number;
   accuracyPct: number;
+  // score 평균(0~10, 소수 첫째 자리). 점수가 하나도 없으면 null
+  avgScore: number | null;
   // 응답을 하나도 받지 못하면 null
   avgLatencyMs: number | null;
   avgTokensPerSec: number | null;
@@ -165,6 +180,12 @@ export type TestModelSummary = {
 export type TestRunResult = {
   runId: TestRunId;
   purpose: string;
+  // 실제로 쓴 방식. 맞춤 출제가 실패해 바뀌었으면 benchmark
+  mode: TestRunMode;
+  // 맞춤 테스트를 못 해 기본 테스트로 바뀐 이유
+  fallbackReason: FallbackReason | null;
+  // 챗봇 세션에서 돌렸으면 그 세션 id
+  sessionId: number | null;
   status: TestRunStatus;
   // 실행 순서대로. 실행 중이면 지금까지의 결과로 계산한다.
   models: TestModelSummary[];

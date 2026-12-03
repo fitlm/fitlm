@@ -4,7 +4,7 @@ import { createOllamaClient } from '../adapters/ollama';
 import { createTestRunRepository } from '../db/test-run-repository';
 import { log } from '../logger';
 import { TestRunner } from '../services/model-test-runner';
-import { getTestItems } from '../seed/test-items';
+import { getTestItems, loadTestItems } from '../seed/test-items';
 import { IPC, type TestRunProgress } from '../../shared/ipc';
 import { createTestHandlers } from './test-handlers';
 
@@ -22,7 +22,12 @@ export function registerTestIpc(db: DatabaseSync | null) {
   let handlers = createTestHandlers(null);
 
   if (db) {
-    const repo = createTestRunRepository(db);
+    const repo = createTestRunRepository(
+      db,
+      undefined,
+      (itemId) =>
+        loadTestItems().find((item) => item.id === itemId)?.question ?? null,
+    );
     const recovered = repo.failInterruptedRuns(new Date().toISOString());
     if (recovered > 0) {
       log.warn(`중단된 테스트 실행 ${recovered}개를 failed로 정리`);
