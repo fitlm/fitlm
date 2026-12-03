@@ -4,6 +4,7 @@ import { log } from '../logger';
 import {
   DEFAULT_CONTEXT_LENGTH,
   DEFAULT_LIMIT,
+  PROBLEM_SUMMARY_MAX,
   type RecommendRequest,
 } from '../services/recommend-create';
 import {
@@ -47,6 +48,7 @@ export const RecommendInputSchema = z.strictObject({
   contextLength: z.number().int().min(1).max(1_048_576).optional(),
   limit: z.number().int().min(1).max(20).optional(),
   hardware: HardwareInputSchema.optional(),
+  problemSummary: z.string().trim().min(1).max(PROBLEM_SUMMARY_MAX).optional(),
 });
 
 const DecideInputSchema = z.strictObject({
@@ -94,6 +96,7 @@ export function createRecommendHandlers(deps: RecommendHandlerDeps | null) {
             contextLength: input.data.contextLength ?? DEFAULT_CONTEXT_LENGTH,
             limit: input.data.limit ?? DEFAULT_LIMIT,
             hardware,
+            problemSummary: input.data.problemSummary ?? null,
           }),
         );
       } catch (e) {

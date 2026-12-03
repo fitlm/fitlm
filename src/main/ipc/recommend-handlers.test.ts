@@ -259,6 +259,22 @@ describe('recommend:create', () => {
     });
   });
 
+  it('상담 요약(problemSummary)은 앞뒤 공백을 지워 서비스에 넘기고, 없으면 null', async () => {
+    const res = await createRecommendHandlers(deps()).create({
+      purpose: 'coding',
+      hardware: HW,
+      problemSummary: '  회의록을 요약하고 싶다 ',
+    });
+
+    expect(res).toMatchObject({
+      ok: true,
+      data: { echoed: { problemSummary: '회의록을 요약하고 싶다' } },
+    });
+    await expect(
+      createRecommendHandlers(deps()).create({ purpose: 'c', hardware: HW }),
+    ).resolves.toMatchObject({ data: { echoed: { problemSummary: null } } });
+  });
+
   it('hardware를 생략하면 저장된 프로필을 쓴다', async () => {
     const stored = {
       availableBytes: 8,
@@ -303,6 +319,8 @@ describe('recommend:create', () => {
     [{ purpose: 'c', hardware: { availableBytes: 1 } }],
     [{ purpose: 'c', hardware: { ...HW, cpuModel: 'secret' } }],
     [{ purpose: 'c', extra: 1 }],
+    [{ purpose: 'c', problemSummary: '   ' }],
+    [{ purpose: 'c', problemSummary: 'x'.repeat(2001) }],
   ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
     await expect(
       createRecommendHandlers(deps()).create(raw),

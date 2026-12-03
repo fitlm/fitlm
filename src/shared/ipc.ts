@@ -83,6 +83,8 @@ export type RecommendInput = {
   limit?: number;
   // 생략하면 저장된 하드웨어 프로필(F3-1)을 쓴다.
   hardware?: HardwareInput;
+  // 챗봇 상담(F5-3)이 정리한 사용자 문제 요약. Gemini 추천 근거로만 쓰고 저장하지 않는다(최대 2,000자)
+  problemSummary?: string;
 };
 
 export type RecommendationCandidate = {
