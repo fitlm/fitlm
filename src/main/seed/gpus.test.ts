@@ -162,6 +162,36 @@ describe('gpus.json', () => {
       }
     }
   });
+
+  it('내장 GPU·APU 항목은 드라이버가 알려 주는 이름으로 매칭한다', () => {
+    const gpus = loadGpus();
+
+    expect(matchGpuCatalogEntry('AMD Radeon(TM) 780M Graphics', gpus)?.id).toBe(
+      'amd-radeon-780m',
+    );
+    expect(matchGpuCatalogEntry('AMD Radeon 890M Graphics', gpus)?.id).toBe(
+      'amd-radeon-890m',
+    );
+    expect(
+      matchGpuCatalogEntry('AMD Radeon(TM) 8060S Graphics', gpus)?.id,
+    ).toBe('amd-radeon-8060s');
+    expect(
+      matchGpuCatalogEntry('Intel(R) Arc(TM) 140V GPU (16GB)', gpus)?.id,
+    ).toBe('intel-arc-140v');
+    expect(
+      matchGpuCatalogEntry('Intel(R) Arc(TM) 130V GPU (16GB)', gpus)?.id,
+    ).toBe('intel-arc-130v');
+    expect(matchGpuCatalogEntry('Intel(R) Arc(TM) Graphics', gpus)?.id).toBe(
+      'intel-arc-graphics-xe-lpg',
+    );
+    expect(matchGpuCatalogEntry('Intel(R) Iris(R) Xe Graphics', gpus)?.id).toBe(
+      'intel-iris-xe',
+    );
+    // 여러 칩에 걸리는 이름은 별칭으로 넣지 않는다.
+    expect(matchGpuCatalogEntry('AMD Radeon Graphics', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Intel(R) Graphics', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Intel(R) UHD Graphics', gpus)).toBeNull();
+  });
 });
 
 describe('SeedGpusSchema', () => {
