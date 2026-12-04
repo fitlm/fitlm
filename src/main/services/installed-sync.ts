@@ -50,10 +50,19 @@ export interface ExistingInstalledRecord<
   removedAt: string | null;
 }
 
-/** `installed_models`에 upsert할 Ollama 설치 모델 레코드. */
+/**
+ * `installed_models`에 upsert할 Ollama 설치 모델 레코드.
+ * `ollamaTag`는 Ollama가 준 원문(trim만)이다. 비교할 때만 정규화한다.
+ */
 export interface InstalledOllamaUpsert<
   TModelId extends string | number = string,
+  TId extends string | number = number,
 > {
+  /**
+   * 대소문자·`:latest`만 다른 태그로 이미 저장된 활성 행의 id.
+   * 있으면 저장소는 그 행을 UPDATE하고(태그 원문도 갱신), 없을 때만 INSERT한다.
+   */
+  existingId?: TId;
   modelId: TModelId | null;
   model: string;
   ollamaTag: string;
@@ -79,7 +88,7 @@ export interface InstalledSyncDiff<
   TId extends string | number = number,
   TModelId extends string | number = string,
 > {
-  upserts: InstalledOllamaUpsert<TModelId>[];
+  upserts: InstalledOllamaUpsert<TModelId, TId>[];
   removals: InstalledRemovalMark<TId>[];
   unchangedCount: number;
   skippedInvalidCount: number;
@@ -99,6 +108,7 @@ export interface InstalledSyncInput<
 interface NormalizedOllamaCandidate<TModelId extends string | number> {
   modelId: TModelId | null;
   model: string;
+  // 저장할 값. Ollama가 준 원문(trim만)이며 비교 키는 맵 키로 따로 둔다.
   ollamaTag: string;
   quantization: string | null;
   digest: string | null;
@@ -118,6 +128,7 @@ function normalizeOptionalText(
 /**
  * Ollama 모델 태그를 trim·소문자화하고, 마지막 `/` 뒤에 `:tag`가 없으면
  * `:latest`를 붙여 정규화한다. (`localhost:5000/org/model` 포트 오판 방지)
+ * 비교 키로만 쓴다. 저장·Ollama 요청에는 원문 태그를 쓴다(Ollama는 대소문자를 구분하지 않는다).
  */
 export function normalizeOllamaTag(rawTag: string): string {
   const trimmed = rawTag.trim().toLowerCase();
@@ -182,6 +193,27 @@ export function extractModelDisplayName(normalizedTag: string): string {
   }
 
   return trimmed;
+}
+
+/**
+ * 같은 모델의 활성 행 중 남길 하나를 고른다.
+ * 태그 원문이 Ollama 값과 같은 행이 있으면 그 행(갱신 불필요), 없으면 가장 먼저 설치된 행이다.
+ */
+function pickRecordToKeep<
+  TId extends string | number,
+  TModelId extends string | number,
+>(
+  records: readonly ExistingInstalledRecord<TId, TModelId>[],
+  candidateTag: string,
+): ExistingInstalledRecord<TId, TModelId> {
+  const exact = records.find((record) => record.ollamaTag === candidateTag);
+  if (exact) {
+    return exact;
+  }
+
+  return records.reduce((oldest, record) =>
+    record.installedAt < oldest.installedAt ? record : oldest,
+  );
 }
 
 function hasOllamaRecordChanged<
@@ -266,7 +298,8 @@ export function computeInstalledSyncDiff<
     currentCandidates.set(normalizedTag, {
       modelId,
       model,
-      ollamaTag: normalizedTag,
+      // Ollama에 다시 보낼 값이라 원문을 보존한다. 정규화는 비교 키에만 쓴다.
+      ollamaTag: tagModel.name.trim(),
       quantization,
       digest,
       sizeBytes: tagModel.size,
@@ -274,54 +307,65 @@ export function computeInstalledSyncDiff<
   }
 
   // source === 'hf' 수동 등록 레코드는 Ollama 동기화 대상에서 완전히 제외한다.
-  const existingOllamaByTag = new Map<
+  // 삭제된 이력(removedAt)은 비교하지 않는다. 재설치는 새 행으로 들어간다.
+  const activeByKey = new Map<
     string,
-    ExistingInstalledRecord<TId, TModelId>
+    ExistingInstalledRecord<TId, TModelId>[]
   >();
   const removals: InstalledRemovalMark<TId>[] = [];
+  const markRemoval = (record: ExistingInstalledRecord<TId, TModelId>) => {
+    removals.push({
+      id: record.id,
+      ollamaTag: record.ollamaTag,
+      removedAt: normalizedNowIso,
+    });
+  };
 
   for (const record of input.existingRecords) {
-    if (record.source !== 'ollama') {
+    if (record.source !== 'ollama' || record.removedAt !== null) {
       continue;
     }
 
     const normalizedRecordTag = tryNormalizeOllamaTag(record.ollamaTag);
     if (normalizedRecordTag === null) {
-      if (record.removedAt === null) {
-        removals.push({
-          id: record.id,
-          ollamaTag: record.ollamaTag,
-          removedAt: normalizedNowIso,
-        });
-      }
+      markRemoval(record);
       continue;
     }
 
-    const prev = existingOllamaByTag.get(normalizedRecordTag);
-    // 동일 태그의 이력이 복수 존재할 경우 활성 레코드를 비교 기준으로 우선한다.
-    if (!prev || (prev.removedAt !== null && record.removedAt === null)) {
-      existingOllamaByTag.set(normalizedRecordTag, record);
-    }
-
-    if (
-      record.removedAt === null &&
-      !currentCandidates.has(normalizedRecordTag)
-    ) {
-      removals.push({
-        id: record.id,
-        ollamaTag: record.ollamaTag,
-        removedAt: normalizedNowIso,
-      });
+    const group = activeByKey.get(normalizedRecordTag);
+    if (group) {
+      group.push(record);
+    } else {
+      activeByKey.set(normalizedRecordTag, [record]);
     }
   }
 
-  const upserts: InstalledOllamaUpsert<TModelId>[] = [];
+  // 같은 정규화 키의 활성 행이 여럿이면(과거 대소문자 중복 INSERT 버그) 하나만 남긴다.
+  // 남기지 않은 행은 먼저 삭제 마킹해야 태그 갱신 UPDATE가 유일 인덱스와 충돌하지 않는다.
+  const keptByKey = new Map<string, ExistingInstalledRecord<TId, TModelId>>();
+  for (const [key, records] of activeByKey) {
+    const candidate = currentCandidates.get(key);
+    if (!candidate) {
+      records.forEach(markRemoval);
+      continue;
+    }
+
+    const kept = pickRecordToKeep(records, candidate.ollamaTag);
+    keptByKey.set(key, kept);
+    for (const record of records) {
+      if (record !== kept) {
+        markRemoval(record);
+      }
+    }
+  }
+
+  const upserts: InstalledOllamaUpsert<TModelId, TId>[] = [];
   let unchangedCount = 0;
 
-  for (const candidate of currentCandidates.values()) {
-    const existing = existingOllamaByTag.get(candidate.ollamaTag);
+  for (const [key, candidate] of currentCandidates) {
+    const existing = keptByKey.get(key);
 
-    if (!existing || existing.removedAt !== null) {
+    if (!existing) {
       upserts.push({
         modelId: candidate.modelId,
         model: candidate.model,
@@ -340,6 +384,7 @@ export function computeInstalledSyncDiff<
 
     if (hasOllamaRecordChanged(existing, candidate)) {
       upserts.push({
+        existingId: existing.id,
         modelId: candidate.modelId,
         model: candidate.model,
         ollamaTag: candidate.ollamaTag,
