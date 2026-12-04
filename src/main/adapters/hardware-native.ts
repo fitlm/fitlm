@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import type { GpuInfo, HardwareMemoryType } from '../../shared/ipc';
 
 /** 1 MiB에 해당하는 바이트 수 (1024 × 1024). */
 export const BYTES_PER_MIB = 1_048_576;
@@ -53,9 +54,6 @@ const TRAILING_GPU_SUFFIXES = new Set(['gpu', 'graphics', 'series']);
 /** 지원 OS 플랫폼 식별자. */
 export type HardwareOs = 'win32' | 'darwin' | 'linux';
 
-/** 하드웨어 메모리 구성 유형. */
-export type HardwareMemoryType = 'dedicated' | 'unified' | 'cpu_only';
-
 /** 하드웨어 감지 신뢰도 등급. */
 export type HardwareConfidence = 'detected' | 'partial' | 'manual';
 
@@ -107,16 +105,6 @@ export interface GpuCatalogEntry<TId extends string | number = string> {
   bandwidthBytesPerSec: number | null;
   memoryType?: HardwareMemoryType;
   aliases?: readonly string[];
-}
-
-/** 정규화 및 카탈로그 매칭이 완료된 GPU 정보. */
-export interface GpuInfo<TId extends string | number = string> {
-  id: TId | null;
-  name: string;
-  vendor: string;
-  vramBytes: number | null;
-  bandwidthBytesPerSec: number | null;
-  memoryType: HardwareMemoryType;
 }
 
 /** 자동 감지 단계에서 생성되는 하드웨어 프로필. */
