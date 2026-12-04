@@ -456,8 +456,7 @@
     "vendor": "apple",
     "vramBytes": null,
     "bandwidthBytesPerSec": 400000000000,
-    "memoryType": "unified",
-    "aliases": ["Apple M3 Max"]
+    "memoryType": "unified"
   },
   {
     "id": "apple-m3-ultra",
@@ -497,7 +496,6 @@
     "vendor": "apple",
     "vramBytes": null,
     "bandwidthBytesPerSec": 546000000000,
-    "memoryType": "unified",
-    "aliases": ["Apple M4 Max"]
+    "memoryType": "unified"
   }
 ]

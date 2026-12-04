@@ -135,18 +135,32 @@ describe('gpus.json', () => {
       matchGpuCatalogEntry('Intel(R) Arc(TM) A770 Graphics', gpus)?.id,
     ).toBe('intel-arc-a770-16gb');
     expect(matchGpuCatalogEntry('Apple M4 Pro', gpus)?.id).toBe('apple-m4-pro');
-    expect(matchGpuCatalogEntry('Apple M3 Max', gpus)?.id).toBe(
-      'apple-m3-max-40-core',
-    );
     expect(matchGpuCatalogEntry('Apple M3 Max (30-Core GPU)', gpus)?.id).toBe(
       'apple-m3-max-30-core',
     );
-    expect(matchGpuCatalogEntry('Apple M4 Max', gpus)?.id).toBe(
-      'apple-m4-max-40-core',
+    expect(matchGpuCatalogEntry('Apple M3 Max (40-Core GPU)', gpus)?.id).toBe(
+      'apple-m3-max-40-core',
     );
     expect(matchGpuCatalogEntry('Apple M4 Max (32-Core GPU)', gpus)?.id).toBe(
       'apple-m4-max-32-core',
     );
+    expect(matchGpuCatalogEntry('Apple M4 Max (40-Core GPU)', gpus)?.id).toBe(
+      'apple-m4-max-40-core',
+    );
+  });
+
+  it('GPU 코어 수를 모르는 M3 Max·M4 Max 이름은 어느 항목에도 매칭하지 않는다', () => {
+    const gpus = loadGpus();
+
+    // 코어 수마다 대역폭이 다르다(M3 Max 300·400GB/s, M4 Max 410·546GB/s).
+    // 이름만으로 40코어 값을 고르면 30·32코어 기기의 대역폭이 크게 잡힌다.
+    expect(matchGpuCatalogEntry('Apple M3 Max', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Apple M4 Max', gpus)).toBeNull();
+    for (const gpu of gpus) {
+      if (/^apple-m[34]-max-/.test(gpu.id)) {
+        expect(gpu.aliases).toEqual([]);
+      }
+    }
   });
 });
 
