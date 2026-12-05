@@ -635,3 +635,90 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* 설정: Gemini 키 · Ollama (F1-9 · F1-5) */
+.chip-btn {
+  background: none;
+  cursor: pointer;
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.form-error {
+  color: #fca5a5;
+  font-size: 12px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: var(--space-lg);
+}
+
+.settings-main,
+.key-form,
+.key-saved {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  align-items: flex-start;
+}
+
+.key-form {
+  align-items: stretch;
+}
+
+.key-row {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.key-row input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: inherit;
+  font: inherit;
+}
+
+.sent-info {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: 12px;
+}
+
+.sent-info h3 {
+  margin-bottom: var(--space-xxs);
+  font-size: 13px;
+}
+
+.sent-info ul {
+  margin: 0 0 var(--space-xs);
+  padding-left: var(--space-md);
+}
+
+.ollama-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.ollama-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+@media (max-width: 960px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+}
