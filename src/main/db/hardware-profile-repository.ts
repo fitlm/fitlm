@@ -1,14 +1,12 @@
 // hardware_profile 읽기·쓰기·수동 보정 저장소(F1-3·F3-1·F3-3).
 // createHardwareProfileReader는 F1-3 추천 경로의 읽기 전용 호환을 위해 유지한다.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import type {
-  HardwareOs,
-  NativeHardwareProfile,
-} from '../adapters/hardware-native';
+import type { NativeHardwareProfile } from '../adapters/hardware-native';
 import type {
   GpuInfo,
   HardwareInput,
   HardwareMemoryType,
+  HardwareOs,
 } from '../../shared/ipc';
 import { withTransaction } from './connection';
 import {

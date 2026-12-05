@@ -10,6 +10,7 @@ import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
+import { registerHardwareIpc } from './ipc/hardware';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
 
@@ -71,10 +72,13 @@ app.whenReady().then(async () => {
   registerModelsIpc();
   registerOllamaIpc();
   registerGpusIpc();
+  const hardware = registerHardwareIpc(userDb);
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb);
   registerRecommendIpc(userDb, gemini);
   createWindow();
+  // 창이 뜬 뒤에 기다리지 않고 시작한다. 저장된 프로필이 없을 때만 감지하고, 실패해도 앱은 계속 동작한다.
+  hardware.detectInBackground();
 
   // On OS X it's common to re-create a window in the app when the
   // dock icon is clicked and there are no other windows open.

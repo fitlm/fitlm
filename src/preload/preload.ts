@@ -27,6 +27,9 @@ const api: FitlmApi = {
   gpus: {
     list: (input) => ipcRenderer.invoke(IPC.gpus.list, input),
   },
+  hardware: {
+    detect: (input) => ipcRenderer.invoke(IPC.hardware.detect, input),
+  },
   leaderboard: {
     fetch: () => ipcRenderer.invoke(IPC.leaderboard.fetch),
     listSnapshots: () => ipcRenderer.invoke(IPC.leaderboard.listSnapshots),
