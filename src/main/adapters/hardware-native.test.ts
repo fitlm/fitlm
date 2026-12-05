@@ -7,6 +7,7 @@ import {
   buildHardwareProfile,
   calculateAvailableMemoryBytes,
   isAppleSilicon,
+  isIntegratedGpu,
   matchGpuCatalogEntry,
   mergeGpuDetections,
   normalizeGpuName,
@@ -19,8 +20,11 @@ import {
   toHardwareOs,
   type ExecFileFn,
   type GpuCatalogEntry,
+  type LinuxAmdSysfsGpu,
   type NativeFsPort,
   type NativeHardwareProfile,
+  type NvidiaSmiGpu,
+  type SystemGpuInput,
 } from './hardware-native';
 
 const GIB = 1024 * 1024 * 1024;
@@ -133,6 +137,33 @@ const SAMPLE_CATALOG: readonly GpuCatalogEntry<number>[] = [
     memoryType: 'unified',
   },
 ];
+
+/** 내장·외장 GPU 조합 테스트용 입력 조립 도우미. */
+function buildProfileFromGpus(options: {
+  platform: NodeJS.Platform;
+  ramBytes: number;
+  gpus: SystemGpuInput[];
+  nvidiaGpus?: NvidiaSmiGpu[];
+  linuxAmdGpus?: LinuxAmdSysfsGpu[];
+  catalog?: readonly GpuCatalogEntry<number>[];
+}): NativeHardwareProfile<number> {
+  return buildHardwareProfile({
+    platform: options.platform,
+    arch: 'x64',
+    catalog: options.catalog ?? SAMPLE_CATALOG,
+    system: {
+      ramBytes: options.ramBytes,
+      cpuCores: 8,
+      cpuModel: 'Test CPU',
+      gpus: options.gpus,
+    },
+    nativeProbe: {
+      nvidiaGpus: options.nvidiaGpus ?? [],
+      linuxAmdGpus: options.linuxAmdGpus ?? [],
+      wiredLimitBytes: null,
+    },
+  });
+}
 
 describe('상수 및 플랫폼 판별 유틸리티', () => {
   it('Windows nvidia-smi 후보 경로를 path.win32.join 규격으로 구성한다', () => {
@@ -691,6 +722,290 @@ describe('GPU 이름 정규화 및 카탈로그 매칭', () => {
   });
 });
 
+describe('isIntegratedGpu 내장 GPU 판정', () => {
+  // systeminformation이 Windows(Win32_VideoController)와 Linux(lspci)에서 주는 이름 모양을 따른다.
+  const integratedCases: ReadonlyArray<readonly [string, string, string]> = [
+    ['Linux Intel UHD 620', 'Intel Corporation', 'UHD Graphics 620'],
+    ['Linux Intel HD 530', 'Intel Corporation', 'HD Graphics 530'],
+    ['Linux Intel Iris Plus', 'Intel Corporation', 'Iris Plus Graphics G7'],
+    [
+      'Linux Intel Alder Lake Iris Xe',
+      'Intel Corporation',
+      'Alder Lake-P GT2 [Iris Xe Graphics]',
+    ],
+    [
+      'Linux Intel Meteor Lake Arc',
+      'Intel Corporation',
+      'Meteor Lake-P [Intel Arc Graphics]',
+    ],
+    [
+      'Linux Intel Lunar Lake Arc 140V',
+      'Intel Corporation',
+      'Lunar Lake [Intel Arc Graphics 140V]',
+    ],
+    ['Windows Intel UHD 770', 'Intel Corporation', 'Intel(R) UHD Graphics 770'],
+    [
+      'Windows Intel Iris Xe',
+      'Intel Corporation',
+      'Intel(R) Iris(R) Xe Graphics',
+    ],
+    [
+      'Windows Intel Meteor Lake Arc',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) Graphics',
+    ],
+    [
+      'Windows Intel Lunar Lake Arc 140V',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) 140V GPU (16GB)',
+    ],
+    [
+      'Windows Intel Panther Lake Arc B390(내장)',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) B390 GPU',
+    ],
+    [
+      'Windows Intel Panther Lake Arc B370(내장)',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) B370 GPU',
+    ],
+    [
+      'Windows AMD Radeon Graphics',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) Graphics',
+    ],
+    [
+      'Windows AMD Radeon 780M',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) 780M',
+    ],
+    [
+      'Windows AMD Radeon 890M',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) 890M Graphics',
+    ],
+    [
+      'Windows AMD Radeon 8060S(Strix Halo)',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) 8060S Graphics',
+    ],
+    [
+      'Windows AMD Radeon 610M',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon 610M',
+    ],
+    [
+      'Windows AMD Vega 8',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) Vega 8 Graphics',
+    ],
+    [
+      'Windows AMD RX Vega 11',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) RX Vega 11 Graphics',
+    ],
+    [
+      'Windows AMD Kaveri R7',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) R7 Graphics',
+    ],
+    ['Windows AMD Ryzen AI Max+ 395', 'AMD', 'AMD Ryzen AI Max+ 395'],
+    [
+      'Linux AMD Rembrandt',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Rembrandt [Radeon 680M]',
+    ],
+    ['Linux AMD Phoenix', 'Advanced Micro Devices, Inc. [AMD/ATI]', 'Phoenix1'],
+    [
+      'Linux AMD Cezanne',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Cezanne [Radeon Vega Series / Radeon Vega Mobile Series]',
+    ],
+    [
+      'Linux AMD Picasso/Raven 2',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Picasso/Raven 2 [Radeon Vega Series / Radeon Vega Mobile Series]',
+    ],
+    ['Linux AMD Raphael', 'Advanced Micro Devices, Inc. [AMD/ATI]', 'Raphael'],
+    [
+      'Linux AMD Granite Ridge',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Granite Ridge [Radeon Graphics]',
+    ],
+    [
+      'Linux AMD Strix Point',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Strix Point [Radeon 880M / 890M]',
+    ],
+    [
+      'Linux AMD Strix Halo',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics]',
+    ],
+    ['Linux AMD Renoir', 'Advanced Micro Devices, Inc. [AMD/ATI]', 'Renoir'],
+    [
+      'Linux AMD Lucienne',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Lucienne',
+    ],
+    ['Linux AMD Barcelo', 'Advanced Micro Devices, Inc. [AMD/ATI]', 'Barcelo'],
+    [
+      'Linux AMD Van Gogh',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'VanGogh [Radeon Custom GPU 0405]',
+    ],
+    [
+      'Linux AMD Hawk Point',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Hawk Point [Radeon 780M]',
+    ],
+  ];
+
+  const discreteCases: ReadonlyArray<readonly [string, string, string]> = [
+    [
+      'Windows Intel Arc A770',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) A770 Graphics',
+    ],
+    [
+      'Windows Intel Arc A380',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) A380 Graphics',
+    ],
+    [
+      'Windows Intel Arc B580',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) B580 Graphics',
+    ],
+    [
+      'Windows Intel Arc B570',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) B570 Graphics',
+    ],
+    [
+      'Windows Intel Arc A370M(모바일 외장)',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) A370M Graphics',
+    ],
+    [
+      'Windows Intel Arc Pro A60M',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) Pro A60M Graphics',
+    ],
+    [
+      'Windows Intel Arc Pro B60',
+      'Intel Corporation',
+      'Intel(R) Arc(TM) Pro B60 Graphics',
+    ],
+    ['Linux Intel DG2 Arc A770', 'Intel Corporation', 'DG2 [Arc A770]'],
+    [
+      'Linux Intel Battlemage Arc B580',
+      'Intel Corporation',
+      'Battlemage G21 [Arc B580]',
+    ],
+    [
+      'Windows Intel Iris Xe MAX',
+      'Intel Corporation',
+      'Intel(R) Iris(R) Xe MAX Graphics',
+    ],
+    ['Linux Intel DG1', 'Intel Corporation', 'DG1 [Iris Xe MAX Graphics]'],
+    [
+      'Intel Data Center GPU Flex 170',
+      'Intel Corporation',
+      'Intel(R) Data Center GPU Flex 170',
+    ],
+    [
+      'Windows AMD RX 7900 XTX',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon RX 7900 XTX',
+    ],
+    [
+      '보드 상표 Strix가 붙은 AMD 외장',
+      'Advanced Micro Devices, Inc.',
+      'ASUS ROG Strix Radeon RX 7900 XTX',
+    ],
+    [
+      'Windows AMD RX 6600M(모바일 외장)',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) RX 6600M',
+    ],
+    [
+      'Windows AMD RX Vega 56',
+      'Advanced Micro Devices, Inc.',
+      'Radeon RX Vega 56',
+    ],
+    ['Windows AMD Radeon VII', 'AMD', 'AMD Radeon VII'],
+    [
+      'Windows AMD Radeon Pro W7800',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon PRO W7800',
+    ],
+    [
+      'Windows AMD Radeon 540X(Polaris 외장)',
+      'Advanced Micro Devices, Inc.',
+      'AMD Radeon(TM) 540X Graphics',
+    ],
+    ['macOS AMD Radeon Pro 5500M', 'AMD', 'AMD Radeon Pro 5500M'],
+    [
+      'Linux AMD Navi 31',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Navi 31 [Radeon RX 7900 XT/7900 XTX/7900M]',
+    ],
+    [
+      'Linux AMD Navi 33 모바일',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Navi 33 [Radeon RX 7600/7600 XT/7600M XT/7600S/7700S / PRO W7600]',
+    ],
+    [
+      'Linux AMD Vega 20',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Vega 20 [Radeon VII]',
+    ],
+    [
+      'Linux AMD Polaris 10',
+      'Advanced Micro Devices, Inc. [AMD/ATI]',
+      'Ellesmere [Radeon RX 470/480/570/570X/580/580X/590]',
+    ],
+    [
+      'Windows NVIDIA RTX 4060 Laptop',
+      'NVIDIA',
+      'NVIDIA GeForce RTX 4060 Laptop GPU',
+    ],
+    [
+      'Linux NVIDIA lspci',
+      'NVIDIA Corporation',
+      'AD107M [GeForce RTX 4060 Max-Q / Mobile]',
+    ],
+    ['제조사 미상 GPU', 'Unknown', 'Custom Discrete GPU'],
+  ];
+
+  it.each(integratedCases)(
+    '%s는 내장 GPU로 판정한다',
+    (_label, vendor, name) => {
+      expect(isIntegratedGpu({ vendor, name })).toBe(true);
+    },
+  );
+
+  it.each(discreteCases)('%s는 외장 GPU로 판정한다', (_label, vendor, name) => {
+    expect(isIntegratedGpu({ vendor, name })).toBe(false);
+  });
+
+  it('제조사 칸이 비어 있어도 이름에 Intel이나 Radeon이 있으면 같은 규칙으로 판정한다', () => {
+    expect(isIntegratedGpu({ vendor: '', name: 'Intel(R) UHD Graphics' })).toBe(
+      true,
+    );
+    expect(isIntegratedGpu({ vendor: '', name: 'AMD Radeon(TM) 780M' })).toBe(
+      true,
+    );
+    expect(isIntegratedGpu({ vendor: '', name: 'Intel(R) Arc(TM) A750' })).toBe(
+      false,
+    );
+    expect(isIntegratedGpu({ vendor: '', name: 'Radeon RX 7800 XT' })).toBe(
+      false,
+    );
+  });
+});
+
 describe('mergeGpuDetections GPU 감지 결과 병합', () => {
   it('8자리와 4자리 PCI Bus ID를 매칭해 WMI 4GB 한계를 보정하고 중복 추가를 막는다', () => {
     const merged = mergeGpuDetections(
@@ -859,6 +1174,38 @@ describe('mergeGpuDetections GPU 감지 결과 병합', () => {
     expect(fallbackMatched[0]?.vramBytes).toBe(512 * BYTES_PER_MIB);
     expect(fallbackMatched[1]?.vramBytes).toBe(20 * GIB);
     expect(fallbackMatched[1]?.pciBusId).toBe('0000:04:00.0');
+  });
+
+  it('Linux에서 vramDynamic이 false인 AMD APU는 sysfs 폴백 후보에서 빠져 외장 AMD GPU만 보강된다', () => {
+    const merged = mergeGpuDetections(
+      [
+        {
+          name: 'Phoenix1',
+          vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+          vramBytes: 512 * BYTES_PER_MIB,
+          vramDynamic: false,
+        },
+        {
+          name: 'Navi 31 [Radeon RX 7900 XT/7900 XTX/7900M]',
+          vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+          vramBytes: null,
+          vramDynamic: false,
+        },
+      ],
+      [],
+      [
+        {
+          cardName: 'card1',
+          vramBytes: 20 * GIB,
+          pciBusId: '0000:03:00.0',
+        },
+      ],
+    );
+
+    expect(merged[0]?.vramBytes).toBe(512 * BYTES_PER_MIB);
+    expect(merged[0]?.pciBusId).toBeUndefined();
+    expect(merged[1]?.vramBytes).toBe(20 * GIB);
+    expect(merged[1]?.pciBusId).toBe('0000:03:00.0');
   });
 });
 
@@ -1196,6 +1543,349 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
     expect(emptyGpuProfile.confidence).toBe('detected');
     expect(emptyGpuProfile.bandwidthBytesPerSec).toBeNull();
     expect(emptyGpuProfile.gpus).toEqual([]);
+  });
+
+  const integratedOnlyCases: ReadonlyArray<
+    readonly [string, NodeJS.Platform, SystemGpuInput, LinuxAmdSysfsGpu[]]
+  > = [
+    [
+      'Linux Intel UHD 620(BAR 256MiB)',
+      'linux',
+      {
+        name: 'UHD Graphics 620',
+        vendor: 'Intel Corporation',
+        vramBytes: 256 * BYTES_PER_MIB,
+        vramDynamic: false,
+        pciBusId: '00:02.0',
+      },
+      [],
+    ],
+    [
+      'Linux Intel Iris Xe',
+      'linux',
+      {
+        name: 'Alder Lake-P GT2 [Iris Xe Graphics]',
+        vendor: 'Intel Corporation',
+        vramBytes: 256 * BYTES_PER_MIB,
+        vramDynamic: false,
+        pciBusId: '00:02.0',
+      },
+      [],
+    ],
+    [
+      'Linux Intel Meteor Lake Arc Graphics',
+      'linux',
+      {
+        name: 'Meteor Lake-P [Intel Arc Graphics]',
+        vendor: 'Intel Corporation',
+        vramBytes: 256 * BYTES_PER_MIB,
+        vramDynamic: false,
+        pciBusId: '00:02.0',
+      },
+      [],
+    ],
+    [
+      'Windows Intel UHD 770(VideoMemoryType이 내장으로 표시되지 않은 경우)',
+      'win32',
+      {
+        name: 'Intel(R) UHD Graphics 770',
+        vendor: 'Intel Corporation',
+        vramBytes: 128 * BYTES_PER_MIB,
+        vramDynamic: false,
+      },
+      [],
+    ],
+    [
+      'Windows Intel Panther Lake Arc B390',
+      'win32',
+      {
+        name: 'Intel(R) Arc(TM) B390 GPU',
+        vendor: 'Intel Corporation',
+        vramBytes: 128 * BYTES_PER_MIB,
+        vramDynamic: false,
+      },
+      [],
+    ],
+    [
+      'Windows AMD Radeon Graphics',
+      'win32',
+      {
+        name: 'AMD Radeon(TM) Graphics',
+        vendor: 'Advanced Micro Devices, Inc.',
+        vramBytes: 512 * BYTES_PER_MIB,
+        vramDynamic: false,
+      },
+      [],
+    ],
+    [
+      'Linux AMD Rembrandt(sysfs UMA 512MiB)',
+      'linux',
+      {
+        name: 'Rembrandt [Radeon 680M]',
+        vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+        vramBytes: 256 * BYTES_PER_MIB,
+        vramDynamic: false,
+        pciBusId: '05:00.0',
+      },
+      [
+        {
+          cardName: 'card0',
+          vramBytes: 512 * BYTES_PER_MIB,
+          pciBusId: '0000:05:00.0',
+        },
+      ],
+    ],
+    [
+      'Linux AMD Phoenix(sysfs UMA 512MiB, PCI 주소 없음)',
+      'linux',
+      {
+        name: 'Phoenix1',
+        vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+        vramBytes: 256 * BYTES_PER_MIB,
+        vramDynamic: false,
+      },
+      [
+        {
+          cardName: 'card0',
+          vramBytes: 512 * BYTES_PER_MIB,
+          pciBusId: null,
+        },
+      ],
+    ],
+  ];
+
+  it.each(integratedOnlyCases)(
+    '%s 단독이면 cpu_only와 detected로 판정하고 가용 메모리는 RAM의 70%다',
+    (_label, platform, gpu, linuxAmdGpus) => {
+      const profile = buildProfileFromGpus({
+        platform,
+        ramBytes: 16 * GIB,
+        gpus: [gpu],
+        linuxAmdGpus,
+      });
+
+      expect(profile.memoryType).toBe('cpu_only');
+      expect(profile.confidence).toBe('detected');
+      expect(profile.availableBytes).toBe(12_025_908_428);
+      expect(profile.bandwidthBytesPerSec).toBeNull();
+      expect(profile.gpus).toHaveLength(1);
+      expect(profile.gpus[0]?.vramBytes).toBeNull();
+      expect(profile.gpus[0]?.memoryType).toBe('unified');
+    },
+  );
+
+  it('Intel Arc A770 16GB, Arc B580, Radeon RX 7900 XTX는 이름 규칙의 영향 없이 dedicated로 판정한다', () => {
+    const arcA770 = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 32 * GIB,
+      gpus: [
+        {
+          name: 'Intel(R) Arc(TM) A770 Graphics',
+          vendor: 'Intel Corporation',
+          vramBytes: 16 * GIB,
+          vramDynamic: false,
+        },
+      ],
+    });
+    expect(arcA770.memoryType).toBe('dedicated');
+    expect(arcA770.confidence).toBe('detected');
+    expect(arcA770.availableBytes).toBe(16 * GIB);
+    expect(arcA770.gpus[0]?.memoryType).toBe('dedicated');
+
+    const arcB580 = buildProfileFromGpus({
+      platform: 'linux',
+      ramBytes: 32 * GIB,
+      gpus: [
+        {
+          name: 'Battlemage G21 [Arc B580]',
+          vendor: 'Intel Corporation',
+          vramBytes: 12 * GIB,
+          vramDynamic: false,
+          pciBusId: '03:00.0',
+        },
+      ],
+    });
+    expect(arcB580.memoryType).toBe('dedicated');
+    expect(arcB580.availableBytes).toBe(12 * GIB);
+
+    const radeonXtx = buildProfileFromGpus({
+      platform: 'linux',
+      ramBytes: 64 * GIB,
+      gpus: [
+        {
+          name: 'Navi 31 [Radeon RX 7900 XT/7900 XTX/7900M]',
+          vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+          vramBytes: 256 * BYTES_PER_MIB,
+          vramDynamic: false,
+          pciBusId: '03:00.0',
+        },
+      ],
+      linuxAmdGpus: [
+        { cardName: 'card0', vramBytes: 24 * GIB, pciBusId: '0000:03:00.0' },
+      ],
+    });
+    expect(radeonXtx.memoryType).toBe('dedicated');
+    expect(radeonXtx.confidence).toBe('detected');
+    expect(radeonXtx.availableBytes).toBe(24 * GIB);
+  });
+
+  it('내장 GPU와 외장 GPU가 함께 있는 노트북은 외장 GPU의 VRAM 기준 dedicated로 판정한다', () => {
+    const intelAndNvidia = buildProfileFromGpus({
+      platform: 'linux',
+      ramBytes: 16 * GIB,
+      gpus: [
+        {
+          name: 'UHD Graphics 620',
+          vendor: 'Intel Corporation',
+          vramBytes: 256 * BYTES_PER_MIB,
+          vramDynamic: false,
+          pciBusId: '00:02.0',
+        },
+        {
+          name: 'NVIDIA GeForce RTX 4060 Laptop GPU',
+          vendor: 'NVIDIA Corporation',
+          vramBytes: 256 * BYTES_PER_MIB,
+          vramDynamic: false,
+          pciBusId: '01:00.0',
+        },
+      ],
+      nvidiaGpus: [
+        {
+          index: 0,
+          name: 'NVIDIA GeForce RTX 4060 Laptop GPU',
+          vramBytes: 8 * GIB,
+          pciBusId: '00000000:01:00.0',
+        },
+      ],
+    });
+    expect(intelAndNvidia.memoryType).toBe('dedicated');
+    expect(intelAndNvidia.confidence).toBe('detected');
+    expect(intelAndNvidia.availableBytes).toBe(8 * GIB);
+    expect(intelAndNvidia.bandwidthBytesPerSec).toBe(256_000_000_000);
+    expect(intelAndNvidia.gpus).toHaveLength(2);
+    expect(intelAndNvidia.gpus[0]?.vramBytes).toBeNull();
+    expect(intelAndNvidia.gpus[0]?.memoryType).toBe('unified');
+    expect(intelAndNvidia.gpus[1]?.id).toBe(3);
+    expect(intelAndNvidia.gpus[1]?.vramBytes).toBe(8 * GIB);
+
+    const amdApuAndNvidia = buildProfileFromGpus({
+      platform: 'linux',
+      ramBytes: 32 * GIB,
+      gpus: [
+        {
+          name: 'Phoenix1',
+          vendor: 'Advanced Micro Devices, Inc. [AMD/ATI]',
+          vramBytes: 512 * BYTES_PER_MIB,
+          vramDynamic: false,
+          pciBusId: '65:00.0',
+        },
+        {
+          name: 'NVIDIA GeForce RTX 4070 Laptop GPU',
+          vendor: 'NVIDIA Corporation',
+          vramBytes: 256 * BYTES_PER_MIB,
+          vramDynamic: false,
+          pciBusId: '01:00.0',
+        },
+      ],
+      nvidiaGpus: [
+        {
+          index: 0,
+          name: 'NVIDIA GeForce RTX 4070 Laptop GPU',
+          vramBytes: 8 * GIB,
+          pciBusId: '00000000:01:00.0',
+        },
+      ],
+      linuxAmdGpus: [
+        {
+          cardName: 'card1',
+          vramBytes: 512 * BYTES_PER_MIB,
+          pciBusId: '0000:65:00.0',
+        },
+      ],
+    });
+    expect(amdApuAndNvidia.memoryType).toBe('dedicated');
+    expect(amdApuAndNvidia.confidence).toBe('detected');
+    expect(amdApuAndNvidia.availableBytes).toBe(8 * GIB);
+    expect(amdApuAndNvidia.gpus[0]?.vramBytes).toBeNull();
+    expect(amdApuAndNvidia.gpus[0]?.memoryType).toBe('unified');
+    expect(amdApuAndNvidia.gpus[1]?.vramBytes).toBe(8 * GIB);
+
+    const windowsApuAndRadeon = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 32 * GIB,
+      gpus: [
+        {
+          name: 'AMD Radeon(TM) 780M',
+          vendor: 'Advanced Micro Devices, Inc.',
+          vramBytes: 512 * BYTES_PER_MIB,
+          vramDynamic: false,
+        },
+        {
+          name: 'AMD Radeon RX 7900 XTX',
+          vendor: 'Advanced Micro Devices, Inc.',
+          vramBytes: 24 * GIB,
+          vramDynamic: false,
+        },
+      ],
+    });
+    expect(windowsApuAndRadeon.memoryType).toBe('dedicated');
+    expect(windowsApuAndRadeon.availableBytes).toBe(24 * GIB);
+    expect(windowsApuAndRadeon.bandwidthBytesPerSec).toBe(960_000_000_000);
+  });
+
+  it('내장 GPU가 있어도 외장 GPU의 VRAM을 확인하지 못하면 cpu_only와 partial로 판정한다', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'linux',
+      ramBytes: 16 * GIB,
+      gpus: [
+        {
+          name: 'UHD Graphics 620',
+          vendor: 'Intel Corporation',
+          vramBytes: 256 * BYTES_PER_MIB,
+          vramDynamic: false,
+        },
+        {
+          name: 'Custom Discrete GPU',
+          vendor: 'Unknown',
+          vramBytes: null,
+          vramDynamic: false,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('cpu_only');
+    expect(profile.confidence).toBe('partial');
+    expect(profile.availableBytes).toBe(12_025_908_428);
+  });
+
+  it('기준 데이터가 외장(dedicated)으로 확정한 GPU는 내장 이름 규칙으로 뒤집지 않는다', () => {
+    const catalog: readonly GpuCatalogEntry<number>[] = [
+      {
+        id: 100,
+        name: 'AMD Radeon 780M',
+        vendor: 'AMD',
+        bandwidthBytesPerSec: 90_000_000_000,
+        memoryType: 'dedicated',
+      },
+    ];
+
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 32 * GIB,
+      catalog,
+      gpus: [
+        {
+          name: 'AMD Radeon(TM) 780M',
+          vendor: 'Advanced Micro Devices, Inc.',
+          vramBytes: 4 * GIB,
+          vramDynamic: false,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('dedicated');
+    expect(profile.availableBytes).toBe(4 * GIB);
+    expect(profile.gpus[0]?.id).toBe(100);
   });
 
   it('Linux AMD sysfs 보강 시 dedicated와 detected로 판정한다', () => {
