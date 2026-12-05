@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BYTES_PER_MIB,
   DEFAULT_MEMORY_ALLOCATION_RATIOS,
+  GPU_VRAM_MATCH_TOLERANCE_RATIO,
   NATIVE_COMMAND_TIMEOUT_MS,
   WINDOWS_NVIDIA_SMI_CANDIDATES,
   buildHardwareProfile,
   calculateAvailableMemoryBytes,
+  defaultExecFile,
   isAppleSilicon,
   isIntegratedGpu,
   matchGpuCatalogEntry,
@@ -2078,5 +2080,293 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
       bandwidthBytesPerSec: 1_008_000_000_000,
       memoryType: 'dedicated',
     });
+  });
+});
+
+describe('외부 명령 타임아웃 (감지 전체가 멈추지 않게 5초에 끊는다)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // execFile 콜백이 영영 오지 않는 상태(SIGTERM을 무시하는 nvidia-smi 등)를 흉내 낸다.
+  const hangingExecFile: ExecFileFn = () => new Promise(() => undefined);
+
+  async function settlesAfter<T>(
+    promise: Promise<T>,
+    ms: number,
+  ): Promise<{ settled: boolean; value: T | undefined }> {
+    let settled = false;
+    let value: T | undefined;
+    void promise.then((v) => {
+      settled = true;
+      value = v;
+    });
+    await vi.advanceTimersByTimeAsync(ms);
+    return { settled, value };
+  }
+
+  it('nvidia-smi가 끝나지 않아도 5초 뒤 빈 배열을 돌려준다', async () => {
+    vi.useFakeTimers();
+    const promise = queryNvidiaSmi({
+      platform: 'linux',
+      arch: 'x64',
+      execFile: hangingExecFile,
+    });
+
+    const before = await settlesAfter(promise, NATIVE_COMMAND_TIMEOUT_MS - 1);
+    expect(before.settled).toBe(false);
+
+    const after = await settlesAfter(promise, 1);
+    expect(after.settled).toBe(true);
+    expect(after.value).toEqual([]);
+  });
+
+  it('Windows 후보 경로가 여러 개여도 첫 명령이 멈추면 5초 안에 포기한다', async () => {
+    vi.useFakeTimers();
+    const execFile = vi.fn<ExecFileFn>(hangingExecFile);
+    const promise = queryNvidiaSmi({
+      platform: 'win32',
+      arch: 'x64',
+      execFile,
+    });
+
+    const result = await settlesAfter(promise, NATIVE_COMMAND_TIMEOUT_MS);
+    expect(result.settled).toBe(true);
+    expect(result.value).toEqual([]);
+    // 멈춘 것은 ENOENT가 아니므로 다음 후보로 넘어가지 않는다(후보마다 5초씩 기다리면 15초가 된다).
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('sysctl이 멈추면 wired limit은 5초 뒤 null이다', async () => {
+    vi.useFakeTimers();
+    const promise = queryAppleSiliconWiredLimitBytes({
+      platform: 'darwin',
+      arch: 'arm64',
+      execFile: hangingExecFile,
+    });
+
+    const result = await settlesAfter(promise, NATIVE_COMMAND_TIMEOUT_MS);
+    expect(result.settled).toBe(true);
+    expect(result.value).toBeNull();
+  });
+
+  it('보조 조회 3종이 병렬이라 한 명령이 멈춰도 전체가 5초 안에 끝난다', async () => {
+    vi.useFakeTimers();
+    const promise = probeNativeHardware({
+      platform: 'linux',
+      arch: 'x64',
+      execFile: hangingExecFile,
+      fs: createMemoryFs({}),
+    });
+
+    const result = await settlesAfter(promise, NATIVE_COMMAND_TIMEOUT_MS);
+    expect(result.settled).toBe(true);
+    expect(result.value).toEqual({
+      nvidiaGpus: [],
+      linuxAmdGpus: [],
+      wiredLimitBytes: null,
+    });
+  });
+
+  it('명령이 제때 끝나면 타이머를 남기지 않는다', async () => {
+    vi.useFakeTimers();
+    await queryNvidiaSmi({
+      platform: 'linux',
+      arch: 'x64',
+      execFile: async () => ({
+        stdout: '0, NVIDIA GeForce RTX 4090, 24564, 00000000:01:00.0\n',
+        stderr: '',
+      }),
+    });
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('실제 프로세스가 SIGTERM을 무시해도 기본 execFile이 타임아웃 시점에 끝난다', async () => {
+    // 재현: SIGTERM만 보내던 시절에는 자식이 스스로 끝날 때까지(여기서는 6초) 콜백이 오지 않았다.
+    const script =
+      "process.on('SIGTERM', () => {}); setTimeout(() => {}, 6000);";
+    const startedAt = Date.now();
+
+    await expect(
+      defaultExecFile(process.execPath, ['-e', script], { timeout: 300 }),
+    ).rejects.toThrow();
+
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+  });
+});
+
+describe('nvidia-smi로만 잡힌 GPU의 vendor', () => {
+  it('gpus.json enum 값(소문자 nvidia)으로 채운다', () => {
+    const merged = mergeGpuDetections(
+      [],
+      [
+        {
+          index: 0,
+          name: 'NVIDIA GeForce RTX 4090',
+          vramBytes: 24 * GIB,
+          pciBusId: '0000:01:00.0',
+        },
+      ],
+      [],
+    );
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.vendor).toBe('nvidia');
+  });
+
+  it('프로필의 GpuInfo에도 소문자 vendor가 들어간다', () => {
+    const profile = buildHardwareProfile({
+      platform: 'linux',
+      arch: 'x64',
+      catalog: SAMPLE_CATALOG,
+      system: { ramBytes: 32 * GIB, cpuCores: 8, cpuModel: 'CPU', gpus: [] },
+      nativeProbe: {
+        nvidiaGpus: [
+          {
+            index: 0,
+            name: 'NVIDIA GeForce RTX 4090',
+            vramBytes: 24 * GIB,
+            pciBusId: null,
+          },
+        ],
+        linuxAmdGpus: [],
+        wiredLimitBytes: null,
+      },
+    });
+
+    expect(profile.gpus[0]?.vendor).toBe('nvidia');
+  });
+});
+
+describe('같은 이름 변형 GPU를 VRAM으로 고른다', () => {
+  const MIB = BYTES_PER_MIB;
+  // gpus.json처럼 이름에 용량이 붙은 변형이 함께 있는 카탈로그.
+  const VARIANT_CATALOG: readonly GpuCatalogEntry<string>[] = [
+    {
+      id: 'nvidia-rtx-4060-ti-8gb',
+      name: 'NVIDIA GeForce RTX 4060 Ti 8GB',
+      vendor: 'nvidia',
+      vramBytes: 8 * GIB,
+      bandwidthBytesPerSec: 288_000_000_000,
+      memoryType: 'dedicated',
+      aliases: ['GeForce RTX 4060 Ti 8GB', 'RTX 4060 Ti 8G'],
+    },
+    {
+      id: 'nvidia-rtx-4060-ti-16gb',
+      name: 'NVIDIA GeForce RTX 4060 Ti 16GB',
+      vendor: 'nvidia',
+      vramBytes: 16 * GIB,
+      bandwidthBytesPerSec: 288_000_000_000,
+      memoryType: 'dedicated',
+      aliases: ['GeForce RTX 4060 Ti 16GB', 'RTX 4060 Ti 16G'],
+    },
+    {
+      id: 'nvidia-rtx-3080-10gb',
+      name: 'NVIDIA GeForce RTX 3080 10GB',
+      vendor: 'nvidia',
+      vramBytes: 10 * GIB,
+      bandwidthBytesPerSec: 760_000_000_000,
+      memoryType: 'dedicated',
+      aliases: ['GeForce RTX 3080 10GB', 'RTX 3080 10G'],
+    },
+    {
+      id: 'nvidia-rtx-3080-12gb',
+      name: 'NVIDIA GeForce RTX 3080 12GB',
+      vendor: 'nvidia',
+      vramBytes: 12 * GIB,
+      bandwidthBytesPerSec: 912_000_000_000,
+      memoryType: 'dedicated',
+      aliases: ['GeForce RTX 3080 12GB', 'RTX 3080 12G'],
+    },
+    {
+      id: 'nvidia-rtx-3080-ti',
+      name: 'NVIDIA GeForce RTX 3080 Ti',
+      vendor: 'nvidia',
+      vramBytes: 12 * GIB,
+      bandwidthBytesPerSec: 912_000_000_000,
+      memoryType: 'dedicated',
+      aliases: ['GeForce RTX 3080 Ti'],
+    },
+  ];
+
+  it('nvidia-smi가 주는 MiB 값(8188, 16380, 10240, 12288)으로 변형을 고른다', () => {
+    const idOf = (name: string, vramMib: number) =>
+      matchGpuCatalogEntry(name, VARIANT_CATALOG, vramMib * MIB)?.id;
+
+    expect(idOf('NVIDIA GeForce RTX 4060 Ti', 8188)).toBe(
+      'nvidia-rtx-4060-ti-8gb',
+    );
+    expect(idOf('NVIDIA GeForce RTX 4060 Ti', 16380)).toBe(
+      'nvidia-rtx-4060-ti-16gb',
+    );
+    expect(idOf('NVIDIA GeForce RTX 3080', 10240)).toBe('nvidia-rtx-3080-10gb');
+    expect(idOf('NVIDIA GeForce RTX 3080', 12288)).toBe('nvidia-rtx-3080-12gb');
+  });
+
+  it('VRAM을 모르면 지금처럼 null이다', () => {
+    expect(matchGpuCatalogEntry('GeForce RTX 4060 Ti', VARIANT_CATALOG)).toBe(
+      null,
+    );
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 4060 Ti', VARIANT_CATALOG, null),
+    ).toBe(null);
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 3080', VARIANT_CATALOG, undefined),
+    ).toBe(null);
+  });
+
+  it('허용 오차 밖이면 가까운 쪽으로 억지로 붙이지 않는다', () => {
+    // Windows WMI AdapterRAM은 4GiB에서 잘리므로 어느 변형과도 맞지 않는다.
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 4060 Ti', VARIANT_CATALOG, 4 * GIB),
+    ).toBe(null);
+    // 10GB와 12GB 사이(11GiB)는 어느 쪽도 허용 오차 안이 아니다.
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 3080', VARIANT_CATALOG, 11 * GIB),
+    ).toBe(null);
+    expect(GPU_VRAM_MATCH_TOLERANCE_RATIO).toBeGreaterThan(0);
+    expect(GPU_VRAM_MATCH_TOLERANCE_RATIO).toBeLessThan(0.2);
+  });
+
+  it('이름이 하나로 정해지면 VRAM을 따지지 않고 기존처럼 매칭한다', () => {
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 3080 Ti', VARIANT_CATALOG, 12 * GIB)
+        ?.id,
+    ).toBe('nvidia-rtx-3080-ti');
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 3080 Ti', VARIANT_CATALOG)?.id,
+    ).toBe('nvidia-rtx-3080-ti');
+    // 용량이 이름에 있으면 VRAM이 어긋나도 이름을 따른다.
+    expect(
+      matchGpuCatalogEntry('GeForce RTX 4060 Ti 16GB', VARIANT_CATALOG, 8 * GIB)
+        ?.id,
+    ).toBe('nvidia-rtx-4060-ti-16gb');
+  });
+
+  it('프로필 생성 때 감지한 VRAM으로 변형을 골라 id와 대역폭이 채워진다', () => {
+    const profile = buildHardwareProfile({
+      platform: 'linux',
+      arch: 'x64',
+      catalog: VARIANT_CATALOG,
+      system: {
+        ramBytes: 32 * GIB,
+        cpuCores: 8,
+        cpuModel: 'CPU',
+        gpus: [
+          {
+            name: 'NVIDIA GeForce RTX 3080',
+            vendor: 'nvidia',
+            vramBytes: 12288 * MIB,
+            vramDynamic: false,
+          },
+        ],
+      },
+      nativeProbe: { nvidiaGpus: [], linuxAmdGpus: [], wiredLimitBytes: null },
+    });
+
+    expect(profile.gpus[0]?.id).toBe('nvidia-rtx-3080-12gb');
+    expect(profile.bandwidthBytesPerSec).toBe(912_000_000_000);
+    expect(profile.availableBytes).toBe(12288 * MIB);
   });
 });

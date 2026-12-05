@@ -23,6 +23,9 @@ export const IPC = {
   gpus: {
     list: 'gpus:list',
   },
+  hardware: {
+    detect: 'hardware:detect',
+  },
   leaderboard: {
     fetch: 'leaderboard:fetch',
     listSnapshots: 'leaderboard:listSnapshots',
@@ -82,6 +85,29 @@ export type GpuInfo<TId extends string | number = string> = {
   memoryType: HardwareMemoryType;
 };
 
+// F3-1. 지원 OS와 감지 신뢰도. manual은 사용자 보정(F3-3)이라 자동 감지는 detected·partial만 만든다.
+export type HardwareOs = 'win32' | 'darwin' | 'linux';
+export type HardwareConfidence = 'detected' | 'partial' | 'manual';
+
+// F3-1. 감지한 PC 사양(기능명세 4장). gpus에는 다중 GPU와 통합 메모리 GPU도 들어간다.
+// bandwidthBytesPerSec는 기준 GPU(최대 VRAM 외장 GPU 또는 통합 메모리 SoC)의 값이고 기준 데이터에 없으면 null이다.
+export type HardwareProfile = {
+  gpus: GpuInfo[];
+  memoryType: HardwareMemoryType;
+  availableBytes: number;
+  bandwidthBytesPerSec: number | null;
+  ramBytes: number;
+  cpuCores: number;
+  cpuModel: string;
+  os: HardwareOs;
+  confidence: HardwareConfidence;
+};
+
+// F3-1. force가 true면 저장된 프로필이 있어도 다시 감지한다. 생략하면 저장본을 먼저 돌려준다.
+export type HardwareDetectInput = {
+  force?: boolean;
+};
+
 // F3-2. q를 생략하거나 공백뿐이면 전체 목록이다.
 export type GpuListInput = {
   q?: string;
@@ -94,7 +120,7 @@ export type HardwareInput = {
   bandwidthBytesPerSec: number | null;
   memoryType?: HardwareMemoryType;
   ramBytes?: number;
-  os?: 'win32' | 'darwin' | 'linux';
+  os?: HardwareOs;
   gpus?: { name: string }[];
 };
 
@@ -352,6 +378,13 @@ export type FitlmApi = {
   gpus: {
     // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.
     list: (input?: GpuListInput) => Promise<IpcResult<{ items: GpuInfo[] }>>;
+  };
+  hardware: {
+    // F3-1. 저장된 프로필이 있으면 그것을, 없거나 force가 true면 새로 감지해 저장하고 돌려준다.
+    // 감지 중 오류가 나면 HARDWARE_DETECT_FAILED이고, 화면은 GPU 직접 선택(gpus.list)으로 보낸다.
+    detect: (
+      input?: HardwareDetectInput,
+    ) => Promise<IpcResult<HardwareProfile>>;
   };
   leaderboard: {
     // LMArena에서 새로 받아 스냅샷을 만든다. 네트워크가 필요하다.
