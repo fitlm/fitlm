@@ -1,59 +1,213 @@
+import { useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { RecommendationCard } from '../components/chat/RecommendationCard';
+import { SessionList } from '../components/chat/SessionList';
+import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
+import { TracePanel } from '../components/chat/TracePanel';
 import { Placeholder } from '../components/Page';
+import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
+import type { ChatMessage } from '../hooks/use-chat';
 
 // 기능명세서 8장 화면: 왼쪽 세션 목록, 위 단계 표시줄, 가운데 대화, 아래 입력창
-const STAGES = ['상담', '비교', '해결'] as const;
-
 export function ChatPage() {
-  const currentStage: (typeof STAGES)[number] = '상담';
+  const chat = useChat();
+  const [draft, setDraft] = useState('');
+  const [traceId, setTraceId] = useState<number | null>(null);
+  const session = chat.selected;
+  const traceMessage = session?.messages.find((m) => m.id === traceId) ?? null;
+
+  function submit() {
+    if (!draft.trim() || chat.busy) return;
+    chat.send(draft);
+    setDraft('');
+  }
+
+  // Enter로 보내고 Shift+Enter로 줄바꿈. 한글 조합 중 Enter는 무시한다
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submit();
+    }
+  }
 
   return (
-    <div className="chat">
-      <aside className="card chat-sessions" aria-label="대화 세션">
-        <button type="button" className="btn btn-primary">
-          새 대화
-        </button>
-        <Placeholder minHeight={320}>
-          세션 목록 (F5-1)
-          <br />
-          제목 · 단계 배지 · 사용 모델 · 수정 시각
-        </Placeholder>
-      </aside>
+    <div className={`chat ${traceMessage ? 'with-trace' : ''}`}>
+      <SessionList
+        sessions={chat.sessions}
+        selectedId={session?.id ?? null}
+        onSelect={(id) => {
+          chat.select(id);
+          setTraceId(null);
+        }}
+        onCreate={chat.createSession}
+        onDelete={chat.deleteSession}
+      />
 
-      <section className="card chat-body" aria-label="대화">
-        <ol className="stage-bar" aria-label="진행 단계">
-          {STAGES.map((stage, i) => (
-            <li
-              key={stage}
-              aria-current={stage === currentStage ? 'step' : undefined}
+      {session ? (
+        <section className="card chat-body" aria-label="대화">
+          <ol className="stage-bar" aria-label="진행 단계">
+            {STAGES.map((stage, i) => (
+              <li
+                key={stage}
+                aria-current={stage === session.stage ? 'step' : undefined}
+              >
+                <span className="chip">{STAGE_LABEL[stage]}</span>
+                {i < STAGES.length - 1 && <span aria-hidden="true"> → </span>}
+              </li>
+            ))}
+          </ol>
+
+          <div className="chat-messages" aria-live="polite">
+            {session.messages.length === 0 && (
+              <p className="chat-empty">
+                풀고 싶은 문제를 적어 주세요. Gemini가 몇 가지를 물어본 뒤 내
+                PC에 맞는 모델을 추천해 드려요.
+              </p>
+            )}
+            {session.messages.map((m) => (
+              <MessageItem
+                key={m.id}
+                message={m}
+                problemSummary={session.problemSummary}
+                selected={m.id === traceId}
+                onTrace={() => setTraceId(m.id)}
+                onChoose={
+                  session.stage === 'compare' ? chat.startSolve : undefined
+                }
+              />
+            ))}
+            {chat.busy && (
+              <p className="chat-typing" role="status">
+                답을 만드는 중…
+              </p>
+            )}
+            {session.stage === 'consult' &&
+              session.intake?.ready &&
+              !chat.busy && (
+                <button
+                  type="button"
+                  className="btn btn-primary chat-cta"
+                  onClick={chat.requestRecommendation}
+                >
+                  이 내용으로 모델 추천 받기
+                </button>
+              )}
+            {session.stage === 'compare' && (
+              <Placeholder>
+                설치 진행률(F4-4) · 테스트 진행률(F1-6) · A/B 비교(F1-7) · 최종
+                결정(F1-8) 카드가 들어올 자리
+              </Placeholder>
+            )}
+          </div>
+
+          <p className="chat-notice">{STAGE_NOTICE[session.stage]}</p>
+          <div className="chat-input">
+            <textarea
+              aria-label="메시지 입력"
+              placeholder={
+                session.stage === 'compare'
+                  ? '비교 단계에서는 메시지를 보낼 수 없어요'
+                  : '메시지를 입력하세요 (Enter 보내기, Shift+Enter 줄바꿈)'
+              }
+              value={draft}
+              maxLength={MESSAGE_MAX_LENGTH}
+              disabled={session.stage === 'compare'}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKeyDown}
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                chat.busy || !draft.trim() || session.stage === 'compare'
+              }
+              onClick={submit}
             >
-              <span className="chip">{stage}</span>
-              {i < STAGES.length - 1 && <span aria-hidden="true"> → </span>}
-            </li>
-          ))}
-        </ol>
-
-        <div className="chat-messages">
-          <Placeholder minHeight={240}>
-            메시지 목록 (F5-2 · F5-4)
-            <br />
-            답한 주체 배지(Gemini / 모델 · 내 PC), 단계 구분선
-            <br />
-            비교 단계 카드: 추천 후보(F1-3) · 설치 진행률(F4-4) · 테스트
-            진행률(F1-6) · A/B 비교(F1-7) · 최종 결정(F1-8)
-          </Placeholder>
-        </div>
-
-        <p className="chat-notice">이 단계의 대화는 Gemini로 전송됩니다</p>
-        <div className="chat-input">
-          <textarea
-            aria-label="메시지 입력"
-            placeholder="풀고 싶은 문제를 적어 주세요"
-          />
-          <button type="button" className="btn btn-primary">
-            보내기
+              보내기
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="card chat-body chat-empty-state">
+          <p>왼쪽에서 대화를 고르거나 새 대화를 시작하세요.</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={chat.createSession}
+          >
+            새 대화
           </button>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {traceMessage && (
+        <TracePanel message={traceMessage} onClose={() => setTraceId(null)} />
+      )}
+    </div>
+  );
+}
+
+function MessageItem({
+  message,
+  problemSummary,
+  selected,
+  onTrace,
+  onChoose,
+}: {
+  message: ChatMessage;
+  problemSummary: string | null;
+  selected: boolean;
+  onTrace: () => void;
+  onChoose?: (ollamaTag: string) => void;
+}) {
+  // 단계가 바뀌는 자리의 구분선 (F5-4)
+  if (message.kind === 'handoff') {
+    return (
+      <div className="handoff" role="separator">
+        <span>여기부터 {message.content}가 답합니다 (내 PC에서만 처리)</span>
+        {problemSummary && (
+          <details>
+            <summary>Gemini가 정리한 문제 요약을 넘겼습니다</summary>
+            <p>{problemSummary}</p>
+          </details>
+        )}
+      </div>
+    );
+  }
+
+  if (message.role === 'user') {
+    return <div className="msg msg-user">{message.content}</div>;
+  }
+
+  const who =
+    message.provider === 'ollama'
+      ? `${message.model ?? '로컬 모델'} · 내 PC`
+      : 'Gemini';
+
+  return (
+    <div className={`msg msg-assistant ${selected ? 'is-selected' : ''}`}>
+      <div className="msg-head">
+        <span
+          className={`chip ${message.provider === 'ollama' ? 'chip-local' : 'chip-primary'}`}
+        >
+          {who}
+        </span>
+        <button type="button" className="link-btn" onClick={onTrace}>
+          추론 기록
+        </button>
+      </div>
+      <p className="msg-text">{message.content}</p>
+      {message.kind === 'recommendation' && message.recommendation && (
+        <RecommendationCard
+          recommendation={message.recommendation}
+          onChoose={onChoose}
+        />
+      )}
+      {message.error && (
+        <p className="msg-error" role="alert">
+          답을 받지 못했어요 ({message.error})
+        </p>
+      )}
     </div>
   );
 }
