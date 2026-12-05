@@ -135,18 +135,62 @@ describe('gpus.json', () => {
       matchGpuCatalogEntry('Intel(R) Arc(TM) A770 Graphics', gpus)?.id,
     ).toBe('intel-arc-a770-16gb');
     expect(matchGpuCatalogEntry('Apple M4 Pro', gpus)?.id).toBe('apple-m4-pro');
-    expect(matchGpuCatalogEntry('Apple M3 Max', gpus)?.id).toBe(
-      'apple-m3-max-40-core',
-    );
     expect(matchGpuCatalogEntry('Apple M3 Max (30-Core GPU)', gpus)?.id).toBe(
       'apple-m3-max-30-core',
     );
-    expect(matchGpuCatalogEntry('Apple M4 Max', gpus)?.id).toBe(
-      'apple-m4-max-40-core',
+    expect(matchGpuCatalogEntry('Apple M3 Max (40-Core GPU)', gpus)?.id).toBe(
+      'apple-m3-max-40-core',
     );
     expect(matchGpuCatalogEntry('Apple M4 Max (32-Core GPU)', gpus)?.id).toBe(
       'apple-m4-max-32-core',
     );
+    expect(matchGpuCatalogEntry('Apple M4 Max (40-Core GPU)', gpus)?.id).toBe(
+      'apple-m4-max-40-core',
+    );
+  });
+
+  it('GPU 코어 수를 모르는 M3 Max·M4 Max 이름은 어느 항목에도 매칭하지 않는다', () => {
+    const gpus = loadGpus();
+
+    // 코어 수마다 대역폭이 다르다(M3 Max 300·400GB/s, M4 Max 410·546GB/s).
+    // 이름만으로 40코어 값을 고르면 30·32코어 기기의 대역폭이 크게 잡힌다.
+    expect(matchGpuCatalogEntry('Apple M3 Max', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Apple M4 Max', gpus)).toBeNull();
+    for (const gpu of gpus) {
+      if (/^apple-m[34]-max-/.test(gpu.id)) {
+        expect(gpu.aliases).toEqual([]);
+      }
+    }
+  });
+
+  it('내장 GPU·APU 항목은 드라이버가 알려 주는 이름으로 매칭한다', () => {
+    const gpus = loadGpus();
+
+    expect(matchGpuCatalogEntry('AMD Radeon(TM) 780M Graphics', gpus)?.id).toBe(
+      'amd-radeon-780m',
+    );
+    expect(matchGpuCatalogEntry('AMD Radeon 890M Graphics', gpus)?.id).toBe(
+      'amd-radeon-890m',
+    );
+    expect(
+      matchGpuCatalogEntry('AMD Radeon(TM) 8060S Graphics', gpus)?.id,
+    ).toBe('amd-radeon-8060s');
+    expect(
+      matchGpuCatalogEntry('Intel(R) Arc(TM) 140V GPU (16GB)', gpus)?.id,
+    ).toBe('intel-arc-140v');
+    expect(
+      matchGpuCatalogEntry('Intel(R) Arc(TM) 130V GPU (16GB)', gpus)?.id,
+    ).toBe('intel-arc-130v');
+    expect(matchGpuCatalogEntry('Intel(R) Arc(TM) Graphics', gpus)?.id).toBe(
+      'intel-arc-graphics-xe-lpg',
+    );
+    expect(matchGpuCatalogEntry('Intel(R) Iris(R) Xe Graphics', gpus)?.id).toBe(
+      'intel-iris-xe',
+    );
+    // 여러 칩에 걸리는 이름은 별칭으로 넣지 않는다.
+    expect(matchGpuCatalogEntry('AMD Radeon Graphics', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Intel(R) Graphics', gpus)).toBeNull();
+    expect(matchGpuCatalogEntry('Intel(R) UHD Graphics', gpus)).toBeNull();
   });
 });
 

@@ -2,12 +2,14 @@
 // createHardwareProfileReader는 F1-3 추천 경로의 읽기 전용 호환을 위해 유지한다.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type {
-  GpuInfo,
-  HardwareMemoryType,
   HardwareOs,
   NativeHardwareProfile,
 } from '../adapters/hardware-native';
-import type { HardwareInput } from '../../shared/ipc';
+import type {
+  GpuInfo,
+  HardwareInput,
+  HardwareMemoryType,
+} from '../../shared/ipc';
 import { withTransaction } from './connection';
 import {
   readNullableNumber,

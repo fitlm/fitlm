@@ -333,6 +333,30 @@
     "aliases": ["Radeon RX 6800 XT"]
   },
   {
+    "id": "amd-radeon-780m",
+    "name": "AMD Radeon 780M",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
+  },
+  {
+    "id": "amd-radeon-890m",
+    "name": "AMD Radeon 890M",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
+  },
+  {
+    "id": "amd-radeon-8060s",
+    "name": "AMD Radeon 8060S",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 256000000000,
+    "memoryType": "unified"
+  },
+  {
     "id": "intel-arc-b580",
     "name": "Intel Arc B580",
     "vendor": "intel",
@@ -361,6 +385,39 @@
     "bandwidthBytesPerSec": 512000000000,
     "memoryType": "dedicated",
     "aliases": ["Intel(R) Arc(TM) A750 Graphics"]
+  },
+  {
+    "id": "intel-arc-140v",
+    "name": "Intel Arc 140V",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 136500000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "intel-arc-130v",
+    "name": "Intel Arc 130V",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 136500000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "intel-arc-graphics-xe-lpg",
+    "name": "Intel Arc Graphics (Meteor Lake / Arrow Lake-H)",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified",
+    "aliases": ["Intel(R) Arc(TM) Graphics"]
+  },
+  {
+    "id": "intel-iris-xe",
+    "name": "Intel Iris Xe Graphics",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
   },
   {
     "id": "apple-m1",
@@ -456,8 +513,7 @@
     "vendor": "apple",
     "vramBytes": null,
     "bandwidthBytesPerSec": 400000000000,
-    "memoryType": "unified",
-    "aliases": ["Apple M3 Max"]
+    "memoryType": "unified"
   },
   {
     "id": "apple-m3-ultra",
@@ -497,7 +553,6 @@
     "vendor": "apple",
     "vramBytes": null,
     "bandwidthBytesPerSec": 546000000000,
-    "memoryType": "unified",
-    "aliases": ["Apple M4 Max"]
+    "memoryType": "unified"
   }
 ]

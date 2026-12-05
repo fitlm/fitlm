@@ -9,6 +9,7 @@ import { registerLeaderboardIpc } from './ipc/leaderboard';
 import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
+import { registerGpusIpc } from './ipc/gpus';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
 
@@ -69,6 +70,7 @@ app.whenReady().then(async () => {
   const gemini = registerGeminiIpc(userDb);
   registerModelsIpc();
   registerOllamaIpc();
+  registerGpusIpc();
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb);
   registerRecommendIpc(userDb, gemini);
