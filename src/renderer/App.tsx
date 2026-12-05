@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AppStatusProvider, useAppStatus } from './hooks/app-status';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { InstalledPage } from './pages/InstalledPage';
@@ -39,6 +40,14 @@ const NAV_ITEMS = [
 type NavId = (typeof NAV_ITEMS)[number]['id'];
 
 export function App() {
+  return (
+    <AppStatusProvider>
+      <Shell />
+    </AppStatusProvider>
+  );
+}
+
+function Shell() {
   const [current, setCurrent] = useState<NavId>('chat');
   const active = NAV_ITEMS.find((item) => item.id === current) ?? NAV_ITEMS[0];
 
@@ -56,11 +65,7 @@ export function App() {
             </div>
           </div>
         </div>
-        {/* 상태 칩은 F1-5(ollama:status) 훅을 붙일 자리 */}
-        <div className="header-status">
-          <span className="chip">Ollama 확인 전</span>
-          <span className="chip">Gemini 키 확인 전</span>
-        </div>
+        <HeaderStatus onOpenSettings={() => setCurrent('settings')} />
       </header>
 
       <nav className="sidebar" aria-label="주 메뉴">
@@ -84,6 +89,48 @@ export function App() {
       <main className="main">
         <active.Page />
       </main>
+    </div>
+  );
+}
+
+// 상단 상태 표시줄: Ollama 연결됨 / 꺼짐 / 미설치 (F1-5), Gemini 키 유무 (F1-9). 누르면 설정으로 간다
+function HeaderStatus({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const { ollama, ollamaError, gemini } = useAppStatus();
+
+  const ollamaLabel = ollamaError
+    ? 'Ollama 확인 실패'
+    : ollama === null
+      ? 'Ollama 확인 중'
+      : ollama.running
+        ? `Ollama 연결됨${ollama.version ? ` · ${ollama.version}` : ''}`
+        : ollama.installed
+          ? 'Ollama 꺼짐'
+          : 'Ollama 미설치';
+  const ollamaOk = ollama?.running === true;
+
+  const geminiLabel =
+    gemini === null
+      ? 'Gemini 확인 중'
+      : gemini.configured
+        ? 'Gemini 키 있음'
+        : 'Gemini 키 없음';
+
+  return (
+    <div className="header-status">
+      <button
+        type="button"
+        className={`chip chip-btn ${ollamaOk ? 'chip-local' : 'status-tight'}`}
+        onClick={onOpenSettings}
+      >
+        {ollamaLabel}
+      </button>
+      <button
+        type="button"
+        className={`chip chip-btn ${gemini?.configured ? 'chip-primary' : ''}`}
+        onClick={onOpenSettings}
+      >
+        {geminiLabel}
+      </button>
     </div>
   );
 }
