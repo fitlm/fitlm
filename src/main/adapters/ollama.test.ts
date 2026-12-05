@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { PullManager, type PullProgressEvent } from '../services/pull-manager';
 import {
   createOllamaClient,
   findOllamaExecutable,
@@ -432,5 +433,325 @@ describe('createOllamaClient.generateStream', () => {
         'OLLAMA_UNAVAILABLE',
       );
     }
+  });
+});
+
+async function collectPullStream(stream: AsyncIterable<Uint8Array>) {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+describe('createOllamaClient.pullStream', () => {
+  it('POST /api/pull로 요청하고 다중 청크 스트림을 순서대로 돌려준다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const expectedLines = [
+      line({ status: 'pulling manifest' }),
+      line({
+        status: 'downloading',
+        digest: 'sha256:aaa',
+        completed: 50,
+        total: 100,
+      }),
+      line({ status: 'success' }),
+    ];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: (url, init) => {
+        requests.push({ url, init });
+        return streamResponse(expectedLines)(url, init);
+      },
+    });
+
+    const stream = await client.pullStream({ model: 'qwen2.5:7b' });
+    const chunks = await collectPullStream(stream);
+    const decoder = new TextDecoder();
+    const combined = chunks.map((chunk) => decoder.decode(chunk)).join('');
+
+    expect(chunks).toHaveLength(3);
+    for (const chunk of chunks) {
+      expect(chunk).toBeInstanceOf(Uint8Array);
+    }
+    expect(combined).toBe(expectedLines.join(''));
+    expect(requests[0]?.url).toBe('http://ollama.test/api/pull');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(requests[0]?.init?.headers).toEqual({
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen2.5:7b',
+      stream: true,
+    });
+  });
+
+  it('핸드셰이크가 timeoutMs 안에 응답하지 않으면 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 15,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    await expectOllamaError(
+      client.pullStream({ model: 'qwen2.5:7b' }),
+      'OLLAMA_TIMEOUT',
+    );
+    await expectOllamaError(
+      client.pullStream({
+        model: 'qwen2.5:7b',
+        signal: new AbortController().signal,
+      }),
+      'OLLAMA_TIMEOUT',
+    );
+  });
+
+  it('핸드셰이크 완료 후 본문 청크가 timeoutMs보다 늦게 도착해도 타임아웃되지 않는다', async () => {
+    const encoder = new TextEncoder();
+    const client = createOllamaClient({
+      timeoutMs: 20,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              setTimeout(() => {
+                controller.enqueue(encoder.encode(line({ status: 'pulling' })));
+              }, 5);
+              setTimeout(() => {
+                controller.enqueue(encoder.encode(line({ status: 'success' })));
+                controller.close();
+              }, 50);
+            },
+          }),
+        ),
+    });
+
+    const stream = await client.pullStream({ model: 'qwen2.5:7b' });
+    const chunks = await collectPullStream(stream);
+    const decoder = new TextDecoder();
+    const text = chunks.map((c) => decoder.decode(c)).join('');
+
+    expect(text).toBe(
+      `${line({ status: 'pulling' })}${line({ status: 'success' })}`,
+    );
+  });
+
+  it('연결 거부·HTTP 오류·응답 본문 없음이면 OLLAMA_UNAVAILABLE', async () => {
+    const refused = createOllamaClient({
+      fetch: async () => {
+        throw new TypeError('fetch failed');
+      },
+    });
+    const notFound = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'model not found' }, 404),
+    });
+    const emptyBody = createOllamaClient({
+      fetch: async () => new Response(null, { status: 200 }),
+    });
+
+    for (const client of [refused, notFound, emptyBody]) {
+      await expectOllamaError(
+        client.pullStream({ model: 'qwen2.5:7b' }),
+        'OLLAMA_UNAVAILABLE',
+      );
+    }
+  });
+
+  it('스트림 읽기 중 오류가 나면 OLLAMA_UNAVAILABLE을 던지고 reader를 취소·해제한다', async () => {
+    const encoder = new TextEncoder();
+    let cancelSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let releaseSpy: ReturnType<typeof vi.spyOn> | undefined;
+    const rawStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('first\n'));
+        setTimeout(() => controller.error(new Error('socket reset')), 5);
+      },
+    });
+    const res = new Response(rawStream);
+    const body = res.body;
+    if (body) {
+      const origGetReader = body.getReader.bind(body);
+      vi.spyOn(body, 'getReader').mockImplementation(() => {
+        const reader = origGetReader();
+        cancelSpy = vi.spyOn(reader, 'cancel');
+        releaseSpy = vi.spyOn(reader, 'releaseLock');
+        return reader;
+      });
+    }
+
+    const client = createOllamaClient({ fetch: async () => res });
+    const stream = await client.pullStream({ model: 'qwen2.5:7b' });
+
+    await expectOllamaError(collectPullStream(stream), 'OLLAMA_UNAVAILABLE');
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(releaseSpy).toHaveBeenCalledTimes(1);
+    expect(body?.locked).toBe(false);
+  });
+
+  it('호출자 AbortSignal로 핸드셰이크 중 취소하면 취소 사유를 그대로 전파한다', async () => {
+    const preAborted = new AbortController();
+    const preReason = new Error('이미 취소됨');
+    preAborted.abort(preReason);
+    let fetchCalled = false;
+    const preClient = createOllamaClient({
+      fetch: async () => {
+        fetchCalled = true;
+        return jsonResponse({});
+      },
+    });
+
+    const preError = await preClient
+      .pullStream({ model: 'qwen2.5:7b', signal: preAborted.signal })
+      .catch((e: unknown) => e);
+    expect(preError).toBe(preReason);
+    expect(fetchCalled).toBe(false);
+
+    const controller = new AbortController();
+    const customReason = new Error('핸드셰이크 취소');
+    const client = createOllamaClient({
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    const pending = client.pullStream({
+      model: 'qwen2.5:7b',
+      signal: controller.signal,
+    });
+    controller.abort(customReason);
+
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(OllamaError);
+    expect(error).toBe(customReason);
+  });
+
+  it('호출자 AbortSignal로 스트림 읽기 중 취소하면 취소 사유를 전파하고 reader를 취소한다', async () => {
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const customReason = new Error('스트림 읽기 취소');
+    let streamCancelled = false;
+    let cancelSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let releaseSpy: ReturnType<typeof vi.spyOn> | undefined;
+
+    const rawStream = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        streamController.enqueue(encoder.encode('chunk-1\n'));
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+    const res = new Response(rawStream);
+    const body = res.body;
+    if (body) {
+      const origGetReader = body.getReader.bind(body);
+      vi.spyOn(body, 'getReader').mockImplementation(() => {
+        const reader = origGetReader();
+        cancelSpy = vi.spyOn(reader, 'cancel');
+        releaseSpy = vi.spyOn(reader, 'releaseLock');
+        return reader;
+      });
+    }
+
+    const client = createOllamaClient({ fetch: async () => res });
+    const stream = await client.pullStream({
+      model: 'qwen2.5:7b',
+      signal: controller.signal,
+    });
+
+    const received: string[] = [];
+    const decoder = new TextDecoder();
+    const readPromise = (async () => {
+      for await (const chunk of stream) {
+        received.push(decoder.decode(chunk));
+        setTimeout(() => controller.abort(customReason), 5);
+      }
+    })();
+
+    const error = await readPromise.catch((e: unknown) => e);
+    expect(received).toEqual(['chunk-1\n']);
+    expect(error).not.toBeInstanceOf(OllamaError);
+    expect(error).toBe(customReason);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(releaseSpy).toHaveBeenCalledTimes(1);
+    expect(streamCancelled).toBe(true);
+    expect(body?.locked).toBe(false);
+  });
+
+  it('PullManager의 streamFactory로 연결하면 진행률 이벤트와 완료 결과를 전달한다', async () => {
+    const client = createOllamaClient({
+      fetch: streamResponse([
+        line({ status: 'pulling manifest' }),
+        line({
+          status: 'downloading',
+          digest: 'sha256:layer1',
+          completed: 40,
+          total: 100,
+        }),
+        line({
+          status: 'downloading',
+          digest: 'sha256:layer1',
+          completed: 100,
+          total: 100,
+        }),
+        line({ status: 'verifying sha256 digest' }),
+        line({ status: 'success' }),
+      ]),
+    });
+
+    const manager = new PullManager({
+      generateJobId: () => 'pull-job-1',
+      streamFactory: (ollamaTag, signal) =>
+        client.pullStream({ model: ollamaTag, signal }),
+    });
+
+    const events: PullProgressEvent[] = [];
+    const handle = manager.startPull('qwen2.5:7b', (event) => {
+      events.push(event);
+    });
+
+    await expect(handle.completion).resolves.toEqual({
+      status: 'completed',
+      jobId: 'pull-job-1',
+      ollamaTag: 'qwen2.5:7b',
+    });
+    expect(events).toEqual([
+      {
+        jobId: 'pull-job-1',
+        ollamaTag: 'qwen2.5:7b',
+        status: 'pulling manifest',
+      },
+      {
+        jobId: 'pull-job-1',
+        ollamaTag: 'qwen2.5:7b',
+        status: 'downloading',
+        completedBytes: 40,
+        totalBytes: 100,
+      },
+      {
+        jobId: 'pull-job-1',
+        ollamaTag: 'qwen2.5:7b',
+        status: 'downloading',
+        completedBytes: 100,
+        totalBytes: 100,
+      },
+      {
+        jobId: 'pull-job-1',
+        ollamaTag: 'qwen2.5:7b',
+        status: 'verifying sha256 digest',
+      },
+      {
+        jobId: 'pull-job-1',
+        ollamaTag: 'qwen2.5:7b',
+        status: 'success',
+      },
+    ]);
   });
 });
