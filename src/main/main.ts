@@ -13,6 +13,7 @@ import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
 import { registerDashboardIpc } from './ipc/dashboard';
 import { registerHardwareIpc } from './ipc/hardware';
+import { registerCompatIpc } from './ipc/compat';
 import { registerRecommendIpc } from './ipc/recommend';
 import { registerInstalledIpc } from './ipc/installed';
 import { initLogger, log } from './logger';
@@ -91,6 +92,7 @@ app.whenReady().then(async () => {
   registerGpusIpc();
   resourceMonitor = registerDashboardIpc();
   const hardware = registerHardwareIpc(userDb);
+  registerCompatIpc(userDb);
   registerLeaderboardIpc(userDb);
   const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
