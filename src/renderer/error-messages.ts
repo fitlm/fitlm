@@ -1,0 +1,19 @@
+// IpcResult ok:false의 code를 사용자 문구로 바꾼다. 문구는 기능명세서 11장 "화면 처리"를 따른다
+const MESSAGES: Record<string, string> = {
+  GEMINI_KEY_INVALID:
+    'Gemini가 키를 받아들이지 않았어요. 키를 다시 확인해 주세요.',
+  NETWORK_UNAVAILABLE:
+    '인터넷에 연결하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
+  UPSTREAM_RATE_LIMITED: '요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요.',
+  SECURE_STORAGE_UNAVAILABLE:
+    '이 PC에서는 키를 안전하게 저장할 수 없어요. Gemini 없이 기본 규칙으로 추천을 계속 쓸 수 있어요.',
+  OLLAMA_UNAVAILABLE: 'Ollama가 꺼져 있거나 설치되어 있지 않아요.',
+  VALIDATION_ERROR: '입력값을 다시 확인해 주세요.',
+  MODEL_NOT_FOUND: '이 모델을 기준 데이터에서 찾지 못했어요.',
+};
+
+const FALLBACK = '문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
+
+export function errorMessage(code: string): string {
+  return MESSAGES[code] ?? FALLBACK;
+}

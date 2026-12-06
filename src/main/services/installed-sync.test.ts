@@ -123,7 +123,8 @@ describe('computeInstalledSyncDiff', () => {
         {
           modelId: 10,
           model: 'Qwen 2.5 7B',
-          ollamaTag: 'qwen2.5:7b',
+          // 원문 대소문자를 보존하고 앞뒤 공백만 제거한다.
+          ollamaTag: 'Qwen2.5:7B',
           quantization: 'Q4_0',
           revisionSha: null,
           digest: 'sha256:aaa111',
@@ -149,7 +150,8 @@ describe('computeInstalledSyncDiff', () => {
         {
           modelId: null,
           model: 'localhost:5000/org/custom-agent',
-          ollamaTag: 'localhost:5000/org/custom-agent:latest',
+          // `:latest`도 Ollama가 주지 않았으면 붙이지 않는다.
+          ollamaTag: 'localhost:5000/org/custom-agent',
           quantization: 'Q8_0',
           revisionSha: null,
           digest: null,
@@ -392,7 +394,7 @@ describe('computeInstalledSyncDiff', () => {
       tagsResponse: {
         models: [
           {
-            name: 'Qwen2.5:7B',
+            name: 'qwen2.5:7b',
             size: 4_700_000_000,
             digest: 'sha256:same',
             details: { quantization_level: 'Q4_K_M' },
@@ -426,6 +428,7 @@ describe('computeInstalledSyncDiff', () => {
     expect(diff).toEqual({
       upserts: [
         {
+          existingId: 2,
           modelId: 20,
           model: 'Llama 3.1 8B',
           ollamaTag: 'llama3.1:8b',
@@ -445,7 +448,7 @@ describe('computeInstalledSyncDiff', () => {
     });
   });
 
-  it('기존 활성 레코드의 비정규화 태그(Qwen2.5:7B)도 동기화 시 정규화된 ollamaTag로 upsert한다', () => {
+  it('기존 활성 레코드와 대소문자만 다른 태그는 새 행이 아니라 기존 id를 가진 upsert로 원문 태그를 갱신한다', () => {
     const existingRecords: ExistingInstalledRecord<number, number>[] = [
       {
         id: 1,
@@ -489,6 +492,7 @@ describe('computeInstalledSyncDiff', () => {
     expect(diff).toEqual({
       upserts: [
         {
+          existingId: 1,
           modelId: 10,
           model: 'Qwen 2.5 7B',
           ollamaTag: 'qwen2.5:7b',
@@ -573,7 +577,7 @@ describe('computeInstalledSyncDiff', () => {
       {
         modelId: null,
         model: 'llama3.1',
-        ollamaTag: 'llama3.1:latest',
+        ollamaTag: 'Llama3.1',
         quantization: null,
         revisionSha: null,
         digest: 'sha256:first',
@@ -639,9 +643,10 @@ describe('computeInstalledSyncDiff', () => {
     expect(diff.unchangedCount).toBe(0);
     expect(diff.upserts).toEqual([
       {
+        existingId: 1,
         modelId: 'qwen2.5-7b-instruct',
         model: 'Qwen2.5 7B Instruct',
-        ollamaTag: 'qwen2.5:7b-instruct-q4_k_m',
+        ollamaTag: 'qwen2.5:7b-instruct-q4_K_M',
         quantization: 'Q4_K_M',
         revisionSha: null,
         digest: 'sha256:new-digest',
@@ -652,6 +657,192 @@ describe('computeInstalledSyncDiff', () => {
         removedAt: null,
       },
     ]);
+  });
+
+  it('기존 행이 `:latest` 없는 태그여도 Ollama의 `:latest` 태그를 같은 모델로 보고 기존 id로 갱신한다', () => {
+    const existingRecords: ExistingInstalledRecord<number, number>[] = [
+      {
+        id: 3,
+        modelId: null,
+        model: 'llama3.2',
+        ollamaTag: 'llama3.2',
+        quantization: 'Q4_K_M',
+        revisionSha: null,
+        digest: 'sha256:same',
+        installedAt: '2026-11-15T12:00:00.000Z',
+        source: 'ollama',
+        sizeBytes: 2_000_000_000,
+        filePath: null,
+        removedAt: null,
+      },
+    ];
+
+    const diff = computeInstalledSyncDiff({
+      tagsResponse: {
+        models: [
+          {
+            name: 'Llama3.2:latest',
+            size: 2_000_000_000,
+            digest: 'sha256:same',
+            details: { quantization_level: 'Q4_K_M' },
+          },
+        ],
+      },
+      catalogVariants: [],
+      existingRecords,
+      nowIso: NOW_ISO,
+    });
+
+    expect(diff.removals).toEqual([]);
+    expect(diff.upserts).toHaveLength(1);
+    expect(diff.upserts[0]).toMatchObject({
+      existingId: 3,
+      ollamaTag: 'Llama3.2:latest',
+      installedAt: '2026-11-15T12:00:00.000Z',
+    });
+  });
+
+  it('원문 태그가 같고 다른 값도 같으면 unchangedCount로만 집계하고 upsert하지 않는다', () => {
+    const diff = computeInstalledSyncDiff({
+      tagsResponse: {
+        models: [
+          {
+            name: 'Qwen3:0.6B',
+            size: 522_000_000,
+            digest: 'sha256:q3',
+            details: { quantization_level: 'Q4_K_M' },
+          },
+        ],
+      },
+      catalogVariants: [],
+      existingRecords: [
+        {
+          id: 1,
+          modelId: null,
+          model: 'qwen3',
+          ollamaTag: 'Qwen3:0.6B',
+          quantization: 'Q4_K_M',
+          revisionSha: null,
+          digest: 'sha256:q3',
+          installedAt: '2026-11-15T12:00:00.000Z',
+          source: 'ollama',
+          sizeBytes: 522_000_000,
+          filePath: null,
+          removedAt: null,
+        },
+      ],
+      nowIso: NOW_ISO,
+    });
+
+    expect(diff).toEqual({
+      upserts: [],
+      removals: [],
+      unchangedCount: 1,
+      skippedInvalidCount: 0,
+    });
+  });
+
+  it('같은 정규화 키의 활성 행이 둘이면 원문이 일치하는 행을 남기고 나머지는 삭제 마킹한다', () => {
+    const base = {
+      modelId: null,
+      model: 'qwen2.5',
+      quantization: 'Q4_K_M',
+      revisionSha: null,
+      digest: 'sha256:same',
+      source: 'ollama' as const,
+      sizeBytes: 4_700_000_000,
+      filePath: null,
+      removedAt: null,
+    };
+
+    const diff = computeInstalledSyncDiff({
+      tagsResponse: {
+        models: [
+          {
+            name: 'qwen2.5:7b',
+            size: 4_700_000_000,
+            digest: 'sha256:same',
+            details: { quantization_level: 'Q4_K_M' },
+          },
+        ],
+      },
+      catalogVariants: [],
+      existingRecords: [
+        {
+          ...base,
+          id: 1,
+          ollamaTag: 'Qwen2.5:7B',
+          installedAt: '2026-11-01T00:00:00.000Z',
+        },
+        {
+          ...base,
+          id: 2,
+          ollamaTag: 'qwen2.5:7b',
+          installedAt: '2026-11-02T00:00:00.000Z',
+        },
+      ],
+      nowIso: NOW_ISO,
+    });
+
+    expect(diff.upserts).toEqual([]);
+    expect(diff.unchangedCount).toBe(1);
+    expect(diff.removals).toEqual([
+      { id: 1, ollamaTag: 'Qwen2.5:7B', removedAt: NOW_ISO },
+    ]);
+  });
+
+  it('중복 활성 행 중 원문이 일치하는 행이 없으면 가장 먼저 설치된 행을 새 원문으로 갱신하고 나머지를 삭제 마킹한다', () => {
+    const base = {
+      modelId: null,
+      model: 'qwen2.5',
+      quantization: 'Q4_K_M',
+      revisionSha: null,
+      digest: 'sha256:same',
+      source: 'ollama' as const,
+      sizeBytes: 4_700_000_000,
+      filePath: null,
+      removedAt: null,
+    };
+
+    const diff = computeInstalledSyncDiff({
+      tagsResponse: {
+        models: [
+          {
+            name: 'qwen2.5:7b',
+            size: 4_700_000_000,
+            digest: 'sha256:same',
+            details: { quantization_level: 'Q4_K_M' },
+          },
+        ],
+      },
+      catalogVariants: [],
+      existingRecords: [
+        {
+          ...base,
+          id: 9,
+          ollamaTag: 'QWEN2.5:7b',
+          installedAt: '2026-11-05T00:00:00.000Z',
+        },
+        {
+          ...base,
+          id: 4,
+          ollamaTag: 'Qwen2.5:7B',
+          installedAt: '2026-11-03T00:00:00.000Z',
+        },
+      ],
+      nowIso: NOW_ISO,
+    });
+
+    expect(diff.upserts).toHaveLength(1);
+    expect(diff.upserts[0]).toMatchObject({
+      existingId: 4,
+      ollamaTag: 'qwen2.5:7b',
+      installedAt: '2026-11-03T00:00:00.000Z',
+    });
+    expect(diff.removals).toEqual([
+      { id: 9, ollamaTag: 'QWEN2.5:7b', removedAt: NOW_ISO },
+    ]);
+    expect(diff.unchangedCount).toBe(0);
   });
 
   it('문자열 및 정수 제네릭 ID 타입(TId, TModelId)을 손실 없이 보존한다', () => {

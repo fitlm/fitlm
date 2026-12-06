@@ -20,6 +20,9 @@ export const IPC = {
     status: 'ollama:status',
     openDownload: 'ollama:openDownload',
   },
+  gpus: {
+    list: 'gpus:list',
+  },
   leaderboard: {
     fetch: 'leaderboard:fetch',
     listSnapshots: 'leaderboard:listSnapshots',
@@ -65,12 +68,31 @@ export type FallbackReason =
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
 
+// F3-1·F3-2. 하드웨어 메모리 구성. cpu_only는 GPU 항목이 아니라 프로필 전체의 값이다.
+export type HardwareMemoryType = 'dedicated' | 'unified' | 'cpu_only';
+
+// F3-1. 정규화와 기준 데이터 매칭이 끝난 GPU. id는 기준 데이터 slug이고, 매칭하지 못한 GPU는 null이다.
+// vramBytes는 통합 메모리면 null이다.
+export type GpuInfo<TId extends string | number = string> = {
+  id: TId | null;
+  name: string;
+  vendor: string;
+  vramBytes: number | null;
+  bandwidthBytesPerSec: number | null;
+  memoryType: HardwareMemoryType;
+};
+
+// F3-2. q를 생략하거나 공백뿐이면 전체 목록이다.
+export type GpuListInput = {
+  q?: string;
+};
+
 // F1-3. 하드웨어 요약. F3-1(HardwareProfile)이 생기면 그 부분 집합이 된다.
 // availableBytes·bandwidthBytesPerSec는 판정(F3-4)에, 나머지는 Gemini 설명 근거에만 쓴다.
 export type HardwareInput = {
   availableBytes: number;
   bandwidthBytesPerSec: number | null;
-  memoryType?: 'dedicated' | 'unified' | 'cpu_only';
+  memoryType?: HardwareMemoryType;
   ramBytes?: number;
   os?: 'win32' | 'darwin' | 'linux';
   gpus?: { name: string }[];
@@ -326,6 +348,10 @@ export type FitlmApi = {
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
+  };
+  gpus: {
+    // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.
+    list: (input?: GpuListInput) => Promise<IpcResult<{ items: GpuInfo[] }>>;
   };
   leaderboard: {
     // LMArena에서 새로 받아 스냅샷을 만든다. 네트워크가 필요하다.
