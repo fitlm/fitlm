@@ -360,6 +360,49 @@ describe('createOllamaClient.listRunning', () => {
   });
 });
 
+describe('createOllamaClient.unload', () => {
+  it('prompt 없이 keep_alive 0으로 /api/generate를 부른다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return jsonResponse({ model: 'qwen3:8b', done_reason: 'unload' });
+      },
+    });
+
+    await expect(client.unload('qwen3:8b')).resolves.toBeUndefined();
+    expect(requests[0]?.url).toBe('http://ollama.test/api/generate');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen3:8b',
+      keep_alive: 0,
+    });
+  });
+
+  it('없는 모델(404)은 내릴 것이 없으니 성공', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'not found' }, 404),
+    });
+
+    await expect(client.unload('x:1b')).resolves.toBeUndefined();
+  });
+
+  it('연결 실패·서버 오류는 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({
+        fetch: async () => jsonResponse({ error: 'x' }, 500),
+      }),
+    ]) {
+      await expectOllamaError(client.unload('qwen3:8b'), 'OLLAMA_UNAVAILABLE');
+    }
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];

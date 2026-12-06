@@ -81,13 +81,14 @@ app.whenReady().then(async () => {
   await initUserDb();
   registerSettingsIpc(userDb);
   const gemini = registerGeminiIpc(userDb);
+  // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장).
+  // 생성 중인 모델은 메모리에서 내리지 않는다(F6-2)
+  const localModelLock = new LocalModelLock();
   registerModelsIpc();
-  registerOllamaIpc();
+  registerOllamaIpc(localModelLock);
   registerGpusIpc();
   resourceMonitor = registerDashboardIpc();
   registerLeaderboardIpc(userDb);
-  // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장)
-  const localModelLock = new LocalModelLock();
   const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
   registerChatIpc(userDb, gemini, localModelLock, testRunner);

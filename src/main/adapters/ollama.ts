@@ -95,6 +95,8 @@ export type OllamaClient = {
   getVersion: () => Promise<string>;
   listModels: () => Promise<OllamaModelInfo[]>;
   listRunning: () => Promise<OllamaRunningModel[]>;
+  // 메모리에서 내린다(F6-2). 올라가 있지 않거나 없는 모델이어도 성공이다.
+  unload: (model: string) => Promise<void>;
   generate: (request: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
   // 토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT. 전체 생성 시간에는 제한이 없다.
   generateStream: (
@@ -382,6 +384,36 @@ export function createOllamaClient(
           },
         ];
       });
+    },
+
+    async unload(model) {
+      const pathname = '/api/generate';
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}${pathname}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          // prompt 없이 keep_alive 0을 보내면 생성하지 않고 바로 내린다
+          body: JSON.stringify({ model, keep_alive: 0 }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        if (e instanceof Error && e.name === 'TimeoutError') {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      }
+      // 설치되지 않은 모델(404)은 메모리에도 없으므로 내릴 것이 없다
+      if (!res.ok && res.status !== 404) {
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
     },
 
     async generateStream({ model, prompt, signal, onChunk }) {

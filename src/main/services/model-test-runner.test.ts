@@ -329,6 +329,7 @@ describe('TestRunner 로컬 모델 잠금', () => {
       purpose: 'general',
     });
     expect(lock.holder).toBe('test');
+    expect(lock.holderUsing('qwen2.5:7b')).toBe('test');
 
     runner.cancel(run.runId);
     await run.finished;

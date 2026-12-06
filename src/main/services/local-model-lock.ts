@@ -2,6 +2,8 @@
 // 테스트(F1-6)와 해결 대화(F5-4)가 같은 잠금을 써서 한 번에 하나만 로컬 모델로 생성한다.
 // 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이기 때문이다.
 
+import { normalizeOllamaTag } from './model-test-runner';
+
 export type LocalModelUser = 'test' | 'solve';
 
 export class LocalModelBusyError extends Error {
@@ -18,22 +20,30 @@ export class LocalModelBusyError extends Error {
 }
 
 export class LocalModelLock {
-  private current: LocalModelUser | null = null;
+  private current: { user: LocalModelUser; models: Set<string> } | null = null;
 
   get holder(): LocalModelUser | null {
-    return this.current;
+    return this.current?.user ?? null;
   }
 
   // 잠금을 잡고 푸는 함수를 돌려준다. 이미 잡혀 있으면 LOCAL_MODEL_BUSY.
+  // models는 이번에 생성에 쓰는 모델 태그다. 메모리에서 내리기(ollama:unload, F6-2)가 확인한다.
   // 푸는 함수는 여러 번 불러도 한 번만 푼다.
-  acquire(user: LocalModelUser): () => void {
-    if (this.current) throw new LocalModelBusyError(this.current);
-    this.current = user;
-    let released = false;
+  acquire(user: LocalModelUser, models: readonly string[] = []): () => void {
+    if (this.current) throw new LocalModelBusyError(this.current.user);
+    const held = { user, models: new Set(models.map(normalizeOllamaTag)) };
+    this.current = held;
     return () => {
-      if (released) return;
-      released = true;
-      this.current = null;
+      if (this.current === held) this.current = null;
     };
+  }
+
+  // 이 모델로 생성 중이면 잡고 있는 쪽, 아니면 null
+  holderUsing(ollamaTag: string): LocalModelUser | null {
+    const current = this.current;
+    if (!current || !current.models.has(normalizeOllamaTag(ollamaTag))) {
+      return null;
+    }
+    return current.user;
   }
 }

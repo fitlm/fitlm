@@ -608,6 +608,7 @@ describe('ChatService', () => {
 
       const sent = chat.send({ sessionId: id, text: '질문' });
       expect(lock.holder).toBe('solve');
+      expect(lock.holderUsing('qwen3:8b')).toBe('solve');
       finishStream();
       await sent.done;
 

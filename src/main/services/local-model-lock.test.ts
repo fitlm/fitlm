@@ -33,4 +33,17 @@ describe('LocalModelLock', () => {
       expect.objectContaining({ code: 'LOCAL_MODEL_BUSY', holder: 'solve' }),
     );
   });
+
+  it('생성에 쓰는 모델을 기억해 :latest 생략도 같은 모델로 찾는다', () => {
+    const lock = new LocalModelLock();
+    expect(lock.holderUsing('qwen3:8b')).toBeNull();
+
+    const release = lock.acquire('test', ['qwen3:8b', 'gemma4']);
+    expect(lock.holderUsing('qwen3:8b')).toBe('test');
+    expect(lock.holderUsing('gemma4:latest')).toBe('test');
+    expect(lock.holderUsing('phi4:14b')).toBeNull();
+
+    release();
+    expect(lock.holderUsing('qwen3:8b')).toBeNull();
+  });
 });

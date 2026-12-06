@@ -5,12 +5,23 @@ import {
   OLLAMA_DOWNLOAD_URL,
 } from '../adapters/ollama';
 import { log } from '../logger';
+import type { LocalModelLock } from '../services/local-model-lock';
 import { getOllamaStatus } from '../services/ollama-service';
 import { IPC, type IpcResult, type OllamaStatus } from '../../shared/ipc';
+import { createOllamaHandlers } from './ollama-handlers';
 import { fail, ok } from './result';
 
-export function registerOllamaIpc() {
+// localModelLock은 테스트·해결 대화와 같이 쓰는 잠금이다. 생성 중인 모델은 내리지 않는다(F6-2).
+export function registerOllamaIpc(localModelLock: LocalModelLock) {
   const client = createOllamaClient();
+  const handlers = createOllamaHandlers({
+    lock: localModelLock,
+    unload: client.unload,
+  });
+
+  ipcMain.handle(IPC.ollama.unload, (_event, raw: unknown) =>
+    handlers.unload(raw),
+  );
 
   ipcMain.handle(
     IPC.ollama.status,
