@@ -6,6 +6,7 @@ import {
   type OllamaGenerateRequest,
   type OllamaGenerateResult,
 } from '../adapters/ollama';
+import { LocalModelBusyError, LocalModelLock } from './local-model-lock';
 import { GENERATE_SYSTEM_INSTRUCTION } from './model-test-custom';
 import type { TestItem } from './model-test-scoring';
 import {
@@ -46,6 +47,7 @@ function setup(
     installed?: string[];
     custom?: CustomTestDeps;
     items?: TestItem[];
+    localModelLock?: LocalModelLock;
   } = {},
 ) {
   const saved: TestItemResult[] = [];
@@ -62,6 +64,7 @@ function setup(
     getTestItems: async () => overrides.items ?? ITEMS,
     generate: overrides.generate ?? (async () => answer('B')),
     custom: overrides.custom,
+    localModelLock: overrides.localModelLock,
     store: {
       createRun: async (run) => {
         created.push(run);
@@ -301,6 +304,46 @@ describe('TestRunner.start', () => {
     await (
       await first
     ).finished;
+  });
+});
+
+describe('TestRunner 로컬 모델 잠금', () => {
+  it('해결 대화가 생성 중이면 LOCAL_MODEL_BUSY로 시작하지 않는다', async () => {
+    const lock = new LocalModelLock();
+    lock.acquire('solve');
+    const { runner, created } = setup({ localModelLock: lock });
+
+    await expect(
+      runner.start({ modelTags: ['qwen2.5:7b'], purpose: 'general' }),
+    ).rejects.toBeInstanceOf(LocalModelBusyError);
+    expect(created).toEqual([]);
+  });
+
+  it('실행하는 동안 잠그고 끝나면 푼다', async () => {
+    const lock = new LocalModelLock();
+    const { generate, calls } = controllableGenerate();
+    const { runner } = setup({ generate, localModelLock: lock });
+
+    const run = await runner.start({
+      modelTags: ['qwen2.5:7b'],
+      purpose: 'general',
+    });
+    expect(lock.holder).toBe('test');
+
+    runner.cancel(run.runId);
+    await run.finished;
+    expect(calls.length).toBeGreaterThan(0);
+    expect(lock.holder).toBeNull();
+  });
+
+  it('시작 전 확인에서 실패해도 잠금을 푼다', async () => {
+    const lock = new LocalModelLock();
+    const { runner } = setup({ installed: [], localModelLock: lock });
+
+    await expect(
+      runner.start({ modelTags: ['qwen2.5:7b'], purpose: 'general' }),
+    ).rejects.toBeInstanceOf(TestModelNotInstalledError);
+    expect(lock.holder).toBeNull();
   });
 });
 

@@ -7,6 +7,7 @@ import {
   ChatStageInvalidError,
   GeminiNotConfiguredError,
 } from '../services/chat-service';
+import { LocalModelBusyError } from '../services/local-model-lock';
 import type { ChatSessionDetail } from '../../shared/ipc';
 import { createChatHandlers, type ChatHandlerService } from './chat-handlers';
 
@@ -47,6 +48,10 @@ function fakeService(overrides: Partial<ChatHandlerService> = {}) {
       };
     },
     cancelSend: () => {},
+    startSolve: async (input) => {
+      calls.push(input);
+      return { ...SESSION, stage: 'solve', chosenOllamaTag: input.ollamaTag };
+    },
     ...overrides,
   };
   return { service, calls };
@@ -77,7 +82,24 @@ describe('chat 핸들러', () => {
     expect(calls).toEqual([{ sessionId: 3, text: '안녕' }]);
   });
 
+  it('해결 단계 시작은 태그 앞뒤 공백을 지우고 세션을 돌려준다', async () => {
+    const { service, calls } = fakeService();
+
+    await expect(
+      createChatHandlers(service).startSolve({
+        sessionId: 3,
+        ollamaTag: ' qwen3:8b ',
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { stage: 'solve', chosenOllamaTag: 'qwen3:8b' },
+    });
+    expect(calls).toEqual([{ sessionId: 3, ollamaTag: 'qwen3:8b' }]);
+  });
+
   it.each([
+    ['startSolve', { sessionId: 3, ollamaTag: ' ' }],
+    ['startSolve', { sessionId: 3 }],
     ['send', { sessionId: 3, text: '   ' }],
     ['send', { sessionId: 3, text: 'a'.repeat(8001) }],
     ['send', { sessionId: 0, text: '안녕' }],
@@ -100,6 +122,7 @@ describe('chat 핸들러', () => {
     [new ChatStageInvalidError('단계'), 'CHAT_STAGE_INVALID'],
     [new GeminiNotConfiguredError(), 'GEMINI_NOT_CONFIGURED'],
     [new ChatModelNotInstalledError('x'), 'TEST_MODEL_NOT_INSTALLED'],
+    [new LocalModelBusyError('test'), 'LOCAL_MODEL_BUSY'],
     [new OllamaError('OLLAMA_UNAVAILABLE', '꺼짐'), 'OLLAMA_UNAVAILABLE'],
     [new Error('예상 못 함'), 'INTERNAL_ERROR'],
   ])('서비스 예외 %s → %s', async (error, code) => {
@@ -108,6 +131,9 @@ describe('chat 핸들러', () => {
         throw error;
       },
       send: () => {
+        throw error;
+      },
+      startSolve: async () => {
         throw error;
       },
     });
@@ -119,6 +145,9 @@ describe('chat 핸들러', () => {
     });
     await expect(
       handlers.send({ sessionId: 3, text: '안녕' }),
+    ).resolves.toMatchObject({ ok: false, code });
+    await expect(
+      handlers.startSolve({ sessionId: 3, ollamaTag: 'qwen3:8b' }),
     ).resolves.toMatchObject({ ok: false, code });
   });
 
@@ -132,6 +161,7 @@ describe('chat 핸들러', () => {
       handlers.deleteSession({ sessionId: 1 }),
       handlers.send({ sessionId: 1, text: '안녕' }),
       handlers.cancelSend({ sessionId: 1 }),
+      handlers.startSolve({ sessionId: 1, ollamaTag: 'qwen3:8b' }),
     ])) {
       expect(res).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
     }

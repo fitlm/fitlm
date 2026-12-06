@@ -1,7 +1,12 @@
-// F5 챗봇 서비스. 세션(F5-1), Gemini 상담(F5-2), 메시지별 추론 기록(F5-5)을 맡는다.
-// 저장소·Gemini 호출·설치 목록·이벤트 전송은 주입받아 Electron·네트워크 없이 테스트한다.
-// 해결 대화(F5-4)와 추천·비교(F5-3)는 다음 단계에서 붙인다.
+// F5 챗봇 서비스. 세션(F5-1), Gemini 상담(F5-2), 해결 대화(F5-4), 메시지별 추론 기록(F5-5)을 맡는다.
+// 저장소·Gemini·Ollama 호출·설치 목록·이벤트 전송은 주입받아 Electron·네트워크 없이 테스트한다.
+// 추천·비교(F5-3)는 다음 단계에서 붙인다.
 import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
+import {
+  OllamaError,
+  type OllamaChatMessage,
+  type OllamaClient,
+} from '../adapters/ollama';
 import type {
   ChatSendChunk,
   ChatSendResponse,
@@ -20,7 +25,12 @@ import {
   titleFromMessage,
   type ConsultChoices,
 } from './chat-consult';
+import { buildSolveRequest, SOLVE_DEFAULT_NUM_CTX } from './chat-solve';
+import type { LocalModelLock } from './local-model-lock';
+import { tokensPerSec } from './model-test-metrics';
 import { normalizeOllamaTag } from './model-test-runner';
+
+const NANOS_PER_MS = 1e6;
 
 export const CHAT_TEXT_MAX = 8000;
 
@@ -73,6 +83,10 @@ export type ChatServiceDeps = {
   consultModel: string;
   getChoices: () => ConsultChoices;
   listInstalledModels: () => Promise<string[]>;
+  // 해결 대화용 Ollama 스트림(토큰 사이 30초 무응답이면 OLLAMA_TIMEOUT)
+  chatStream: OllamaClient['chatStream'];
+  // 테스트(F1-6)와 같이 쓰는 로컬 모델 잠금
+  localModelLock: LocalModelLock;
   onChunk: (chunk: ChatSendChunk) => void;
   now?: () => Date;
   monotonicNow?: () => number;
@@ -120,19 +134,55 @@ export class ChatService {
     }
 
     const tag = input.ollamaTag.trim();
+    await this.requireInstalled(tag);
+    const id = this.deps.repo.createSession({
+      stage: 'solve',
+      chosenOllamaTag: tag,
+      createdAt,
+    });
+    this.addHandoff(id, tag, createdAt);
+    return this.requireSession(id);
+  }
+
+  // 고른 로컬 모델로 해결 단계를 시작한다. 해결 중에 다시 부르면 모델을 바꾼다(새 구분선, F5-4).
+  async startSolve(input: {
+    sessionId: number;
+    ollamaTag: string;
+  }): Promise<ChatSessionDetail> {
+    this.requireSession(input.sessionId);
+    const tag = input.ollamaTag.trim();
+    await this.requireInstalled(tag);
+    // 설치 확인(await) 중에 지워졌거나 생성이 시작됐을 수 있어 다시 확인한다
+    const session = this.requireSession(input.sessionId);
+    if (this.active.has(session.id)) throw new ChatBusyError(session.id);
+    const at = this.stamp();
+    this.deps.repo.updateSession(
+      session.id,
+      {
+        stage: 'solve',
+        chosenOllamaTag: tag,
+        // 상담 뒤 처음 넘어오면 intake의 요약을 넘긴다
+        problemSummary:
+          session.problemSummary ?? session.intake?.problemSummary ?? null,
+      },
+      at,
+    );
+    this.addHandoff(session.id, tag, at);
+    return this.requireSession(session.id);
+  }
+
+  private async requireInstalled(tag: string): Promise<void> {
     const installed = new Set(
       (await this.deps.listInstalledModels()).map(normalizeOllamaTag),
     );
     if (!installed.has(normalizeOllamaTag(tag))) {
       throw new ChatModelNotInstalledError(tag);
     }
-    const id = this.deps.repo.createSession({
-      stage: 'solve',
-      chosenOllamaTag: tag,
-      createdAt,
-    });
+  }
+
+  private addHandoff(sessionId: number, tag: string, createdAt: string) {
     this.deps.repo.addMessage({
-      sessionId: id,
+      sessionId,
       role: 'system',
       kind: 'handoff',
       stage: 'solve',
@@ -142,7 +192,6 @@ export class ChatService {
       finishReason: 'stop',
       createdAt,
     });
-    return this.requireSession(id);
   }
 
   listSessions(): ChatSessionSummary[] {
@@ -171,23 +220,26 @@ export class ChatService {
   send(input: { sessionId: number; text: string }): StartedSend {
     const session = this.requireSession(input.sessionId);
     if (this.active.has(session.id)) throw new ChatBusyError(session.id);
-    if (session.stage !== 'consult') {
-      throw new ChatStageInvalidError(
-        session.stage === 'compare'
-          ? '비교 단계에서는 메시지를 보낼 수 없습니다'
-          : '해결 대화는 아직 지원하지 않습니다',
-      );
-    }
-    return this.sendConsult(session, input.text.trim());
+    const text = input.text.trim();
+    if (session.stage === 'consult') return this.sendConsult(session, text);
+    if (session.stage === 'solve') return this.sendSolve(session, text);
+    throw new ChatStageInvalidError(
+      '비교 단계에서는 메시지를 보낼 수 없습니다',
+    );
   }
 
-  private sendConsult(session: ChatSessionDetail, text: string): StartedSend {
-    const createdAt = this.stamp();
+  // 사용자 메시지를 저장하고 제목이 없으면 앞 30자로 정한다.
+  private addUserMessage(
+    session: ChatSessionDetail,
+    stage: 'consult' | 'solve',
+    text: string,
+    createdAt: string,
+  ) {
     const user = this.deps.repo.addMessage({
       sessionId: session.id,
       role: 'user',
       kind: 'text',
-      stage: 'consult',
+      stage,
       content: text,
       provider: null,
       model: null,
@@ -201,6 +253,31 @@ export class ChatService {
         createdAt,
       );
     }
+    return user;
+  }
+
+  // 백그라운드 생성을 등록하고 끝나면 정리한다. done은 reject되지 않는다.
+  private track(
+    sessionId: number,
+    controller: AbortController,
+    run: Promise<void>,
+    label: string,
+  ): Promise<void> {
+    return run
+      .catch((e: unknown) => {
+        // 저장 실패 등. 백그라운드라 던질 곳이 없으므로 기록만 남긴다
+        log.error(`${label} 실패 sessionId=${sessionId}`, e);
+      })
+      .finally(() => {
+        if (this.active.get(sessionId) === controller) {
+          this.active.delete(sessionId);
+        }
+      });
+  }
+
+  private sendConsult(session: ChatSessionDetail, text: string): StartedSend {
+    const createdAt = this.stamp();
+    const user = this.addUserMessage(session, 'consult', text, createdAt);
     const assistant = this.deps.repo.addMessage({
       sessionId: session.id,
       role: 'assistant',
@@ -215,17 +292,71 @@ export class ChatService {
 
     const controller = new AbortController();
     this.active.set(session.id, controller);
-    const done = this.runConsult(session.id, assistant.id, controller)
-      .catch((e: unknown) => {
-        // 저장 실패 등. 백그라운드라 던질 곳이 없으므로 기록만 남긴다
-        log.error(`상담 생성 실패 sessionId=${session.id}`, e);
-      })
-      .finally(() => {
-        if (this.active.get(session.id) === controller) {
-          this.active.delete(session.id);
-        }
-      });
+    const done = this.track(
+      session.id,
+      controller,
+      this.runConsult(session.id, assistant.id, controller),
+      '상담 생성',
+    );
     return { userMessageId: user.id, assistantMessageId: assistant.id, done };
+  }
+
+  // 해결 대화(F5-4). 로컬 모델 잠금을 먼저 잡아, 테스트가 생성 중이면 아무것도 저장하지 않고 LOCAL_MODEL_BUSY.
+  private sendSolve(session: ChatSessionDetail, text: string): StartedSend {
+    const model = session.chosenOllamaTag;
+    if (!model) {
+      throw new ChatStageInvalidError('해결 단계에 고른 모델이 없습니다');
+    }
+    const releaseLock = this.deps.localModelLock.acquire('solve');
+    try {
+      const createdAt = this.stamp();
+      const history = this.deps.repo.listStageMessages(session.id, 'solve');
+      const numCtx = session.intake?.contextLength ?? SOLVE_DEFAULT_NUM_CTX;
+      const request = buildSolveRequest({
+        problemSummary: session.problemSummary,
+        history,
+        text,
+        numCtx,
+      });
+      const user = this.addUserMessage(session, 'solve', text, createdAt);
+      const options = { num_ctx: numCtx };
+      const assistant = this.deps.repo.addMessage({
+        sessionId: session.id,
+        role: 'assistant',
+        kind: 'text',
+        stage: 'solve',
+        content: '',
+        provider: 'ollama',
+        model,
+        // 보낸 옵션과, 문맥 넘침으로 빼고 보낸 메시지 수(화면 안내용)
+        options:
+          request.droppedMessages > 0
+            ? { ...options, droppedMessages: request.droppedMessages }
+            : options,
+        finishReason: null,
+        createdAt,
+      });
+
+      const controller = new AbortController();
+      this.active.set(session.id, controller);
+      const done = this.track(
+        session.id,
+        controller,
+        this.runSolve({
+          sessionId: session.id,
+          messageId: assistant.id,
+          model,
+          messages: request.messages,
+          options,
+          controller,
+        }),
+        '해결 대화 생성',
+      ).finally(releaseLock);
+      return { userMessageId: user.id, assistantMessageId: assistant.id, done };
+    } catch (e) {
+      releaseLock();
+      throw e;
+    }
   }
 
   // 실패는 IPC 응답이 아니라 어시스턴트 메시지의 error로 남긴다(F5-2).
@@ -307,6 +438,78 @@ export class ChatService {
       }
       log.error(`상담 응답 처리 실패 sessionId=${sessionId}`, e);
       finish({ finishReason: 'error', error: 'BAD_RESPONSE' });
+    }
+  }
+  // 토큰 조각을 그대로 보내고, 끝나면 측정값과 함께 저장한다(F5-4·F5-5).
+  // 취소·실패해도 받은 데까지 저장한다.
+  private async runSolve(input: {
+    sessionId: number;
+    messageId: number;
+    model: string;
+    messages: OllamaChatMessage[];
+    options: Record<string, number>;
+    controller: AbortController;
+  }): Promise<void> {
+    const { sessionId, messageId, controller } = input;
+    const startedAt = this.monotonicNow();
+    let firstTokenAt: number | null = null;
+    let received = '';
+
+    const finish = (
+      update: Parameters<ChatSessionRepository['updateMessage']>[1],
+    ) => {
+      if (!this.deps.repo.getSession(sessionId)) return;
+      const message = this.deps.repo.updateMessage(messageId, {
+        content: received,
+        ttftMs:
+          firstTokenAt === null ? null : Math.round(firstTokenAt - startedAt),
+        latencyMs: Math.round(this.monotonicNow() - startedAt),
+        ...update,
+      });
+      this.deps.onChunk({
+        sessionId,
+        messageId,
+        text: '',
+        done: true,
+        message,
+      });
+    };
+
+    try {
+      const result = await this.deps.chatStream({
+        model: input.model,
+        messages: input.messages,
+        options: input.options,
+        signal: controller.signal,
+        onChunk: (text) => {
+          if (controller.signal.aborted) return;
+          firstTokenAt ??= this.monotonicNow();
+          received += text;
+          this.deps.onChunk({ sessionId, messageId, text, done: false });
+        },
+      });
+      received = result.content;
+      finish({
+        promptTokens: result.promptEvalCount,
+        completionTokens: result.evalCount,
+        loadMs:
+          result.loadDurationNs === null
+            ? null
+            : Math.round(result.loadDurationNs / NANOS_PER_MS),
+        tokensPerSec: tokensPerSec(result.evalCount, result.evalDurationNs),
+        // 길이 제한으로 끊긴 답(F5-6에서 화면 안내)
+        finishReason: result.doneReason === 'length' ? 'length' : 'stop',
+      });
+    } catch (e) {
+      if (controller.signal.aborted) {
+        finish({ finishReason: 'cancelled' });
+        return;
+      }
+      if (e instanceof OllamaError) {
+        finish({ finishReason: 'error', error: e.code });
+        return;
+      }
+      throw e;
     }
   }
 }

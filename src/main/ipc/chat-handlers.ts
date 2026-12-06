@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { OllamaError } from '../adapters/ollama';
 import { log } from '../logger';
+import { LocalModelBusyError } from '../services/local-model-lock';
 import {
   CHAT_TEXT_MAX,
   ChatBusyError,
@@ -27,6 +28,11 @@ const SessionIdInputSchema = z.strictObject({
   sessionId: z.number().int().positive(),
 });
 
+const StartSolveInputSchema = z.strictObject({
+  sessionId: z.number().int().positive(),
+  ollamaTag: z.string().trim().min(1),
+});
+
 const SendInputSchema = z.strictObject({
   sessionId: z.number().int().positive(),
   text: z.string().trim().min(1).max(CHAT_TEXT_MAX),
@@ -43,6 +49,7 @@ export type ChatHandlerService = Pick<
   | 'deleteSession'
   | 'send'
   | 'cancelSend'
+  | 'startSolve'
 >;
 
 // 서비스 예외를 명세 11장 에러 코드로 바꾼다. 모르는 예외는 INTERNAL_ERROR로 감싼다.
@@ -53,6 +60,7 @@ function toError(e: unknown, action: string): IpcResult<never> {
     e instanceof ChatStageInvalidError ||
     e instanceof GeminiNotConfiguredError ||
     e instanceof ChatModelNotInstalledError ||
+    e instanceof LocalModelBusyError ||
     e instanceof OllamaError
   ) {
     return fail(e.code, e.message);
@@ -137,6 +145,19 @@ export function createChatHandlers(service: ChatHandlerService | null) {
         return ok(null);
       } catch (e) {
         return toError(e, '생성 취소');
+      }
+    },
+
+    async startSolve(raw: unknown): Promise<IpcResult<ChatSessionDetail>> {
+      const input = StartSolveInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (!service) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      try {
+        return ok(await service.startSolve(input.data));
+      } catch (e) {
+        return toError(e, '해결 단계 시작');
       }
     },
   };

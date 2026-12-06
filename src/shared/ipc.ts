@@ -50,6 +50,7 @@ export const IPC = {
     send: 'chat:send',
     sendChunk: 'chat:send:chunk',
     sendCancel: 'chat:send:cancel',
+    startSolve: 'chat:startSolve',
   },
 } as const;
 
@@ -372,6 +373,8 @@ export type ChatMessage = {
   latencyMs: number | null;
   loadMs: number | null;
   tokensPerSec: number | null;
+  // 보낸 Ollama 옵션(num_ctx 등). 해결 대화에서 문맥 넘침으로 오래된 메시지를 빼고 보냈으면
+  // droppedMessages(뺀 개수)도 들어 있다. 화면은 "앞 대화 일부를 모델이 보지 못합니다"를 띄운다
   options: Record<string, unknown> | null;
   // 생성 중이면 null
   finishReason: ChatFinishReason | null;
@@ -406,6 +409,7 @@ export type ChatSendResponse = {
 };
 
 // 상담(Gemini)은 완성된 답을 done 조각 하나로, 해결(Ollama)은 토큰 조각들로 보낸다.
+// 해결 대화의 done 조각은 text가 빈 문자열이고, 완성된 답은 message.content에 있다.
 export type ChatSendChunk = {
   sessionId: ChatSessionId;
   messageId: ChatMessageId;
@@ -511,6 +515,11 @@ export type FitlmApi = {
     cancelSend: (input: {
       sessionId: ChatSessionId;
     }) => Promise<IpcResult<null>>;
+    // 고른 로컬 모델로 해결 단계를 시작한다. 해결 중에 부르면 모델을 바꾼다(새 구분선).
+    startSolve: (input: {
+      sessionId: ChatSessionId;
+      ollamaTag: string;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
     // 구독 해제 함수를 돌려준다.
     onSendChunk: (callback: (chunk: ChatSendChunk) => void) => () => void;
   };

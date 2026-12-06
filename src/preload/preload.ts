@@ -70,6 +70,7 @@ const api: FitlmApi = {
     deleteSession: (input) => ipcRenderer.invoke(IPC.chat.deleteSession, input),
     send: (input) => ipcRenderer.invoke(IPC.chat.send, input),
     cancelSend: (input) => ipcRenderer.invoke(IPC.chat.sendCancel, input),
+    startSolve: (input) => ipcRenderer.invoke(IPC.chat.startSolve, input),
     onSendChunk: (callback) => {
       const listener = (_event: IpcRendererEvent, chunk: ChatSendChunk) =>
         callback(chunk);
