@@ -215,7 +215,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 ### Gemini 연동 (F1-3·F1-4·F1-6·F1-8·F1-9·F5-2·F5-3 공통)
 
 - **API 키**: 사용자가 설정 화면에서 직접 입력한다(F1-9). 앱에 키를 내장하지 않고 팀 중계 서버도 두지 않는다. Main이 Electron `safeStorage`로 암호화해 `user.db`의 `settings`에 보관하고, 키 원문은 렌더러로 돌려주지 않으며 로그에 남기지 않는다. OS 보안 저장소를 쓸 수 없으면(Linux에서 `safeStorage` 백엔드가 `basic_text`인 경우 등) 저장하지 않고 `SECURE_STORAGE_UNAVAILABLE`.
-- **호출**: Main이 Gemini **Interactions API**(`POST /v1beta/interactions`)를 직접 호출한다. `generateContent`는 2026-12 기준 레거시 API라 쓰지 않는다. 키는 URL 쿼리가 아니라 `x-goog-api-key` 헤더로 보낸다. 응답은 `response_format`(`type: text`, `mime_type: application/json`, `schema`)으로 구조화 출력을 받고, `steps[]`의 `model_output` 텍스트를 읽는다. 타임아웃 30초(스트리밍 아님, 상담 대화(F5-2)는 60초). 기본 모델은 `gemini-3.8-flash`(2026-12 최신 안정 Flash, 코드 상수 `GEMINI_DEFAULT_MODEL`).
+- **호출**: Main이 Gemini **Interactions API**(`POST /v1beta/interactions`)를 직접 호출한다. `generateContent`는 2026-12 기준 레거시 API라 쓰지 않는다. 키는 URL 쿼리가 아니라 `x-goog-api-key` 헤더로 보낸다. 응답은 `response_format`(`type: text`, `mime_type: application/json`, `schema`)으로 구조화 출력을 받고, `steps[]`의 `model_output` 텍스트를 읽는다. 타임아웃 30초(스트리밍 아님, 상담 대화(F5-2)는 60초). 기본 모델은 `gemini-3.5-flash-lite`(코드 상수 `GEMINI_DEFAULT_MODEL`). 2026-12-06 실측에서 3.5·3.7·3.8 flash는 생성에 20~60초가 걸리거나 30초 안에 답하지 못했고, lite는 1~5초에 답해 상담·추천에 충분했다. HTTP 503(요청 몰림)이면 1초 뒤 한 번만 다시 보낸다.
 - **서버 저장 끄기**: Interactions API는 기본으로 요청·응답을 Google 서버에 저장한다(무료 1일, 유료 55일). PC 사양과 상담 내용을 보내므로 **항상 `store: false`**로 보낸다. 그래서 서버 쪽 대화 상태(이전 interaction id 이어 붙이기)는 쓰지 않고, 상담 대화(F5-2)는 매 턴 앱이 저장한 대화 기록을 함께 보낸다.
 - **보내는 정보** (이 목록 밖의 정보는 보내지 않는다)
   - 요청: `purpose`, `language`, `contextLength`
@@ -229,14 +229,14 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **응답 검증**: Gemini가 고른 `modelId`·`ollamaTag`가 보낸 후보 안에 있는지 확인한다. 후보에 없는 항목은 버리고, 쓸 수 있는 항목이 하나도 없으면 규칙으로 대체한다(`BAD_RESPONSE`).
 - **대체(fallback)**: Gemini를 쓰지 못해도 오류로 끝내지 않고 규칙 결과를 돌려준다. 응답의 `source`는 `rule`, `fallbackReason`에 이유를 담아 화면이 안내할 수 있게 한다.
 
-| `fallbackReason` | 상황                                       | 화면 처리                                           |
-| ---------------- | ------------------------------------------ | --------------------------------------------------- |
-| `NO_KEY`         | 키가 저장되어 있지 않음                    | "Gemini 키를 넣으면 더 정확한 추천" 안내, 설정 이동 |
-| `OFFLINE`        | 연결 실패                                  | "오프라인이라 기본 규칙으로 추천"                   |
-| `KEY_INVALID`    | Gemini가 키를 거부(HTTP 400·401·403)       | 키 다시 입력 안내                                   |
-| `RATE_LIMITED`   | 요청 한도·요금 한도 초과(HTTP 429)         | 잠시 후 재시도 안내                                 |
-| `TIMEOUT`        | 30초 무응답                                | 재시도 안내                                         |
-| `BAD_RESPONSE`   | 응답 형식이 다르거나 후보 밖의 모델만 고름 | 기본 규칙 결과임을 표시                             |
+| `fallbackReason` | 상황                                                                            | 화면 처리                                           |
+| ---------------- | ------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `NO_KEY`         | 키가 저장되어 있지 않음                                                         | "Gemini 키를 넣으면 더 정확한 추천" 안내, 설정 이동 |
+| `OFFLINE`        | 연결 실패                                                                       | "오프라인이라 기본 규칙으로 추천"                   |
+| `KEY_INVALID`    | Gemini가 키를 거부(HTTP 400·401·403)                                            | 키 다시 입력 안내                                   |
+| `RATE_LIMITED`   | 요청 한도·요금 한도 초과(HTTP 429), 요청 몰림(HTTP 503, 한 번 다시 보낸 뒤에도) | 잠시 후 재시도 안내                                 |
+| `TIMEOUT`        | 30초 무응답                                                                     | 재시도 안내                                         |
+| `BAD_RESPONSE`   | 응답 형식이 다르거나 후보 밖의 모델만 고름                                      | 기본 규칙 결과임을 표시                             |
 
 ### F1-1 모델 목록 / F1-2 모델 상세
 
@@ -838,7 +838,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 맞춤 테스트 출제·채점 지시문과 "7점 이상 정답" 기준 확정
 - [ ] availableBytes 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정). 대시보드(F6-1)가 실제 여유 메모리를 읽으므로, 고정 비율 대신 "지금 비어 있는 메모리"를 판정에 같이 보여 줄지도 함께 정한다
 - [x] 추천 점수(`score`) 규칙 확정 → 추천 순위는 Gemini가 정한다(F1-3). 대체 규칙은 판정 → LMArena 점수 → `paramsB` 순
-- [x] Gemini 기본 모델 → `gemini-3.8-flash`(5장). 요금·요청 한도는 사용자 키 기준이라 앱에서 관리하지 않고, 한도 초과는 `RATE_LIMITED`로 규칙 대체
+- [x] Gemini 기본 모델 → `gemini-3.5-flash-lite`(5장, 2026-12-06 `gemini-3.8-flash`에서 바꿈: 응답 지연). 요금·요청 한도는 사용자 키 기준이라 앱에서 관리하지 않고, 한도 초과는 `RATE_LIMITED`로 규칙 대체
 - [ ] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드)
 - [ ] Ollama 설치 모델의 업데이트 확인 방식 검증 (레지스트리 manifest 비교)
 - [x] 작업 유형별 모델 자동 전환 → 1차 범위에서 제외. 1차는 "2개 비교 후 하나 선택, 나머지 삭제"(F5-3, F4-5)
