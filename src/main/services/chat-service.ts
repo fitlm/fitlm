@@ -348,7 +348,7 @@ export class ChatService {
     if (!model) {
       throw new ChatStageInvalidError('해결 단계에 고른 모델이 없습니다');
     }
-    const releaseLock = this.deps.localModelLock.acquire('solve');
+    const releaseLock = this.deps.localModelLock.acquire('solve', [model]);
     try {
       const createdAt = this.stamp();
       const history = this.deps.repo.listStageMessages(session.id, 'solve');

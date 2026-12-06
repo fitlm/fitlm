@@ -265,13 +265,13 @@ export class TestRunner {
   async start(rawInput: TestRunInput): Promise<StartedTestRun> {
     if (this.active) throw new TestRunInProgressError(this.active.runId);
     if (this.starting) throw new TestRunInProgressError(null);
+    const input = validateInput(rawInput);
     // 해결 대화가 생성 중이면 LOCAL_MODEL_BUSY. 시작에 실패하면 아래 finally에서 푼다
-    const releaseLock = this.deps.localModelLock?.acquire('test') ?? (() => {});
+    const releaseLock =
+      this.deps.localModelLock?.acquire('test', input.modelTags) ?? (() => {});
     let started = false;
     this.starting = true;
     try {
-      const input = validateInput(rawInput);
-
       const installed = new Set(
         (await this.deps.listInstalledModels()).map(normalizeOllamaTag),
       );

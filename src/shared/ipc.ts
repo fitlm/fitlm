@@ -19,6 +19,7 @@ export const IPC = {
   ollama: {
     status: 'ollama:status',
     openDownload: 'ollama:openDownload',
+    unload: 'ollama:unload',
   },
   gpus: {
     list: 'gpus:list',
@@ -541,6 +542,8 @@ export type FitlmApi = {
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
+    // 메모리에서 내린다(F6-2). 테스트·해결 대화가 이 모델로 생성 중이면 LOCAL_MODEL_BUSY.
+    unload: (input: { ollamaTag: string }) => Promise<IpcResult<null>>;
   };
   dashboard: {
     // 최근 30분 버퍼를 돌려주고 이후 intervalMs(1,000~10,000, 기본 2,000)마다 onMetrics로 보낸다.
