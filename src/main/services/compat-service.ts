@@ -1,3 +1,8 @@
+import type {
+  CompatibilityEstimate,
+  CompatibilityStatus,
+} from '../../shared/ipc';
+
 /**
  * FP16 KV 캐시의 원소당 바이트 크기.
  */
@@ -39,7 +44,8 @@ const RUNTIME_OVERHEAD_FILE_RATIO_PCT_BIGINT = BigInt(
 const OK_USAGE_THRESHOLD_PCT_BIGINT = BigInt(OK_USAGE_THRESHOLD_PCT);
 const PERCENT_DENOMINATOR_BIGINT = 100n;
 
-export type CompatibilityStatus = 'ok' | 'tight' | 'no';
+// 렌더러와 공유하는 타입은 shared/ipc.ts가 정의한다.
+export type { CompatibilityEstimate, CompatibilityStatus };
 
 export interface KvCacheSpec {
   numLayers: number;
@@ -65,15 +71,6 @@ export interface HardwareMemorySpec {
    * 메모리 대역폭(십진 바이트/초, GB/s × 10⁹). 미확인 시 null.
    */
   bandwidthBytesPerSec: number | null;
-}
-
-export interface CompatibilityEstimate {
-  quantization: string;
-  contextLength: number;
-  requiredBytes: number;
-  usagePct: number;
-  status: CompatibilityStatus;
-  estTokensPerSec: number | null;
 }
 
 export interface CompatibilityResponse<TId extends string | number = number> {

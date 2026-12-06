@@ -32,6 +32,9 @@ export const IPC = {
   hardware: {
     detect: 'hardware:detect',
   },
+  compat: {
+    estimate: 'compat:estimate',
+  },
   leaderboard: {
     fetch: 'leaderboard:fetch',
     listSnapshots: 'leaderboard:listSnapshots',
@@ -179,6 +182,36 @@ export type HardwareInput = {
   ramBytes?: number;
   os?: HardwareOs;
   gpus?: { name: string }[];
+};
+
+// F3-4. 실행 가능 판정. 모델 id는 기준 데이터 slug(ModelId)다.
+export type CompatibilityStatus = 'ok' | 'tight' | 'no';
+
+export type CompatInput = {
+  modelId: ModelId;
+  // 모델 변형에 있는 양자화 이름(예: 'Q4_K_M'). 없는 이름이 있으면 VALIDATION_ERROR.
+  quantizations: string[];
+  contextLengths: number[];
+  // 생략하면 저장된 PC 사양(F3-1)을 쓰고, 그것도 없으면 VALIDATION_ERROR.
+  hardware?: HardwareInput;
+};
+
+export type CompatibilityEstimate = {
+  quantization: string;
+  contextLength: number;
+  requiredBytes: number;
+  usagePct: number;
+  status: CompatibilityStatus;
+  // 이론 상한 근사. 대역폭을 모르면 null.
+  estTokensPerSec: number | null;
+};
+
+export type CompatibilityResponse = {
+  modelId: ModelId;
+  model: string;
+  availableBytes: number;
+  // 양자화 순서대로, 그 안에서 문맥 길이 순서대로(요청 순서)
+  estimates: CompatibilityEstimate[];
 };
 
 export type RecommendInput = {
@@ -565,6 +598,11 @@ export type FitlmApi = {
     detect: (
       input?: HardwareDetectInput,
     ) => Promise<IpcResult<HardwareProfile>>;
+  };
+  compat: {
+    // F3-4. 양자화×문맥 길이별 필요 메모리·판정·예상 속도.
+    // modelId가 없으면 MODEL_NOT_FOUND, 모델에 없는 양자화가 있거나 hardware도 저장된 사양도 없으면 VALIDATION_ERROR.
+    estimate: (input: CompatInput) => Promise<IpcResult<CompatibilityResponse>>;
   };
   leaderboard: {
     // LMArena에서 새로 받아 스냅샷을 만든다. 네트워크가 필요하다.

@@ -47,6 +47,9 @@ const api: FitlmApi = {
   hardware: {
     detect: (input) => ipcRenderer.invoke(IPC.hardware.detect, input),
   },
+  compat: {
+    estimate: (input) => ipcRenderer.invoke(IPC.compat.estimate, input),
+  },
   leaderboard: {
     fetch: () => ipcRenderer.invoke(IPC.leaderboard.fetch),
     listSnapshots: () => ipcRenderer.invoke(IPC.leaderboard.listSnapshots),
