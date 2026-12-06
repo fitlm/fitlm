@@ -35,6 +35,7 @@
 - 맞춤 테스트(F1-6 `custom`) 문항은 기준 데이터가 아니라 실행마다 Gemini가 만들므로 `itemId`를 `custom-{순번}`(1부터)으로 둔다. 실행 안에서만 유일하다. 문항 세트(F1-12)로 돌릴 때도 같은 형식이며 순번은 `test_set_items.seq`다.
 - 모델 실행 설정(F4-6)은 정수 id 없이 `ollamaTag`를 키로 쓴다(명세 11장). 모델마다 한 행이고 `installed_models` 행과 연결하지 않는다.
 
+- 추천 후보(`recommendation_candidates.model_id`, F1-3)는 기준 데이터 slug이거나, 후보 넓히기로 Hugging Face에서 받은 모델이면 `hf:{GGUF 저장소 id}`(예: `hf:bartowski/Qwen3-8B-GGUF`)다. 접두사로 slug와 겹치지 않게 한다. 컬럼 형식은 그대로라 마이그레이션은 없다.
 - 기준 데이터 ID는 한 번 배포하면 바꾸지 않는다. 모델을 빼더라도 같은 ID를 다른 모델에 재사용하지 않는다.
 - 사용자 기록은 기준 데이터 ID를 FK 없이 문자열로 저장한다(기준 데이터는 DB 밖에 있음). 나중에 기준 데이터에서 빠진 모델도 기록이 남도록 모델 이름을 함께 저장한다.
 
@@ -145,12 +146,13 @@
 2. `npm run seed:models`를 실행한다. Hugging Face에서 다음 값을 읽는다.
    - 모델 정보 API: 라이선스(`cardData.license`, `other`면 `license_name`), 파라미터 수(`safetensors.total`)
    - `config.json`: 레이어 수, KV 헤드 수(없으면 어텐션 헤드 수), 헤드 차원(없으면 `hidden_size ÷ 헤드 수`), 최대 문맥 길이. 멀티모달 모델은 `text_config` 안의 값
-   - GGUF 저장소 파일 목록: 양자화별 파일 크기. 분할 파일(`-00001-of-0000N`)은 합친다
+   - GGUF 저장소 파일 목록: 양자화 파일이 있는지 확인하고, Ollama 태그가 없는 양자화는 이 파일 크기를 쓴다. 분할 파일(`-00001-of-0000N`)은 합친다
+   - Ollama 레지스트리(`registry.ollama.ai`) 매니페스트: 양자화별 `ollamaTag`의 모델 레이어 크기를 `fileSizeBytes`로 쓴다. 앱은 Ollama로 설치하는데 같은 양자화라도 Ollama 패키지가 HF GGUF보다 최대 30% 가까이 커서(비전 인코더 포함 등), 메모리 판정(F3-4)이 실제 설치 크기를 쓰게 하기 위해서다
 3. `npm test`로 결과를 검사하고, 바뀐 `models.json`과 소스를 함께 커밋한다.
 
 - 승인이 필요한 저장소(Gemma, Llama 등)는 토큰 없이 `config.json`이 401이다. `HF_TOKEN` 환경 변수를 쓰거나 소스에 `architecture`를 적는다. 토큰은 커밋하지 않는다.
 - 하나라도 실패하면 `models.json`을 덮어쓰지 않는다.
-- `ollamaTag`는 자동으로 확인하지 않으므로 Ollama 라이브러리에서 직접 확인해 적는다.
+- `ollamaTag`는 직접 골라 적는다. 레지스트리에 없는 태그면 실패하므로 오타는 생성 때 걸린다. `hf.co/…` 태그는 레지스트리에서 읽지 않고 HF 크기를 쓴다.
 
 ## 6. 사용자 데이터 (SQLite `user.db`) 테이블
 
