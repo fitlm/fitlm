@@ -10,6 +10,7 @@ import {
   OllamaError,
   type OllamaGenerateRequest,
   type OllamaGenerateResult,
+  type OllamaLoadRequest,
 } from '../adapters/ollama';
 import { log } from '../logger';
 import type { LocalModelLock } from './local-model-lock';
@@ -100,6 +101,9 @@ export type TestRunnerDeps = {
   listInstalledModels: () => Promise<string[]>;
   getTestItems: (purpose: string) => Promise<TestItem[]>;
   generate: (request: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
+  // 모델마다 문항 전에 한 번 메모리에 올린다(예열). 로딩 시간이 첫 문항의 응답 시간과
+  // 30초 제한에 섞이지 않게 하려는 것이다. 주지 않으면 예열하지 않는다.
+  loadModel?: (request: OllamaLoadRequest) => Promise<void>;
   store: TestRunStore;
   onProgress: (progress: TestRunProgress) => void;
   custom?: CustomTestDeps;
@@ -462,6 +466,10 @@ export class TestRunner {
     signal: AbortSignal,
   ): Promise<FinishedTestRunStatus> {
     for (const ollamaTag of modelTags) {
+      if (signal.aborted) return 'cancelled';
+      if ((await this.warmUp(ollamaTag, signal)) === 'cancelled') {
+        return 'cancelled';
+      }
       let done = 0;
       const answered: { itemId: TestItemId; responseText: string }[] = [];
       for (const item of items) {
@@ -525,6 +533,23 @@ export class TestRunner {
       if (signal.aborted) return 'cancelled';
       if (!(e instanceof GeminiError)) throw e;
       log.warn(`맞춤 채점 실패 runId=${runId} reason=${e.reason}`);
+    }
+    return 'done';
+  }
+
+  // 예열이 시간 초과여도 실행은 이어 간다. 문항마다 30초 제한으로 다시 판단하면 되기 때문이다.
+  // 연결 실패(OLLAMA_UNAVAILABLE)는 문항도 모두 실패하므로 문항과 같이 실행 전체를 실패로 끝낸다.
+  private async warmUp(
+    ollamaTag: string,
+    signal: AbortSignal,
+  ): Promise<'done' | 'cancelled'> {
+    if (!this.deps.loadModel) return 'done';
+    try {
+      await this.deps.loadModel({ model: ollamaTag, signal });
+    } catch (e) {
+      if (signal.aborted) return 'cancelled';
+      if (!(e instanceof OllamaError) || e.code !== 'OLLAMA_TIMEOUT') throw e;
+      log.warn(`모델 예열 시간 초과 model=${ollamaTag}`);
     }
     return 'done';
   }

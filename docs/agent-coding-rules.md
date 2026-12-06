@@ -106,7 +106,7 @@ ipcMain.handle(
 ## 6. Main 프로세스 작업 규칙
 
 - Main 프로세스를 막는 동기 작업을 하지 않습니다. 파일·네트워크·프로세스 호출은 모두 비동기로 합니다.
-- Ollama 호출은 `adapters/ollama.ts` 하나를 거칩니다. 기본 주소는 `http://localhost:11434`, 타임아웃은 30초입니다.
+- Ollama 호출은 `adapters/ollama.ts` 하나를 거칩니다. 기본 주소는 `http://localhost:11434`, 타임아웃은 30초입니다. 모델 로딩이 섞이는 첫 응답과 예열(`loadModel`)은 3분(`OLLAMA_LOAD_TIMEOUT_MS`)까지 기다립니다. Windows에서 CUDA를 처음 쓰면 작은 모델도 로딩에 30초를 넘기기 때문입니다.
 - Ollama가 꺼져 있어도 앱이 죽으면 안 됩니다. `OLLAMA_UNAVAILABLE`을 돌려주고 기능명세의 대체 동작(템플릿 설명 등)을 따릅니다.
 - 오래 걸리는 작업(`test:run`, `installed:pull`)은 id를 먼저 돌려주고 진행률을 이벤트로 보냅니다. 취소는 `AbortController`로 처리합니다.
 - 로그는 `console.log` 대신 공용 로거를 씁니다. 사용자 경로·모델 응답 전문은 로그에 남기지 않습니다.

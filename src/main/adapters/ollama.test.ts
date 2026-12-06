@@ -653,6 +653,128 @@ async function collectPullStream(stream: AsyncIterable<Uint8Array>) {
   return chunks;
 }
 
+// 모델 로딩처럼 첫 응답만 늦게 오고 그 뒤 토큰은 바로 오는 스트림
+function lateFirstResponse(delayMs: number, chunks: string[]) {
+  return async (url: string, init?: RequestInit) => {
+    await new Promise((r) => setTimeout(r, delayMs));
+    return streamResponse(chunks)(url, init);
+  };
+}
+
+function hangingFetch(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+  });
+}
+
+describe('createOllamaClient 모델 로딩 대기', () => {
+  it('첫 응답은 timeoutMs를 넘어도 loadTimeoutMs 안이면 기다린다', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 20,
+      loadTimeoutMs: 1_000,
+      fetch: lateFirstResponse(60, [
+        line({ message: { content: '안녕' } }),
+        line({ done: true }),
+      ]),
+    });
+
+    await expect(
+      client.chatStream({ model: 'm', messages: [], onChunk: () => {} }),
+    ).resolves.toMatchObject({ content: '안녕' });
+
+    const gen = createOllamaClient({
+      timeoutMs: 20,
+      loadTimeoutMs: 1_000,
+      fetch: lateFirstResponse(60, [
+        line({ response: 'a' }),
+        line({ done: true }),
+      ]),
+    });
+    await expect(
+      gen.generateStream({ model: 'm', prompt: 'P', onChunk: () => {} }),
+    ).resolves.toMatchObject({ response: 'a' });
+  });
+
+  it('첫 응답이 loadTimeoutMs를 넘으면 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      loadTimeoutMs: 30,
+      fetch: hangingFetch,
+    });
+
+    await expectOllamaError(
+      client.chatStream({ model: 'm', messages: [], onChunk: () => {} }),
+      'OLLAMA_TIMEOUT',
+    );
+  });
+});
+
+describe('createOllamaClient.loadModel', () => {
+  it('prompt 없이 모델만 POST /api/generate로 보낸다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return jsonResponse({ done: true, done_reason: 'load' });
+      },
+    });
+
+    await expect(client.loadModel({ model: 'qwen3:8b' })).resolves.toBe(
+      undefined,
+    );
+    expect(requests[0]?.url).toBe('http://ollama.test/api/generate');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen3:8b',
+    });
+  });
+
+  it('timeoutMs가 아니라 loadTimeoutMs까지 기다린다', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      loadTimeoutMs: 1_000,
+      fetch: async () => {
+        await new Promise((r) => setTimeout(r, 40));
+        return jsonResponse({ done: true });
+      },
+    });
+
+    await expect(client.loadModel({ model: 'm' })).resolves.toBe(undefined);
+  });
+
+  it('loadTimeoutMs를 넘으면 OLLAMA_TIMEOUT, 없는 모델이면 OLLAMA_UNAVAILABLE', async () => {
+    await expectOllamaError(
+      createOllamaClient({
+        loadTimeoutMs: 20,
+        fetch: hangingFetch,
+      }).loadModel({ model: 'm' }),
+      'OLLAMA_TIMEOUT',
+    );
+    await expectOllamaError(
+      createOllamaClient({
+        fetch: async () => jsonResponse({ error: 'model not found' }, 404),
+      }).loadModel({ model: 'm' }),
+      'OLLAMA_UNAVAILABLE',
+    );
+  });
+
+  it('호출한 쪽이 취소하면 취소 사유를 그대로 던진다', async () => {
+    const controller = new AbortController();
+    const client = createOllamaClient({ fetch: hangingFetch });
+
+    const pending = client.loadModel({
+      model: 'm',
+      signal: controller.signal,
+    });
+    controller.abort();
+
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(OllamaError);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
+});
+
 describe('createOllamaClient.pullStream', () => {
   it('POST /api/pull로 요청하고 다중 청크 스트림을 순서대로 돌려준다', async () => {
     const requests: { url: string; init?: RequestInit }[] = [];
