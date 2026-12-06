@@ -67,6 +67,7 @@ export const IPC = {
   },
   // F4-4. 받기 채널(installed:pull 등)은 F4 담당이 추가한다. 챗봇 비교(F5-3)가 먼저 쓰는 진행률 이벤트만 둔다.
   installed: {
+    scan: 'installed:scan',
     pullProgress: 'installed:pull:progress',
   },
 } as const;
@@ -496,6 +497,25 @@ export type ChatCompareProgress = {
   runId?: TestRunId;
 };
 
+// F4-1·F4-2. 설치된 모델 한 건. 저장소의 digest 같은 내부 값은 담지 않는다.
+export type InstalledModel = {
+  id: number;
+  // 번들 DB에 없는 로컬 설치 모델이면 null
+  modelId: string | null;
+  model: string;
+  // source가 ollama일 때만 값이 있다
+  ollamaTag: string | null;
+  quantization: string | null;
+  revisionSha: string | null;
+  installedAt: string;
+  source: 'ollama' | 'hf';
+  sizeBytes: number;
+  // source가 hf일 때만 값이 있다
+  filePath: string | null;
+  // 설치 중이면 null. installed:scan은 삭제되지 않은 항목만 돌려준다
+  removedAt: string | null;
+};
+
 // F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다
 export type InstalledPullProgress = {
   jobId: string;
@@ -658,6 +678,9 @@ export type FitlmApi = {
     onSendChunk: (callback: (chunk: ChatSendChunk) => void) => () => void;
   };
   installed: {
+    // Ollama 설치 모델을 읽어 user.db와 맞추고 현재 설치된 항목을 돌려준다(F4-1).
+    // Ollama가 꺼져 있으면 OLLAMA_UNAVAILABLE. 이미 스캔 중이면 그 결과를 함께 받는다.
+    scan: () => Promise<IpcResult<{ items: InstalledModel[] }>>;
     // 모델 받기 진행률(F4-4). 지금은 챗봇 비교(F5-3)가 받을 때 보낸다.
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,
