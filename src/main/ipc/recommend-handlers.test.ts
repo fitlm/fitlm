@@ -3,6 +3,7 @@ import {
   DecisionRunNotFoundError,
   DecisionRunNotReadyError,
 } from '../services/recommend-decide';
+import { ChatSessionNotFoundError } from '../services/chat-service';
 import {
   RecommendationNotFoundError,
   type RecommendationRecord,
@@ -171,8 +172,24 @@ describe('recommend:decide', () => {
     });
   });
 
+  it('sessionId를 그대로 넘긴다(챗봇 결정 카드, F5-3)', async () => {
+    const seen: unknown[] = [];
+    const handlers = createRecommendHandlers({
+      ...deps(),
+      decide: async (input) => {
+        seen.push(input);
+        return deps().decide(input);
+      },
+    });
+
+    await handlers.decide({ recommendationId: 3, runId: 7, sessionId: 2 });
+
+    expect(seen).toEqual([{ recommendationId: 3, runId: 7, sessionId: 2 }]);
+  });
+
   it.each([
     [undefined],
+    [{ recommendationId: 3, runId: 7, sessionId: 0 }],
     [{ recommendationId: 3 }],
     [{ recommendationId: 3, runId: 0 }],
     [{ recommendationId: '3', runId: 7 }],
@@ -214,6 +231,7 @@ describe('recommend:decide', () => {
       }),
       'VALIDATION_ERROR',
     ],
+    [new ChatSessionNotFoundError(2), 'SESSION_NOT_FOUND'],
     [new Error('버그'), 'INTERNAL_ERROR'],
   ])('%s → %s', async (error, code) => {
     const handlers = createRecommendHandlers({

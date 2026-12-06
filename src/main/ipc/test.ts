@@ -1,8 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, ipcMain } from 'electron';
+import { createGeminiClient } from '../adapters/gemini';
 import { createOllamaClient } from '../adapters/ollama';
+import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createTestRunRepository } from '../db/test-run-repository';
 import { log } from '../logger';
+import type { GeminiKeyService } from '../services/gemini-key';
+import type { LocalModelLock } from '../services/local-model-lock';
 import { TestRunner } from '../services/model-test-runner';
 import { getTestItems, loadTestItems } from '../seed/test-items';
 import { IPC, type TestRunProgress } from '../../shared/ipc';
@@ -18,8 +22,15 @@ function broadcastProgress(progress: TestRunProgress) {
 }
 
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
-export function registerTestIpc(db: DatabaseSync | null) {
+// gemini는 F1-9 키 서비스다. 키가 없으면 맞춤 테스트 대신 기본 테스트로 한다(NO_KEY).
+// localModelLock은 해결 대화(F5-4)와 같이 쓰는 로컬 모델 잠금이다.
+export function registerTestIpc(
+  db: DatabaseSync | null,
+  gemini: GeminiKeyService | null,
+  localModelLock: LocalModelLock,
+): TestRunner | null {
   let handlers = createTestHandlers(null);
+  let testRunner: TestRunner | null = null;
 
   if (db) {
     const repo = createTestRunRepository(
@@ -41,8 +52,15 @@ export function registerTestIpc(db: DatabaseSync | null) {
       generate: ollama.generate,
       store: repo,
       onProgress: broadcastProgress,
+      localModelLock,
+      custom: {
+        loadKey: () => gemini?.loadKey() ?? null,
+        getProblemSummary: createChatSessionRepository(db).getProblemSummary,
+        generateJson: createGeminiClient().generateJson,
+      },
     });
     handlers = createTestHandlers({ runner, queries: repo });
+    testRunner = runner;
   }
 
   ipcMain.handle(IPC.test.run, (_event, raw: unknown) => handlers.run(raw));
@@ -53,4 +71,6 @@ export function registerTestIpc(db: DatabaseSync | null) {
     handlers.getResult(raw),
   );
   ipcMain.handle(IPC.test.listRuns, () => handlers.listRuns());
+  // 챗봇 비교(F5-3)도 같은 실행기를 써서 테스트가 한 번에 하나만 돈다
+  return testRunner;
 }

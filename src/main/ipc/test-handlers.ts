@@ -14,6 +14,7 @@ import {
   TestSessionNotFoundError,
   type TestRunner,
 } from '../services/model-test-runner';
+import { LocalModelBusyError } from '../services/local-model-lock';
 import type {
   IpcResult,
   TestRunId,
@@ -54,6 +55,7 @@ function toRunError(e: unknown): IpcResult<never> {
   if (e instanceof TestRunInputError) return fail(e.code, e.message);
   if (e instanceof TestModelNotInstalledError) return fail(e.code, e.message);
   if (e instanceof TestRunInProgressError) return fail(e.code, e.message);
+  if (e instanceof LocalModelBusyError) return fail(e.code, e.message);
   if (e instanceof TestSessionNotFoundError) return fail(e.code, e.message);
   if (e instanceof OllamaError) return fail(e.code, e.message);
   log.error('테스트 시작 실패', e);

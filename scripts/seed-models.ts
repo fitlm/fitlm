@@ -1,8 +1,12 @@
 // 모델 기준 데이터 생성 스크립트 (docs/db-schema.md 5.1)
 //
 // 사람이 고르는 값(목적·언어·LMArena 이름·Ollama 태그)은 scripts/seed-models.source.json에 적고,
-// 틀리기 쉬운 값(레이어 수·KV 헤드·헤드 차원·파라미터 수·라이선스·GGUF 파일 크기)은
-// Hugging Face API에서 읽어 src/main/seed/models.json을 만든다.
+// 틀리기 쉬운 값(레이어 수·KV 헤드·헤드 차원·파라미터 수·라이선스)은 Hugging Face API에서,
+// 양자화별 파일 크기는 Ollama 레지스트리에서 읽어 src/main/seed/models.json을 만든다.
+//
+// 파일 크기를 Ollama에서 읽는 이유: 앱은 Ollama로 설치하는데, 같은 양자화라도 Ollama 패키지는
+// 비전 인코더를 함께 넣거나 다른 방식으로 양자화해 HF GGUF보다 최대 30% 가까이 크다.
+// 메모리 판정(F3-4)이 실제 설치 크기를 써야 하므로, Ollama 태그가 없는 양자화만 HF GGUF 크기를 쓴다.
 //
 // 실행: npm run seed:models  (승인이 필요한 저장소는 HF_TOKEN 환경 변수 필요)
 // 결과 검증: npm test (src/main/seed/models.test.ts가 스키마를 검사한다)
@@ -13,6 +17,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const HF = 'https://huggingface.co';
+const OLLAMA_REGISTRY = 'https://registry.ollama.ai/v2';
+const OLLAMA_MANIFEST_ACCEPT =
+  'application/vnd.docker.distribution.manifest.v2+json';
 
 export type VariantSource = {
   quantization: string;
@@ -105,7 +112,9 @@ export function readArchitecture(config: unknown): Partial<Architecture> {
     positiveInt(c.head_dim) ??
     (heads && hidden && hidden % heads === 0 ? hidden / heads : null);
   const result: Partial<Architecture> = {};
-  const numLayers = positiveInt(c.num_hidden_layers);
+  // EXAONE 3.5처럼 num_hidden_layers 대신 num_layers를 쓰는 모델이 있다.
+  const numLayers =
+    positiveInt(c.num_hidden_layers) ?? positiveInt(c.num_layers);
   // GQA가 아닌 모델은 num_key_value_heads가 없고 KV 헤드 수가 어텐션 헤드 수와 같다.
   const numKvHeads = positiveInt(c.num_key_value_heads) ?? heads;
   const maxContext = positiveInt(c.max_position_embeddings);
@@ -176,11 +185,43 @@ export function findGgufSize(
   };
 }
 
+// Ollama 레지스트리에서 읽을 수 있는 태그면 저장소 경로와 태그를 돌려준다.
+// "qwen3:8b"는 library/qwen3, "user/model:tag"는 그 경로다. hf.co/… 태그는 Ollama가 HF에서 받으므로 null.
+export function parseOllamaTag(
+  ollamaTag: string,
+): { repo: string; tag: string } | null {
+  const colon = ollamaTag.lastIndexOf(':');
+  const name = colon === -1 ? ollamaTag : ollamaTag.slice(0, colon);
+  const tag = colon === -1 ? 'latest' : ollamaTag.slice(colon + 1);
+  const parts = name.split('/');
+  // 이름에는 점이 있을 수 있다(qwen3.5). 도메인(hf.co/…)이 붙으면 세 부분 이상이라 레지스트리 밖이다.
+  if (!tag || parts.length > 2 || parts.some((part) => !part)) return null;
+  return { repo: parts.length === 1 ? `library/${name}` : name, tag };
+}
+
+// 매니페스트에서 모델 가중치 레이어 크기만 더한다(템플릿·라이선스·파라미터 레이어는 작고 메모리에 올리지 않는다).
+export function readOllamaModelSize(manifest: unknown): number | null {
+  if (!isRecord(manifest) || !Array.isArray(manifest.layers)) return null;
+  let total = 0;
+  for (const layer of manifest.layers) {
+    if (
+      isRecord(layer) &&
+      layer.mediaType === 'application/vnd.ollama.image.model' &&
+      typeof layer.size === 'number'
+    ) {
+      total += layer.size;
+    }
+  }
+  return total > 0 ? total : null;
+}
+
+// ollamaSizes: Ollama 태그별 모델 크기(바이트). 있는 태그는 이 값을, 없으면 HF GGUF 크기를 쓴다.
 export function buildSeedModel(
   source: ModelSource,
   info: HfModelInfo,
   config: unknown,
   tree: HfTreeEntry[],
+  ollamaSizes: ReadonlyMap<string, number> = new Map(),
 ): SeedModelOutput {
   const fail = (message: string): never => {
     throw new SeedError(source.id, message);
@@ -195,9 +236,13 @@ export function buildSeedModel(
 
   const variants = source.gguf.variants.map((v) => {
     try {
+      // HF 파일을 찾지 못하면 양자화 이름이 틀린 것이므로 Ollama 크기가 있어도 실패시킨다
+      const hfSize = findGgufSize(tree, v).sizeBytes;
+      const ollamaSize =
+        v.ollamaTag === null ? undefined : ollamaSizes.get(v.ollamaTag);
       return {
         quantization: v.quantization,
-        fileSizeBytes: findGgufSize(tree, v).sizeBytes,
+        fileSizeBytes: ollamaSize ?? hfSize,
         ollamaTag: v.ollamaTag,
       };
     } catch (e) {
@@ -232,14 +277,20 @@ export function buildSeedModel(
 
 // --- 아래는 네트워크·파일을 쓰는 실행 부분 ---
 
-type FetchJson = (url: string) => Promise<{ status: number; body: unknown }>;
+type FetchJson = (
+  url: string,
+  accept?: string,
+) => Promise<{ status: number; body: unknown }>;
 
 function createFetchJson(token: string | undefined): FetchJson {
-  return async (url) => {
+  return async (url, accept) => {
+    // HF 토큰은 HF에만 보낸다
+    const toHf = url.startsWith(HF);
     const res = await fetch(url, {
       headers: {
         'user-agent': 'fitlm-seed-script',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(accept ? { accept } : {}),
+        ...(token && toHf ? { authorization: `Bearer ${token}` } : {}),
       },
       signal: AbortSignal.timeout(30_000),
     });
@@ -276,6 +327,7 @@ async function fetchModel(
       `  [${source.id}] config.json HTTP ${config.status}: HF_TOKEN을 쓰거나 architecture를 소스에 적어야 합니다`,
     );
   }
+  const ollamaSizes = await fetchOllamaSizes(source, fetchJson);
   const entries = tree.body.flatMap((e): HfTreeEntry[] =>
     isRecord(e) &&
     typeof e.type === 'string' &&
@@ -284,7 +336,45 @@ async function fetchModel(
       ? [{ type: e.type, path: e.path, size: e.size }]
       : [],
   );
-  return buildSeedModel(source, readModelInfo(info.body), config.body, entries);
+  return buildSeedModel(
+    source,
+    readModelInfo(info.body),
+    config.body,
+    entries,
+    ollamaSizes,
+  );
+}
+
+// 레지스트리에 없는 태그는 설치할 수 없으므로 실패시킨다(태그 오타도 여기서 걸린다).
+async function fetchOllamaSizes(
+  source: ModelSource,
+  fetchJson: FetchJson,
+): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  for (const variant of source.gguf.variants) {
+    if (variant.ollamaTag === null) continue;
+    const parsed = parseOllamaTag(variant.ollamaTag);
+    if (!parsed) continue;
+    const res = await fetchJson(
+      `${OLLAMA_REGISTRY}/${parsed.repo}/manifests/${encodeURIComponent(parsed.tag)}`,
+      OLLAMA_MANIFEST_ACCEPT,
+    );
+    if (res.status !== 200) {
+      throw new SeedError(
+        source.id,
+        `Ollama 태그 ${variant.ollamaTag}가 레지스트리에 없음(HTTP ${res.status})`,
+      );
+    }
+    const size = readOllamaModelSize(res.body);
+    if (size === null) {
+      throw new SeedError(
+        source.id,
+        `Ollama 태그 ${variant.ollamaTag}의 모델 크기를 읽지 못함`,
+      );
+    }
+    sizes.set(variant.ollamaTag, size);
+  }
+  return sizes;
 }
 
 async function main() {

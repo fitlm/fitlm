@@ -59,6 +59,33 @@ export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
   onChunk: (text: string) => void;
 };
 
+export type OllamaChatMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+};
+
+// /api/chat options에 그대로 넣는 값. 키는 Ollama 이름(num_ctx 등)이다.
+export type OllamaChatOptions = Record<string, number | string>;
+
+export type OllamaChatStreamRequest = {
+  model: string;
+  messages: OllamaChatMessage[];
+  options?: OllamaChatOptions;
+  signal?: AbortSignal;
+  onChunk: (text: string) => void;
+};
+
+export type OllamaChatResult = {
+  content: string;
+  // 마지막 줄의 done_reason(stop, length 등). 없으면 null.
+  doneReason: string | null;
+  // 토큰 수와 시간(나노초). 응답에 없으면 null.
+  promptEvalCount: number | null;
+  evalCount: number | null;
+  evalDurationNs: number | null;
+  loadDurationNs: number | null;
+};
+
 export type OllamaPullStreamRequest = {
   model: string;
   signal?: AbortSignal;
@@ -73,6 +100,8 @@ export type OllamaClient = {
   generateStream: (
     request: OllamaGenerateStreamRequest,
   ) => Promise<OllamaGenerateResult>;
+  // 해결 대화(F5-4). 무응답 제한은 generateStream과 같다.
+  chatStream: (request: OllamaChatStreamRequest) => Promise<OllamaChatResult>;
   // 핸드셰이크만 timeoutMs로 제한하고, 이후 본문 스트림은 호출자가 제어한다.
   pullStream: (
     request: OllamaPullStreamRequest,
@@ -206,6 +235,103 @@ export function createOllamaClient(
     }
   }
 
+  // NDJSON 스트림을 POST로 받아 줄마다 onRecord를 부르고, done 줄을 돌려준다.
+  // 토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT. 호출자가 취소하면 취소 사유를 그대로 던진다.
+  async function postStream(
+    pathname: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+    onRecord: (record: Record<string, unknown>) => void,
+  ): Promise<Record<string, unknown>> {
+    const idle = new AbortController();
+    const armIdleTimer = () =>
+      setTimeout(
+        () => idle.abort(new DOMException('토큰 무응답', 'TimeoutError')),
+        timeoutMs,
+      );
+    let timer = armIdleTimer();
+    const combined = signal
+      ? AbortSignal.any([idle.signal, signal])
+      : idle.signal;
+
+    const toError = (e: unknown): unknown => {
+      if (e instanceof OllamaError) return e;
+      if (signal?.aborted) return signal.reason;
+      if (idle.signal.aborted) {
+        return new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+          cause: e,
+        });
+      }
+      return new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+        cause: e,
+      });
+    };
+
+    // 클로저 안에서 바꾸는 값이라 객체에 담아 타입 좁힘이 풀리게 한다.
+    const state: { final: Record<string, unknown> | null } = { final: null };
+    const handleLine = (line: string) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch (e) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} JSON 아님`, {
+          cause: e,
+        });
+      }
+      if (!isRecord(parsed)) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 형식 다름`);
+      }
+      if (typeof parsed.error === 'string') {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', parsed.error);
+      }
+      onRecord(parsed);
+      if (parsed.done === true) state.final = parsed;
+    };
+
+    try {
+      const res = await fetchFn(`${baseUrl}${pathname}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: combined,
+      });
+      if (!res.ok || !res.body) {
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        clearTimeout(timer);
+        timer = armIdleTimer();
+        buffer += decoder.decode(value, { stream: true });
+        let newline = buffer.indexOf('\n');
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line) handleLine(line);
+          newline = buffer.indexOf('\n');
+        }
+      }
+      const rest = (buffer + decoder.decode()).trim();
+      if (rest) handleLine(rest);
+    } catch (e) {
+      throw toError(e);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!state.final) {
+      throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 스트림 중단`);
+    }
+    return state.final;
+  }
+
   return {
     async getVersion() {
       const body = await requestJson('/api/version');
@@ -259,102 +385,62 @@ export function createOllamaClient(
     },
 
     async generateStream({ model, prompt, signal, onChunk }) {
-      const pathname = '/api/generate';
-      const idle = new AbortController();
-      const armIdleTimer = () =>
-        setTimeout(
-          () => idle.abort(new DOMException('토큰 무응답', 'TimeoutError')),
-          timeoutMs,
-        );
-      let timer = armIdleTimer();
-      const combined = signal
-        ? AbortSignal.any([idle.signal, signal])
-        : idle.signal;
-
-      const toError = (e: unknown): unknown => {
-        if (e instanceof OllamaError) return e;
-        if (signal?.aborted) return signal.reason;
-        if (idle.signal.aborted) {
-          return new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
-            cause: e,
-          });
-        }
-        return new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
-          cause: e,
-        });
-      };
-
       let text = '';
-      // 클로저 안에서 바꾸는 값이라 객체에 담아 타입 좁힘이 풀리게 한다.
-      const state: { final: Record<string, unknown> | null } = { final: null };
-      const handleLine = (line: string) => {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line);
-        } catch (e) {
-          throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} JSON 아님`, {
-            cause: e,
-          });
-        }
-        if (!isRecord(parsed)) {
-          throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 형식 다름`);
-        }
-        if (typeof parsed.error === 'string') {
-          throw new OllamaError('OLLAMA_UNAVAILABLE', parsed.error);
-        }
-        if (typeof parsed.response === 'string' && parsed.response) {
-          text += parsed.response;
-          onChunk(parsed.response);
-        }
-        if (parsed.done === true) state.final = parsed;
-      };
-
-      try {
-        const res = await fetchFn(`${baseUrl}${pathname}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model, prompt, stream: true }),
-          signal: combined,
-        });
-        if (!res.ok || !res.body) {
-          throw new OllamaError(
-            'OLLAMA_UNAVAILABLE',
-            `${pathname} HTTP ${res.status}`,
-          );
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          clearTimeout(timer);
-          timer = armIdleTimer();
-          buffer += decoder.decode(value, { stream: true });
-          let newline = buffer.indexOf('\n');
-          while (newline !== -1) {
-            const line = buffer.slice(0, newline).trim();
-            buffer = buffer.slice(newline + 1);
-            if (line) handleLine(line);
-            newline = buffer.indexOf('\n');
+      const last = await postStream(
+        '/api/generate',
+        { model, prompt, stream: true },
+        signal,
+        (record) => {
+          if (typeof record.response === 'string' && record.response) {
+            text += record.response;
+            onChunk(record.response);
           }
-        }
-        const rest = (buffer + decoder.decode()).trim();
-        if (rest) handleLine(rest);
-      } catch (e) {
-        throw toError(e);
-      } finally {
-        clearTimeout(timer);
-      }
-
-      const last = state.final;
-      if (!last) {
-        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 스트림 중단`);
-      }
+        },
+      );
       return {
         response: text,
         evalCount: numberOrNull(last.eval_count),
         evalDurationNs: numberOrNull(last.eval_duration),
+      };
+    },
+
+    async chatStream({
+      model,
+      messages,
+      options: chatOptions,
+      signal,
+      onChunk,
+    }) {
+      let content = '';
+      const last = await postStream(
+        '/api/chat',
+        {
+          model,
+          messages,
+          stream: true,
+          ...(chatOptions ? { options: chatOptions } : {}),
+        },
+        signal,
+        (record) => {
+          // 생각(thinking) 조각은 답이 아니므로 content만 모은다
+          const message = record.message;
+          if (
+            isRecord(message) &&
+            typeof message.content === 'string' &&
+            message.content
+          ) {
+            content += message.content;
+            onChunk(message.content);
+          }
+        },
+      );
+      return {
+        content,
+        doneReason: stringOrNull(last.done_reason),
+        promptEvalCount: numberOrNull(last.prompt_eval_count),
+        evalCount: numberOrNull(last.eval_count),
+        evalDurationNs: numberOrNull(last.eval_duration),
+        loadDurationNs: numberOrNull(last.load_duration),
       };
     },
 

@@ -1,3 +1,4 @@
+import { LocalModelBusyError } from '../services/local-model-lock';
 import { describe, expect, it } from 'vitest';
 import { OllamaError } from '../adapters/ollama';
 import type { TestResultQueries } from '../services/model-test-results';
@@ -85,6 +86,7 @@ describe('test:run', () => {
     [new TestRunInputError('문항 없음'), 'VALIDATION_ERROR'],
     [new TestModelNotInstalledError(['x:1b']), 'TEST_MODEL_NOT_INSTALLED'],
     [new TestRunInProgressError(4), 'TEST_RUN_IN_PROGRESS'],
+    [new LocalModelBusyError('solve'), 'LOCAL_MODEL_BUSY'],
     [new TestSessionNotFoundError(9), 'SESSION_NOT_FOUND'],
     [new OllamaError('OLLAMA_UNAVAILABLE', '꺼짐'), 'OLLAMA_UNAVAILABLE'],
     [new OllamaError('OLLAMA_TIMEOUT', '느림'), 'OLLAMA_TIMEOUT'],
