@@ -547,18 +547,18 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 DidimLLMOps의 "추론 모니터링(trace)"을 참고해, 어시스턴트 메시지마다 아래 값을 저장하고 메시지를 누르면 상세 패널로 보여 준다. 이 기록이 F6-3 사용량 통계의 원본이다.
 
-| 필드 (`ChatMessage`)                 | 설명                                                                         |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| `id`, `sessionId`, `role`, `content` | `role`: `user` / `assistant` / `system`                                      |
-| `kind`                               | `text` / `recommendation` / `compare` / `decision` / `handoff`               |
-| `stage`                              | 메시지가 생긴 단계                                                           |
-| `provider`, `model`                  | `gemini` / `ollama`, 모델 이름(사용자 메시지는 null)                         |
-| `promptTokens`, `completionTokens`   | Ollama `prompt_eval_count`·`eval_count`, Gemini 사용량 정보(없으면 null)     |
-| `ttftMs`, `latencyMs`, `loadMs`      | 첫 토큰까지·전체 시간, Ollama 모델 로딩 시간(`load_duration`, Gemini는 null) |
-| `tokensPerSec`                       | `eval_count ÷ eval_duration` (Gemini는 null)                                 |
-| `options`                            | 보낸 옵션(`num_ctx`, `temperature` 등)                                       |
-| `finishReason`, `error`              | `stop` / `length` / `cancelled` / `error`, 오류 코드(null 가능)              |
-| `createdAt`                          |                                                                              |
+| 필드 (`ChatMessage`)                 | 설명                                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `sessionId`, `role`, `content` | `role`: `user` / `assistant` / `system`                                                                                      |
+| `kind`                               | `text` / `recommendation` / `compare` / `decision` / `handoff`                                                               |
+| `stage`                              | 메시지가 생긴 단계                                                                                                           |
+| `provider`, `model`                  | `gemini` / `ollama`, 모델 이름(사용자 메시지는 null)                                                                         |
+| `promptTokens`, `completionTokens`   | Ollama `prompt_eval_count`·`eval_count`, Gemini 사용량 정보(없으면 null)                                                     |
+| `ttftMs`, `latencyMs`, `loadMs`      | 첫 토큰까지·전체 시간, Ollama 모델 로딩 시간(`load_duration`, Gemini는 null)                                                 |
+| `tokensPerSec`                       | `eval_count ÷ eval_duration` (Gemini는 null)                                                                                 |
+| `options`                            | 보낸 옵션(`num_ctx`, `temperature` 등). 문맥 넘침(F5-4)으로 오래된 메시지를 빼고 보냈으면 뺀 개수 `droppedMessages`도 담는다 |
+| `finishReason`, `error`              | `stop` / `length` / `cancelled` / `error`, 오류 코드(null 가능)                                                              |
+| `createdAt`                          |                                                                                                                              |
 
 ### F5-6 답 잘림 안내
 
