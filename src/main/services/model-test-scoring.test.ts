@@ -124,11 +124,37 @@ describe('extractChoice', () => {
     expect(extractChoice(response, CHOICES)).toBe(expected);
   });
 
+  // 풀이를 길게 쓰는 모델(qwen3 등)은 "문자만 답하라"를 무시하고 LaTeX \boxed{}로 최종 답을 쓴다.
+  // 풀이에서 A~D를 모두 언급하므로 단독 대문자로는 답을 정할 수 없다.
+  it.each([
+    // qwen3:1.7b 실제 응답의 끝부분 형식(2026-12-07)
+    [
+      'Option C and D do not apply. B is too broad.\n\n---\n\n**Correct Answer:**  \n$\\boxed{\\text{A}}$',
+      0,
+    ],
+    [
+      'A is right, B and C are wrong, D is unrelated.\n\n**Final Answer:**  \n$\\boxed{\\text{A}}$',
+      0,
+    ],
+    ['A, C and D are weaker than B.\n\n$$\n\\boxed{B}\n$$', 1],
+    ['\\boxed{(d)}', 3],
+    ['\\boxed{c}', 2],
+    ['\\boxed{\\textbf{B. Paris}}', 1],
+    ['\\boxed{Paris}', 1],
+    ['First guess \\boxed{A}, but after checking: \\boxed{C}', 2],
+    ['<think>\\boxed{A}</think>The answer is C', 2],
+  ])('\\boxed{} 최종 답 %j → %i', (response, expected) => {
+    expect(extractChoice(response, CHOICES)).toBe(expected);
+  });
+
   it.each([
     'The answer is a city in Europe.',
     'A city in Europe.',
     'Either B or C',
     'The answer is E',
+    '\\boxed{E}',
+    '\\boxed{}',
+    'A or B? \\boxed{a city}',
     '',
   ])('답을 확정할 수 없으면 null: %j', (response) => {
     expect(extractChoice(response, CHOICES)).toBeNull();
@@ -138,6 +164,7 @@ describe('extractChoice', () => {
 describe('extractFinalAnswer', () => {
   it.each([
     ['The total is \\boxed{42}.', '42'],
+    ['The answer is $\\boxed{\\text{Paris}}$', 'Paris'],
     ['step 1...\n#### 1,000', '1,000'],
     ['So the answer is 7 apples.\nDone.', '7 apples.'],
     ['계산하면\n정답: 15', '15'],

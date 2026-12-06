@@ -107,6 +107,16 @@ function lastMatch(text: string, pattern: RegExp): RegExpExecArray | null {
   return last;
 }
 
+// LaTeX 최종 답 표기. \boxed{\text{A}}처럼 중괄호가 한 겹 더 있는 경우까지 받는다.
+const BOXED = /\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}/g;
+const LATEX_TEXT = /\\(?:text|textbf|mathrm|mathbf)\{([^{}]*)\}/g;
+
+// 마지막 \boxed{} 안의 값. \text{A} 같은 글꼴 명령은 벗긴다. 없으면 null
+function lastBoxed(text: string): string | null {
+  const inner = lastMatch(text, BOXED)?.[1];
+  return inner === undefined ? null : inner.replace(LATEX_TEXT, '$1').trim();
+}
+
 // 관사 "a"를 선택지 A로 읽지 않도록 소문자는 "(c)"처럼 괄호로 감싼 경우만 인정한다.
 const EXPLICIT_ANSWER =
   /(?:[Aa]nswer\s*(?:is|:)|ANSWER\s*(?:IS|:)|정답\s*(?:은|는|:))\s*:?\s*(?:\(([A-Za-z])\)|([A-Z])(?![A-Za-z]))/g;
@@ -138,6 +148,21 @@ export function extractChoice(
     const i = LETTERS.indexOf(letter.toUpperCase());
     return i !== -1 && i < choices.length ? i : null;
   };
+
+  // 0) "$\boxed{\text{A}}$", "\boxed{(d)}", "\boxed{Paris}"
+  // 풀이를 길게 쓰는 모델은 선택지 A~D를 모두 언급해 아래 3)으로는 답을 못 정한다.
+  // \boxed{}는 모델이 직접 밝힌 최종 답이므로 있으면 그것만 보고, 선택지로 읽을 수 없으면 null이다.
+  const boxed = lastBoxed(text);
+  if (boxed !== null) {
+    const byText = choices.findIndex(
+      (c) => normalizeText(c) === normalizeText(boxed),
+    );
+    if (byText !== -1) return byText;
+    // \boxed{} 안에서는 소문자 "c"도 선택지로 인정한다. 다만 "a city"의 관사는 글자 뒤가
+    // 공백이라 받지 않는다(글자 단독이거나 "B. Paris"처럼 .):가 붙어야 한다).
+    const letter = /^\(?([A-Za-z])\)?(?=$|[.):])/.exec(boxed)?.[1];
+    return letter === undefined ? null : inRange(letter);
+  }
 
   // 1) "The answer is B", "Answer: (c)", "정답은 B"
   const explicit = lastMatch(text, EXPLICIT_ANSWER);
@@ -180,7 +205,6 @@ function parseNumber(text: string): number | null {
 }
 
 const FINAL_ANSWER_PATTERNS = [
-  /\\boxed\{([^}]*)\}/g,
   /####\s*(.+)/g,
   /(?:answer\s*(?:is|:)|정답\s*(?:은|는|:))\s*:?\s*(.+)/gi,
 ];
@@ -192,6 +216,8 @@ const CODE_FENCE_LINE = /^```/;
 // 답을 코드 블록에 담는 모델이 있어 울타리 줄은 마지막 줄로 고르지 않는다.
 export function extractFinalAnswer(response: string): string | null {
   const text = stripReasoning(response);
+  const boxed = lastBoxed(text);
+  if (boxed) return boxed;
   for (const pattern of FINAL_ANSWER_PATTERNS) {
     const m = lastMatch(text, pattern);
     const value = m?.[1]?.split('\n')[0]?.trim();
