@@ -45,6 +45,16 @@ export type OllamaModelInfo = {
   quantization: string | null;
 };
 
+// /api/ps. 지금 메모리에 올라간 모델(F6-2)
+export type OllamaRunningModel = {
+  name: string;
+  sizeBytes: number | null;
+  // GPU 메모리에 올라간 부분. 나머지는 CPU(RAM)에서 돈다
+  sizeVramBytes: number | null;
+  // 이 시각에 자동으로 내려간다(ISO 문자열)
+  expiresAt: string | null;
+};
+
 export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
   onChunk: (text: string) => void;
 };
@@ -84,6 +94,7 @@ export type OllamaPullStreamRequest = {
 export type OllamaClient = {
   getVersion: () => Promise<string>;
   listModels: () => Promise<OllamaModelInfo[]>;
+  listRunning: () => Promise<OllamaRunningModel[]>;
   generate: (request: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
   // 토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT. 전체 생성 시간에는 제한이 없다.
   generateStream: (
@@ -350,6 +361,24 @@ export function createOllamaClient(
             sizeBytes: numberOrNull(m.size),
             digest: stringOrNull(m.digest),
             quantization: stringOrNull(details.quantization_level),
+          },
+        ];
+      });
+    },
+
+    async listRunning() {
+      const body = await requestJson('/api/ps');
+      if (!isRecord(body) || !Array.isArray(body.models)) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', '/api/ps 형식 다름');
+      }
+      return body.models.flatMap((m): OllamaRunningModel[] => {
+        if (!isRecord(m) || typeof m.name !== 'string') return [];
+        return [
+          {
+            name: m.name,
+            sizeBytes: numberOrNull(m.size),
+            sizeVramBytes: numberOrNull(m.size_vram),
+            expiresAt: stringOrNull(m.expires_at),
           },
         ];
       });

@@ -312,6 +312,54 @@ function streamResponse(
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 
+describe('createOllamaClient.listRunning', () => {
+  it('GET /api/ps의 모델을 읽고 형식이 다른 항목은 건너뛴다', async () => {
+    const urls: string[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url) => {
+        urls.push(url);
+        return jsonResponse({
+          models: [
+            {
+              name: 'qwen3:8b',
+              size: 6e9,
+              size_vram: 4.5e9,
+              expires_at: '2026-12-06T10:05:00Z',
+            },
+            { name: 'gemma4:e4b' },
+            { size: 1 },
+          ],
+        });
+      },
+    });
+
+    await expect(client.listRunning()).resolves.toEqual([
+      {
+        name: 'qwen3:8b',
+        sizeBytes: 6e9,
+        sizeVramBytes: 4.5e9,
+        expiresAt: '2026-12-06T10:05:00Z',
+      },
+      {
+        name: 'gemma4:e4b',
+        sizeBytes: null,
+        sizeVramBytes: null,
+        expiresAt: null,
+      },
+    ]);
+    expect(urls).toEqual(['http://ollama.test/api/ps']);
+  });
+
+  it('형식이 다르면 OLLAMA_UNAVAILABLE', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ nope: true }),
+    });
+
+    await expectOllamaError(client.listRunning(), 'OLLAMA_UNAVAILABLE');
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];
