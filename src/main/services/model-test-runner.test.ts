@@ -44,6 +44,7 @@ function answer(letter: string): OllamaGenerateResult {
 function setup(
   overrides: {
     generate?: Generate;
+    loadModel?: TestRunnerDeps['loadModel'];
     installed?: string[];
     custom?: CustomTestDeps;
     items?: TestItem[];
@@ -63,6 +64,7 @@ function setup(
       overrides.installed ?? ['qwen2.5:7b', 'llama3.1:latest'],
     getTestItems: async () => overrides.items ?? ITEMS,
     generate: overrides.generate ?? (async () => answer('B')),
+    loadModel: overrides.loadModel,
     custom: overrides.custom,
     localModelLock: overrides.localModelLock,
     store: {
@@ -486,6 +488,106 @@ const GradeInputSchema = z.object({
 function gradedItemIds(input: unknown): string[] {
   return GradeInputSchema.parse(input).items.map((i) => i.itemId);
 }
+
+describe('TestRunner 모델 예열', () => {
+  it('모델마다 문항보다 먼저 한 번씩 메모리에 올린다', async () => {
+    const order: string[] = [];
+    const { runner, saved } = setup({
+      loadModel: async (req) => {
+        order.push(`load:${req.model}`);
+      },
+      generate: async (req) => {
+        order.push(`gen:${req.model}`);
+        return answer('B');
+      },
+    });
+
+    const run = await runner.start({
+      modelTags: ['qwen2.5:7b', 'llama3.1'],
+      purpose: 'general',
+    });
+
+    await expect(run.finished).resolves.toBe('done');
+    expect(order).toEqual([
+      'load:qwen2.5:7b',
+      'gen:qwen2.5:7b',
+      'gen:qwen2.5:7b',
+      'load:llama3.1',
+      'gen:llama3.1',
+      'gen:llama3.1',
+    ]);
+    // 예열은 결과로 남기지 않는다
+    expect(saved).toHaveLength(4);
+  });
+
+  it('예열이 시간 초과여도 문항은 그대로 실행한다', async () => {
+    const { runner, saved } = setup({
+      loadModel: async () => {
+        throw new OllamaError('OLLAMA_TIMEOUT', '응답 없음');
+      },
+    });
+
+    const run = await runner.start({
+      modelTags: ['qwen2.5:7b'],
+      purpose: 'general',
+    });
+
+    await expect(run.finished).resolves.toBe('done');
+    expect(saved.map((r) => r.error)).toEqual([null, null]);
+  });
+
+  it('예열에서 Ollama 연결이 끊기면 실행 전체를 failed로 끝낸다', async () => {
+    let generated = 0;
+    const { runner, finished } = setup({
+      loadModel: async () => {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', '연결 실패');
+      },
+      generate: async () => {
+        generated += 1;
+        return answer('B');
+      },
+    });
+
+    const run = await runner.start({
+      modelTags: ['qwen2.5:7b'],
+      purpose: 'general',
+    });
+
+    await expect(run.finished).resolves.toBe('failed');
+    expect(generated).toBe(0);
+    expect(finished.map((f) => f.status)).toEqual(['failed']);
+  });
+
+  it('예열 중에 취소하면 문항을 실행하지 않고 cancelled로 끝낸다', async () => {
+    let loadSignal: AbortSignal | undefined;
+    let generated = 0;
+    const { runner, saved } = setup({
+      loadModel: (req) =>
+        new Promise((_resolve, reject) => {
+          loadSignal = req.signal;
+          req.signal?.addEventListener('abort', () =>
+            reject(req.signal?.reason),
+          );
+        }),
+      generate: async () => {
+        generated += 1;
+        return answer('B');
+      },
+    });
+
+    const run = await runner.start({
+      modelTags: ['qwen2.5:7b'],
+      purpose: 'general',
+    });
+    await flush();
+    expect(runner.cancel(run.runId)).toBe(true);
+
+    await expect(run.finished).resolves.toBe('cancelled');
+    expect(loadSignal?.aborted).toBe(true);
+    expect(generated).toBe(0);
+    expect(saved).toEqual([]);
+  });
+});
 
 describe('TestRunner 맞춤 테스트', () => {
   const SUMMARY = '회의록을 세 줄로 요약하고 싶다';

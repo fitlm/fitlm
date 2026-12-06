@@ -50,6 +50,7 @@ export function registerTestIpc(
         (await ollama.listModels()).map((m) => m.name),
       getTestItems,
       generate: ollama.generate,
+      loadModel: ollama.loadModel,
       store: repo,
       onProgress: broadcastProgress,
       localModelLock,
