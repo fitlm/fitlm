@@ -95,7 +95,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - `발표 전`: 시연 흐름에 꼭 필요하다. 화면(챗봇·추천 카드·진행률·A/B 비교 표)도 여기에 포함된다.
 - `여유 시`: 시연 흐름과 독립이라 다른 작업을 막지 않는다. 발표 전 작업이 끝나면 대시보드 게이지(F6-1·F6-2) → 모델 삭제(F4-5) → 리더보드 탭(F2-2·F2-3) 순으로 붙인다.
 - `발표 후`: 다른 기능이 의존하지 않아 빼도 흐름이 끊기지 않는다. 마이그레이션 `0004-extras`도 발표 후에 추가한다.
-- 기능 안에서도 일부는 발표 후로 미룬다: F1-6은 기본 테스트(문항 10개, 목적 1~2개)를 먼저 하고 맞춤 테스트는 그다음, 항목별 채점(`criteria`)과 F1-7 레이더 차트는 발표 후. 키가 없을 때의 추천 마법사 화면(5장)도 발표 후(규칙 대체 백엔드는 이미 있다).
+- 기능 안에서도 일부는 발표 후로 미룬다: F1-6은 기본 테스트(문항 10개, 목적 1~2개)를 먼저 하고 맞춤 테스트는 그다음, 항목별 채점(`criteria`)과 F1-7 레이더 차트는 발표 후. 키가 없을 때의 추천 마법사 화면(5장)도 발표 후(규칙 대체 백엔드는 이미 있다). F1-3의 "후보 넓히기"(Hugging Face에서 후보 추가)도 발표 후이고, 발표는 `models.json` 후보로 한다.
 - F1-11·F4-6·F5-6·F6-3·F6-4는 우선순위가 필수지만 발표 후로 표시했다. 팀 합의가 필요하다.
 
 | ID    | 세부 기능                                                   | 우선순위 | 발표(12/8) | IPC 채널                                                                           | 웹 버전 대응                             |
@@ -202,7 +202,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ```
 목적·언어·문맥 길이 + 내 PC 사양      … 챗봇 상담(F5-3)이 채우고, 키가 없으면 추천 마법사가 채운다
-  → [앱] F3-4로 실행 가능한 후보 추림 (models.json 안에서만)
+  → [앱] F3-4로 실행 가능한 후보 추림 (models.json + 챗봇·온라인이면 Hugging Face 후보, F1-3 "후보 넓히기")
   → [Gemini] 후보 중 추천 순위·이유          … 실패 시 규칙: LMArena 점수 순
   → [앱] 후보 2개 설치 (F4-4)
   → [앱] 추천 모델 로컬 테스트 (F1-6)        … 키가 있으면 맞춤 테스트, 없으면 기본 테스트
@@ -220,7 +220,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **보내는 정보** (이 목록 밖의 정보는 보내지 않는다)
   - 요청: `purpose`, `language`, `contextLength`
   - 내 PC 요약: `availableBytes`, `memoryType`, `ramBytes`, GPU 이름, `os`. CPU 모델명·사용자 경로·기기 식별자는 보내지 않는다
-  - 후보: `modelId`, 모델 이름, `paramsB`, 양자화, `requiredBytes`, `usagePct`, 판정(`ok`/`tight`), LMArena 점수(있을 때)
+  - 후보: `modelId`, 모델 이름, `paramsB`, 양자화, `requiredBytes`, `usagePct`, 판정(`ok`/`tight`), LMArena 점수(있을 때). Hugging Face에서 넓힌 후보(F1-3)도 같은 항목만 보낸다
   - F1-8에서만 테스트 요약: 모델별 `correct`·`total`·`accuracyPct`·`avgScore`·`avgLatencyMs`·`avgTokensPerSec`. 문항 원문과 모델 응답 원문은 보내지 않는다
   - **상담 대화(F5-2·F5-3)**: 상담 단계에서 사용자가 쓴 메시지와 Gemini의 답 전체. 사용자가 상담 창에 직접 쓴 내용이므로 그대로 보낸다
   - **맞춤 테스트(F1-6, `mode: custom`)**: 출제 때는 상담에서 만든 문제 요약(`problemSummary`), 채점 때는 Gemini가 낸 문항과 그 문항에 대한 로컬 모델의 응답 원문
@@ -248,17 +248,33 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ### F1-3 Gemini 후보 추천 (규칙 기반 대체)
 
-- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
+- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자), `expandCandidates`(선택, 기본 false. true면 아래 "후보 넓히기"를 한다. F5-3이 true로 부른다). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
 - **저장된 프로필이 없을 때**: `hardware`를 생략했는데 F3-1이 저장한 프로필이 없으면 `VALIDATION_ERROR`("hardware를 함께 보내야 합니다"). 수동 보정(F3-3)이 있으면 `availableBytes`는 보정 값을 쓴다.
 - **처리 순서**
-  1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞고 `maxContext`가 요청 `contextLength` 이상인 모델만 남긴다. Gemini가 기준 데이터 밖의 모델을 고르지 못하게 하기 위해서다(Ollama 태그·메모리 판정이 없는 모델 차단).
+  1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞고 `maxContext`가 요청 `contextLength` 이상인 모델만 남긴다. `expandCandidates`이면 아래 "후보 넓히기"로 받은 Hugging Face 후보를 같은 조건으로 더한다. Gemini는 앱이 판정한 후보 밖의 모델을 고르지 못한다(Ollama 태그·메모리 판정이 없는 모델 차단).
   2. [앱] 모델별로 양자화마다 F3-4 판정을 돌리고, `ok`·`tight` 중 파일이 가장 큰(품질이 가장 높은) 양자화 하나를 고른다. `ok`가 있으면 `ok`를 우선한다. `no`뿐인 모델은 뺀다.
   3. [Gemini] 남은 후보 전체와 내 PC 요약을 보내 `limit`개 이하의 추천 순위와 후보별 이유, 전체 요약을 받는다.
   4. [대체] Gemini를 쓰지 못하면 규칙으로 정렬해 `limit`개를 고른다.
 - **대체 규칙**: `ok`가 `tight`보다 먼저, 같은 판정 안에서는 최신 LMArena 스냅샷 점수(F2, `modelId`로 매칭) 높은 순, 점수가 없는 모델은 그 뒤에 `paramsB` 큰 순. `score`는 LMArena 점수(없으면 null)다.
 - **기록**: 요청·후보·`source`·`fallbackReason`·Gemini 요약을 `user.db`의 `recommendations`·`recommendation_candidates`에 저장하고 `recommendationId`를 돌려준다.
-- **출력**: `RecommendationResponse` — `recommendationId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `summary`(Gemini 요약, 규칙이면 null), `candidates[]`(`modelId`, `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`, `reason`(Gemini가 준 이유, 규칙이면 null))
+- **출력**: `RecommendationResponse` — `recommendationId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `summary`(Gemini 요약, 규칙이면 null), `candidates[]`(`modelId`, `origin`(`catalog`: `models.json` / `hf`: 후보 넓히기), `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`, `reason`(Gemini가 준 이유, 규칙이면 null))
 - **후보 0개**: Gemini를 부르지 않고 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
+
+**후보 넓히기 (Hugging Face, 발표 후 구현)** (2026-12-03 결정)
+
+`models.json`(20~30개)은 오프라인·키 없음일 때의 대체 목록으로 두고, 챗봇에서 문제를 넘겨 추천을 받을 때(F5-3)는 Hugging Face에서 후보를 더 받아 Gemini가 고를 폭을 넓힌다. 상담이 이미 Gemini(온라인)를 쓰므로 네트워크를 전제한다.
+
+- **언제**: `expandCandidates: true`이고 Gemini 키가 있을 때만. 키가 없으면(`NO_KEY`) 넓히지 않고 `models.json`만 쓴다. 추천 마법사(키 없음)는 넓히지 않는다.
+- **찾기**: Hugging Face Hub 모델 검색 API로 텍스트 생성용 GGUF 저장소를 다운로드 수 순으로 찾아 최대 20개를 본다. 검색어는 `purpose`·`language`로 앱이 정한 규칙으로 만든다(Gemini가 검색 키워드를 줄지는 13장 미결). 정확한 검색 파라미터는 구현 때 확인한다.
+- **걸러내기**: 승인이 필요한(gated) 저장소, 비공개 저장소, 라이선스가 없는 저장소, `models.json`에 이미 있는 모델(`hfRepoId` 또는 GGUF 저장소가 같음)은 뺀다.
+- **판정 값 채우기**: `npm run seed:models`와 같은 방법을 앱 안에서 쓴다([`docs/db-schema.md`](db-schema.md) 5.5). GGUF 파일 목록에서 양자화별 파일 크기(분할 파일은 합침)를, GGUF 저장소의 원본 모델(`cardData.base_model`)의 `config.json`에서 레이어 수·KV 헤드 수·헤드 차원·최대 문맥 길이를, 모델 정보에서 파라미터 수·라이선스·언어를 읽는다. **하나라도 없으면 그 후보는 뺀다**(판정을 할 수 없으면 추천하지 않는다).
+- **Ollama 태그**: `hf.co/{GGUF 저장소}:{양자화}`. Ollama가 Hugging Face의 GGUF를 바로 받는 형식이라 F4-4 설치를 그대로 쓴다(동작 검증은 13장 미결).
+- **후보 id**: `hf:{GGUF 저장소 id}`(예: `hf:bartowski/Qwen3-8B-GGUF`), `origin: 'hf'`. 기준 데이터 slug와 겹치지 않게 접두사를 붙인다. LMArena 매칭 이름이 없어 `score`는 null이다.
+- **이후는 같다**: 받은 후보도 2단계 F3-4 판정을 거쳐 `models.json` 후보와 합친 뒤 Gemini에 보낸다. Gemini를 못 쓰면 합친 목록으로 대체 규칙을 쓴다(점수가 없는 HF 후보는 `paramsB` 순으로 뒤에 온다).
+- **시간 제한**: 넓히기 전체 15초. 넘거나 Hugging Face 요청이 실패하면(요청 한도 포함) 그때까지 받은 후보만, 없으면 `models.json`만으로 계속한다. 오류가 아니다.
+- **캐시**: `userData/cache/hf-candidates/`에 파일로 둔다. 검색 결과는 1일, 저장소별 판정 값은 7일 보관하고 그 안에는 다시 받지 않는다. 같은 문제로 다시 추천받으면 빠르게 쓴다.
+- **보내는 정보**: Hugging Face에는 검색어와 저장소 id만 보낸다. PC 사양·상담 내용·문제 요약은 보내지 않는다.
+- **기록**: 넓힌 후보도 `recommendation_candidates`에 그대로 저장한다(`model_id`에 `hf:` id). DB 변경은 없다.
 
 ### F1-4 추천 이유
 
@@ -526,7 +542,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 ### F5-3 상담 내용으로 추천 받기·비교
 
-- `chat:recommend`: `{ sessionId, limit?, hardware? }`. `hardware`를 생략하면 저장된 PC 사양(F3-1)을 쓰고, 둘 다 없으면 `VALIDATION_ERROR`(`recommend:create`와 같다). `intake.ready`가 아니거나 `consult`·`compare` 단계가 아니면 `CHAT_STAGE_INVALID`. 세션 `intake`의 `purpose`·`language`·`contextLength`와 `problemSummary`로 F1-3을 부르고, `recommendationId`를 세션에 저장한 뒤 단계를 `compare`로 바꾼다. 응답은 F1-3의 `RecommendationResponse`이며, 같은 내용을 추천 카드 메시지(`kind: recommendation`)로 대화에 남긴다. 다시 부르면 새 추천으로 바꾼다.
+- `chat:recommend`: `{ sessionId, limit?, hardware? }`. `hardware`를 생략하면 저장된 PC 사양(F3-1)을 쓰고, 둘 다 없으면 `VALIDATION_ERROR`(`recommend:create`와 같다). `intake.ready`가 아니거나 `consult`·`compare` 단계가 아니면 `CHAT_STAGE_INVALID`. 세션 `intake`의 `purpose`·`language`·`contextLength`와 `problemSummary`로 F1-3을 `expandCandidates: true`로 부르고(온라인이면 Hugging Face 후보까지 넓힌다), `recommendationId`를 세션에 저장한 뒤 단계를 `compare`로 바꾼다. 응답은 F1-3의 `RecommendationResponse`이며, 같은 내용을 추천 카드 메시지(`kind: recommendation`)로 대화에 남긴다. 다시 부르면 새 추천으로 바꾼다.
 - `chat:startCompare`: `{ sessionId, ollamaTags }`(이번 추천 후보 중 1~2개, 기본은 화면에서 1·2순위). 후보 밖이면 `VALIDATION_ERROR`. 처리 순서:
   1. 설치되지 않은 모델들의 파일 크기 합으로 디스크 여유 공간을 확인한다. 부족하면 `DISK_SPACE_INSUFFICIENT`로 아무것도 시작하지 않는다.
   2. 없는 모델을 순서대로 받는다(F4-4, `sessionId` 포함).
@@ -634,71 +650,71 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 - Main은 들어온 값을 런타임 검증(예: zod)하고, 실패하면 `VALIDATION_ERROR`.
 - 용량 필드는 정수 바이트(`*Bytes`), 메모리 대역폭은 정수 바이트/초(`bandwidthBytesPerSec`, 십진 `GB/s × 10⁹`)로 주고받으며, 화면 표시와 수동 입력 변환은 용량 `GiB(1024³)`·대역폭 `GB/s(10⁹)` 기준으로 렌더러에서 처리한다.
 
-| 채널                        | 방식   | 요청                                                                         | 응답 `data`                                                                      |
-| --------------------------- | ------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `hardware:detect`           | invoke | `{ force?: boolean }`                                                        | HardwareProfile                                                                  |
-| `hardware:saveOverride`     | invoke | `{ gpuId?, availableBytes? }` 또는 `null`(해제)                              | HardwareProfile                                                                  |
-| `gpus:list`                 | invoke | `{ q?: string }`                                                             | `{ items: GpuInfo[] }`                                                           |
-| `compat:estimate`           | invoke | `{ modelId, quantizations, contextLengths, hardware? }`                      | CompatibilityResponse                                                            |
-| `models:list`               | invoke | `{ purpose?, language? }`                                                    | `{ items: ModelSummary[] }`                                                      |
-| `models:get`                | invoke | `{ modelId }`                                                                | ModelDetail                                                                      |
-| `recommend:create`          | invoke | `{ purpose, language?, contextLength?, limit?, hardware?, problemSummary? }` | RecommendationResponse                                                           |
-| `recommend:explain`         | invoke | `{ recommendationId }`                                                       | ExplanationResponse                                                              |
-| `recommend:explain:chunk`   | event  | —                                                                            | `{ recommendationId, text }`                                                     |
-| `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                                       | `null`                                                                           |
-| `recommend:decide`          | invoke | `{ recommendationId, runId, sessionId? }`                                    | DecisionResponse                                                                 |
-| `gemini:status`             | invoke | —                                                                            | `{ configured, encryptionAvailable }`                                            |
-| `gemini:setKey`             | invoke | `{ apiKey }`                                                                 | `null`                                                                           |
-| `gemini:clearKey`           | invoke | —                                                                            | `null`                                                                           |
-| `settings:get`              | invoke | `{ key }`                                                                    | `{ key, value }` (없으면 `value: null`)                                          |
-| `settings:set`              | invoke | `{ key, value }` (`value: null`이면 기본값으로 되돌림)                       | `null`                                                                           |
-| `ollama:status`             | invoke | —                                                                            | `{ installed, running, version? }`                                               |
-| `ollama:openDownload`       | invoke | —                                                                            | `null`                                                                           |
-| `test:run`                  | invoke | `{ modelTags, purpose, itemCount?, mode?, sessionId?, testSetId? }`          | `{ runId, mode }`                                                                |
-| `test:run:progress`         | event  | —                                                                            | `{ runId, ollamaTag, done, total }`                                              |
-| `test:run:cancel`           | invoke | `{ runId }`                                                                  | `null`                                                                           |
-| `test:getResult`            | invoke | `{ runId }`                                                                  | TestRunResult                                                                    |
-| `test:listRuns`             | invoke | —                                                                            | `{ items: TestRunResult[] }`                                                     |
-| `leaderboard:fetch`         | invoke | —                                                                            | `Snapshot` 또는 `{ created: false }`                                             |
-| `leaderboard:listSnapshots` | invoke | —                                                                            | `{ items: Snapshot[] }`                                                          |
-| `leaderboard:diff`          | invoke | `{ from?, to? }`                                                             | LeaderboardDiffResponse                                                          |
-| `installed:scan`            | invoke | —                                                                            | `{ items: InstalledModel[] }`                                                    |
-| `installed:list`            | invoke | —                                                                            | `{ items: InstalledModel[] }`                                                    |
-| `installed:selectFile`      | invoke | —                                                                            | `{ filePath }` 또는 `null`(취소)                                                 |
-| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                          | InstalledModel                                                                   |
-| `installed:checkUpdate`     | invoke | `{ installedId }`                                                            | UpdateCheckResponse                                                              |
-| `installed:pull`            | invoke | `{ ollamaTag, sessionId? }`                                                  | `{ jobId }`                                                                      |
-| `installed:pull:progress`   | event  | —                                                                            | `{ jobId, ollamaTag, completedBytes?, totalBytes?, status }`                     |
-| `installed:pull:cancel`     | invoke | `{ jobId }`                                                                  | `null`                                                                           |
-| `installed:remove`          | invoke | `{ ollamaTag, sessionId? }`                                                  | `{ ollamaTag, freedBytes }`                                                      |
-| `compare:send`              | invoke | `{ modelTags, prompt, system?, sessionId? }`                                 | `{ compareId }`                                                                  |
-| `compare:send:chunk`        | event  | —                                                                            | `{ compareId, ollamaTag, text, done, stats? }`                                   |
-| `compare:send:cancel`       | invoke | `{ compareId }`                                                              | `null`                                                                           |
-| `chat:createSession`        | invoke | `{ ollamaTag? }`                                                             | ChatSessionDetail                                                                |
-| `chat:listSessions`         | invoke | —                                                                            | `{ items: ChatSessionSummary[] }`                                                |
-| `chat:getSession`           | invoke | `{ sessionId }`                                                              | ChatSessionDetail                                                                |
-| `chat:deleteSession`        | invoke | `{ sessionId }`                                                              | `null`                                                                           |
-| `chat:send`                 | invoke | `{ sessionId, text }`                                                        | `{ userMessageId, assistantMessageId }`                                          |
-| `chat:send:chunk`           | event  | —                                                                            | `{ sessionId, messageId, text, done, message? }` (`done`이면 저장된 ChatMessage) |
-| `chat:send:cancel`          | invoke | `{ sessionId }`                                                              | `null`                                                                           |
-| `chat:recommend`            | invoke | `{ sessionId, limit?, hardware? }`                                           | RecommendationResponse                                                           |
-| `chat:startCompare`         | invoke | `{ sessionId, ollamaTags }`                                                  | `{ jobId }`                                                                      |
-| `chat:compare:progress`     | event  | —                                                                            | `{ sessionId, jobId, step, runId? }`                                             |
-| `chat:startCompare:cancel`  | invoke | `{ jobId }`                                                                  | `null`                                                                           |
-| `chat:startSolve`           | invoke | `{ sessionId, ollamaTag }`                                                   | ChatSessionDetail                                                                |
-| `ollama:unload`             | invoke | `{ ollamaTag }`                                                              | `null`                                                                           |
-| `dashboard:start`           | invoke | `{ intervalMs? }`                                                            | `{ samples: ResourceSample[] }`                                                  |
-| `dashboard:metrics`         | event  | —                                                                            | ResourceSample                                                                   |
-| `dashboard:stop`            | invoke | —                                                                            | `null`                                                                           |
-| `dashboard:usage`           | invoke | `{ range }`                                                                  | UsageResponse                                                                    |
-| `models:getCard`            | invoke | `{ modelId }`                                                                | ModelCard                                                                        |
-| `testSets:save`             | invoke | `{ runId, name }`                                                            | TestSet                                                                          |
-| `testSets:list`             | invoke | —                                                                            | `{ items: TestSet[] }`                                                           |
-| `testSets:delete`           | invoke | `{ testSetId }`                                                              | `null`                                                                           |
-| `testSets:suggest`          | invoke | —                                                                            | `{ items: TestSetSuggestion[] }`                                                 |
-| `modelSettings:get`         | invoke | `{ ollamaTag }`                                                              | ModelSettings                                                                    |
-| `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                    | ModelSettings                                                                    |
-| `ollama:logs`               | invoke | `{ fromOffset? }`                                                            | `{ source, path, text, nextOffset }`                                             |
+| 채널                        | 방식   | 요청                                                                                            | 응답 `data`                                                                      |
+| --------------------------- | ------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `hardware:detect`           | invoke | `{ force?: boolean }`                                                                           | HardwareProfile                                                                  |
+| `hardware:saveOverride`     | invoke | `{ gpuId?, availableBytes? }` 또는 `null`(해제)                                                 | HardwareProfile                                                                  |
+| `gpus:list`                 | invoke | `{ q?: string }`                                                                                | `{ items: GpuInfo[] }`                                                           |
+| `compat:estimate`           | invoke | `{ modelId, quantizations, contextLengths, hardware? }`                                         | CompatibilityResponse                                                            |
+| `models:list`               | invoke | `{ purpose?, language? }`                                                                       | `{ items: ModelSummary[] }`                                                      |
+| `models:get`                | invoke | `{ modelId }`                                                                                   | ModelDetail                                                                      |
+| `recommend:create`          | invoke | `{ purpose, language?, contextLength?, limit?, hardware?, problemSummary?, expandCandidates? }` | RecommendationResponse                                                           |
+| `recommend:explain`         | invoke | `{ recommendationId }`                                                                          | ExplanationResponse                                                              |
+| `recommend:explain:chunk`   | event  | —                                                                                               | `{ recommendationId, text }`                                                     |
+| `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                                                          | `null`                                                                           |
+| `recommend:decide`          | invoke | `{ recommendationId, runId, sessionId? }`                                                       | DecisionResponse                                                                 |
+| `gemini:status`             | invoke | —                                                                                               | `{ configured, encryptionAvailable }`                                            |
+| `gemini:setKey`             | invoke | `{ apiKey }`                                                                                    | `null`                                                                           |
+| `gemini:clearKey`           | invoke | —                                                                                               | `null`                                                                           |
+| `settings:get`              | invoke | `{ key }`                                                                                       | `{ key, value }` (없으면 `value: null`)                                          |
+| `settings:set`              | invoke | `{ key, value }` (`value: null`이면 기본값으로 되돌림)                                          | `null`                                                                           |
+| `ollama:status`             | invoke | —                                                                                               | `{ installed, running, version? }`                                               |
+| `ollama:openDownload`       | invoke | —                                                                                               | `null`                                                                           |
+| `test:run`                  | invoke | `{ modelTags, purpose, itemCount?, mode?, sessionId?, testSetId? }`                             | `{ runId, mode }`                                                                |
+| `test:run:progress`         | event  | —                                                                                               | `{ runId, ollamaTag, done, total }`                                              |
+| `test:run:cancel`           | invoke | `{ runId }`                                                                                     | `null`                                                                           |
+| `test:getResult`            | invoke | `{ runId }`                                                                                     | TestRunResult                                                                    |
+| `test:listRuns`             | invoke | —                                                                                               | `{ items: TestRunResult[] }`                                                     |
+| `leaderboard:fetch`         | invoke | —                                                                                               | `Snapshot` 또는 `{ created: false }`                                             |
+| `leaderboard:listSnapshots` | invoke | —                                                                                               | `{ items: Snapshot[] }`                                                          |
+| `leaderboard:diff`          | invoke | `{ from?, to? }`                                                                                | LeaderboardDiffResponse                                                          |
+| `installed:scan`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
+| `installed:list`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
+| `installed:selectFile`      | invoke | —                                                                                               | `{ filePath }` 또는 `null`(취소)                                                 |
+| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                                             | InstalledModel                                                                   |
+| `installed:checkUpdate`     | invoke | `{ installedId }`                                                                               | UpdateCheckResponse                                                              |
+| `installed:pull`            | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ jobId }`                                                                      |
+| `installed:pull:progress`   | event  | —                                                                                               | `{ jobId, ollamaTag, completedBytes?, totalBytes?, status }`                     |
+| `installed:pull:cancel`     | invoke | `{ jobId }`                                                                                     | `null`                                                                           |
+| `installed:remove`          | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ ollamaTag, freedBytes }`                                                      |
+| `compare:send`              | invoke | `{ modelTags, prompt, system?, sessionId? }`                                                    | `{ compareId }`                                                                  |
+| `compare:send:chunk`        | event  | —                                                                                               | `{ compareId, ollamaTag, text, done, stats? }`                                   |
+| `compare:send:cancel`       | invoke | `{ compareId }`                                                                                 | `null`                                                                           |
+| `chat:createSession`        | invoke | `{ ollamaTag? }`                                                                                | ChatSessionDetail                                                                |
+| `chat:listSessions`         | invoke | —                                                                                               | `{ items: ChatSessionSummary[] }`                                                |
+| `chat:getSession`           | invoke | `{ sessionId }`                                                                                 | ChatSessionDetail                                                                |
+| `chat:deleteSession`        | invoke | `{ sessionId }`                                                                                 | `null`                                                                           |
+| `chat:send`                 | invoke | `{ sessionId, text }`                                                                           | `{ userMessageId, assistantMessageId }`                                          |
+| `chat:send:chunk`           | event  | —                                                                                               | `{ sessionId, messageId, text, done, message? }` (`done`이면 저장된 ChatMessage) |
+| `chat:send:cancel`          | invoke | `{ sessionId }`                                                                                 | `null`                                                                           |
+| `chat:recommend`            | invoke | `{ sessionId, limit?, hardware? }`                                                              | RecommendationResponse                                                           |
+| `chat:startCompare`         | invoke | `{ sessionId, ollamaTags }`                                                                     | `{ jobId }`                                                                      |
+| `chat:compare:progress`     | event  | —                                                                                               | `{ sessionId, jobId, step, runId? }`                                             |
+| `chat:startCompare:cancel`  | invoke | `{ jobId }`                                                                                     | `null`                                                                           |
+| `chat:startSolve`           | invoke | `{ sessionId, ollamaTag }`                                                                      | ChatSessionDetail                                                                |
+| `ollama:unload`             | invoke | `{ ollamaTag }`                                                                                 | `null`                                                                           |
+| `dashboard:start`           | invoke | `{ intervalMs? }`                                                                               | `{ samples: ResourceSample[] }`                                                  |
+| `dashboard:metrics`         | event  | —                                                                                               | ResourceSample                                                                   |
+| `dashboard:stop`            | invoke | —                                                                                               | `null`                                                                           |
+| `dashboard:usage`           | invoke | `{ range }`                                                                                     | UsageResponse                                                                    |
+| `models:getCard`            | invoke | `{ modelId }`                                                                                   | ModelCard                                                                        |
+| `testSets:save`             | invoke | `{ runId, name }`                                                                               | TestSet                                                                          |
+| `testSets:list`             | invoke | —                                                                                               | `{ items: TestSet[] }`                                                           |
+| `testSets:delete`           | invoke | `{ testSetId }`                                                                                 | `null`                                                                           |
+| `testSets:suggest`          | invoke | —                                                                                               | `{ items: TestSetSuggestion[] }`                                                 |
+| `modelSettings:get`         | invoke | `{ ollamaTag }`                                                                                 | ModelSettings                                                                    |
+| `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                                       | ModelSettings                                                                    |
+| `ollama:logs`               | invoke | `{ fromOffset? }`                                                                               | `{ source, path, text, nextOffset }`                                             |
 
 **설정 채널** (`settings:get`·`settings:set`)
 
@@ -761,7 +777,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | test_results              | `finishReason`                                                                                                                                   | 추가      | 테스트 응답 잘림 표시·통계(F5-6, F6-3)         |
 | model_settings            | `ollamaTag`(PK), `numCtx`, `numPredict`, `temperature`, `numGpu`, `keepAlive`, `updatedAt`                                                       | 신규      | 모델 실행 설정(F4-6)                           |
 
-대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(마이그레이션 `0004-extras`)이다.
+대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. F1-3 후보 넓히기로 받은 Hugging Face 모델 정보도 테이블 없이 `userData/cache/hf-candidates/` 파일 캐시에 두고, 추천 후보로 저장할 때는 `recommendation_candidates.model_id`에 `hf:{저장소}` id를 쓴다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(마이그레이션 `0004-extras`)이다.
 
 **에러 코드** (`IpcResult.code`)
 
@@ -797,20 +813,20 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 
 ## 12. 비기능 요구사항
 
-| 항목          | 요구사항                                                                                                                                                                                                                                                                                           |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 보안          | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 렌더러는 `window.fitlm` 외에 Node API를 쓰지 않는다. 외부 URL은 `shell.openExternal`로만 연다. 모델 카드 README(F1-11)는 원본 HTML·스크립트를 지운 뒤 표시하고 이미지는 Hugging Face 도메인만 허용한다                        |
-| 개발 도구     | 현재 `main.ts`는 DevTools를 항상 연다. 패키징 빌드(`app.isPackaged`)에서는 열지 않도록 바꾼다                                                                                                                                                                                                      |
-| 오프라인      | F1-1~F1-8, F3, F5-4·F5-5, F6 전체는 네트워크 없이 동작한다(기본 테스트 문항도 번들). F1-3·F1-8은 오프라인이면 Gemini 대신 규칙으로, F1-6은 기본 테스트로 대체한다. 상담(F5-2)은 오프라인이면 쓸 수 없고 추천 마법사로 안내한다. 네트워크가 꼭 필요한 기능은 F1-9 키 확인, F2-1, F4-3, F4-4, F5-2다 |
-| 개인정보      | Gemini에는 5장 "보내는 정보" 목록만 보낸다. 상담 단계 대화는 Gemini로 가고, 해결 단계 대화는 내 PC 밖으로 나가지 않는다. 각 단계 입력창 위에 이를 표시한다. 키 저장을 동의로 보고, 설정 화면에 보내는 정보를 표시한다. 키를 지우면 즉시 보내지 않는다                                              |
-| 비밀 값       | Gemini 키는 앱·저장소에 넣지 않는다. 사용자 키는 `safeStorage`로 암호화해 보관하고 렌더러·로그로 내보내지 않는다                                                                                                                                                                                   |
-| 응답성        | 네트워크·Ollama 호출은 모두 비동기로 처리해 Main 프로세스를 막지 않는다. 긴 작업(사양 감지, 테스트, 모델 받기)은 진행률을 보여 준다                                                                                                                                                                |
-| 동시 실행     | 로컬 모델 생성은 앱 전체에서 한 번에 하나만 한다(테스트 F1-6, 플레이그라운드 F1-10, 해결 대화 F5-4가 같은 잠금을 쓰고, 겹치면 `LOCAL_MODEL_BUSY`). 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이므로 모델은 순서대로 실행한다. 모델 받기(F4-4)도 순서대로 한다                        |
-| 자원 모니터링 | 대시보드 수집(F6-1)이 테스트 속도 측정에 영향을 주지 않도록, 테스트 중에는 `processes()` 수집을 건너뛴다                                                                                                                                                                                           |
-| SQLite        | Node 내장 `node:sqlite`를 사용한다                                                                                                                                                                                                                                                                 |
-| 크로스 플랫폼 | `nvidia-smi`는 NVIDIA에서만 동작한다. AMD·Intel·Apple Silicon은 `systeminformation` 값만 쓰고, 3개 OS에서 각각 감지 결과를 확인한다                                                                                                                                                                |
-| 로그          | Main 프로세스 오류는 `userData/logs`에 파일로 남긴다                                                                                                                                                                                                                                               |
-| 배포          | Electron Forge `make`로 Windows(Squirrel), macOS(ZIP), Linux(deb, rpm)를 만든다                                                                                                                                                                                                                    |
+| 항목          | 요구사항                                                                                                                                                                                                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 보안          | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. 렌더러는 `window.fitlm` 외에 Node API를 쓰지 않는다. 외부 URL은 `shell.openExternal`로만 연다. 모델 카드 README(F1-11)는 원본 HTML·스크립트를 지운 뒤 표시하고 이미지는 Hugging Face 도메인만 허용한다                                                                                  |
+| 개발 도구     | 현재 `main.ts`는 DevTools를 항상 연다. 패키징 빌드(`app.isPackaged`)에서는 열지 않도록 바꾼다                                                                                                                                                                                                                                                                |
+| 오프라인      | F1-1~F1-8, F3, F5-4·F5-5, F6 전체는 네트워크 없이 동작한다(기본 테스트 문항도 번들). F1-3·F1-8은 오프라인이면 Gemini 대신 규칙으로(F1-3은 Hugging Face로 후보를 넓히지 않고 `models.json`만), F1-6은 기본 테스트로 대체한다. 상담(F5-2)은 오프라인이면 쓸 수 없고 추천 마법사로 안내한다. 네트워크가 꼭 필요한 기능은 F1-9 키 확인, F2-1, F4-3, F4-4, F5-2다 |
+| 개인정보      | Gemini에는 5장 "보내는 정보" 목록만 보낸다. 상담 단계 대화는 Gemini로 가고, 해결 단계 대화는 내 PC 밖으로 나가지 않는다. 각 단계 입력창 위에 이를 표시한다. 키 저장을 동의로 보고, 설정 화면에 보내는 정보를 표시한다. 키를 지우면 즉시 보내지 않는다. Hugging Face 후보 넓히기(F1-3)에는 검색어와 저장소 id만 보낸다                                        |
+| 비밀 값       | Gemini 키는 앱·저장소에 넣지 않는다. 사용자 키는 `safeStorage`로 암호화해 보관하고 렌더러·로그로 내보내지 않는다                                                                                                                                                                                                                                             |
+| 응답성        | 네트워크·Ollama 호출은 모두 비동기로 처리해 Main 프로세스를 막지 않는다. 긴 작업(사양 감지, 테스트, 모델 받기)은 진행률을 보여 준다                                                                                                                                                                                                                          |
+| 동시 실행     | 로컬 모델 생성은 앱 전체에서 한 번에 하나만 한다(테스트 F1-6, 플레이그라운드 F1-10, 해결 대화 F5-4가 같은 잠금을 쓰고, 겹치면 `LOCAL_MODEL_BUSY`). 두 모델을 동시에 올리면 메모리가 부족하고 속도 측정도 섞이므로 모델은 순서대로 실행한다. 모델 받기(F4-4)도 순서대로 한다                                                                                  |
+| 자원 모니터링 | 대시보드 수집(F6-1)이 테스트 속도 측정에 영향을 주지 않도록, 테스트 중에는 `processes()` 수집을 건너뛴다                                                                                                                                                                                                                                                     |
+| SQLite        | Node 내장 `node:sqlite`를 사용한다                                                                                                                                                                                                                                                                                                                           |
+| 크로스 플랫폼 | `nvidia-smi`는 NVIDIA에서만 동작한다. AMD·Intel·Apple Silicon은 `systeminformation` 값만 쓰고, 3개 OS에서 각각 감지 결과를 확인한다                                                                                                                                                                                                                          |
+| 로그          | Main 프로세스 오류는 `userData/logs`에 파일로 남긴다                                                                                                                                                                                                                                                                                                         |
+| 배포          | Electron Forge `make`로 Windows(Squirrel), macOS(ZIP), Linux(deb, rpm)를 만든다                                                                                                                                                                                                                                                                              |
 
 ## 13. 미결 사항
 
@@ -834,5 +850,10 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] Linux에서 `journalctl` 권한이 없는 경우가 얼마나 흔한지 확인(F6-4)
 - [x] `docs/db-schema.md`에 2차 추가분 DDL과 마이그레이션 `0004-extras` 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
+- [x] 추천 후보 범위 → `models.json`은 20~30개를 넣어 오프라인·키 없음 대체용으로 두고, 챗봇에서 추천받을 때는 Hugging Face에서 후보를 넓혀 Gemini에게 준다(F1-3 "후보 넓히기", 발표 후 구현, 2026-12-03 결정)
+- [ ] `models.json`에 넣을 모델 20~30개 선정(목적·언어·크기별). 발표 전에 필요
+- [ ] 후보 넓히기 검색어: 앱 규칙(`purpose`·`language` → 검색어)만 쓸지, 상담(F5-2) 응답에 Gemini가 검색 키워드를 함께 주게 할지
+- [ ] `ollama pull hf.co/{저장소}:{양자화}` 동작 검증(양자화 이름 표기, 분할 GGUF, 채팅 템플릿)
+- [ ] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)·설치 목록(F4-1 매칭)에서 어떻게 다룰지
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
