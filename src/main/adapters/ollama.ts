@@ -3,6 +3,9 @@ import path from 'node:path';
 
 export const OLLAMA_BASE_URL = 'http://localhost:11434';
 export const OLLAMA_TIMEOUT_MS = 30_000;
+// 모델을 메모리에 올리는 동안은 첫 응답이 오지 않는다. Windows에서 CUDA를 처음 쓰면 1.7B 모델도
+// 30초를 넘겼고(2026-12-06 실측 32초), 큰 모델을 느린 디스크에서 읽으면 더 걸리므로 따로 넉넉히 잡는다.
+export const OLLAMA_LOAD_TIMEOUT_MS = 180_000;
 export const OLLAMA_DOWNLOAD_URL = 'https://ollama.com/download';
 
 export type OllamaErrorCode = 'OLLAMA_UNAVAILABLE' | 'OLLAMA_TIMEOUT';
@@ -22,12 +25,19 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 export type OllamaClientOptions = {
   baseUrl?: string;
   timeoutMs?: number;
+  // 첫 응답(모델 로딩 포함)까지 기다리는 시간. 기본값은 OLLAMA_LOAD_TIMEOUT_MS
+  loadTimeoutMs?: number;
   fetch?: FetchFn;
 };
 
 export type OllamaGenerateRequest = {
   model: string;
   prompt: string;
+  signal?: AbortSignal;
+};
+
+export type OllamaLoadRequest = {
+  model: string;
   signal?: AbortSignal;
 };
 
@@ -97,8 +107,12 @@ export type OllamaClient = {
   listRunning: () => Promise<OllamaRunningModel[]>;
   // 메모리에서 내린다(F6-2). 올라가 있지 않거나 없는 모델이어도 성공이다.
   unload: (model: string) => Promise<void>;
+  // 생성 없이 메모리에 올린다. 제한 시간은 loadTimeoutMs. 측정 전에 로딩 시간을 빼려고 쓴다(F1-6).
+  loadModel: (request: OllamaLoadRequest) => Promise<void>;
+  // 전체 응답이 timeoutMs 안에 와야 한다. 모델이 올라가 있지 않으면 loadModel을 먼저 부른다.
   generate: (request: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
-  // 토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT. 전체 생성 시간에는 제한이 없다.
+  // 첫 응답은 loadTimeoutMs, 그 뒤 토큰 사이 무응답은 timeoutMs를 넘으면 OLLAMA_TIMEOUT.
+  // 전체 생성 시간에는 제한이 없다.
   generateStream: (
     request: OllamaGenerateStreamRequest,
   ) => Promise<OllamaGenerateResult>;
@@ -192,13 +206,14 @@ export function createOllamaClient(
 ): OllamaClient {
   const baseUrl = options.baseUrl ?? OLLAMA_BASE_URL;
   const timeoutMs = options.timeoutMs ?? OLLAMA_TIMEOUT_MS;
+  const loadTimeoutMs = options.loadTimeoutMs ?? OLLAMA_LOAD_TIMEOUT_MS;
   const fetchFn = options.fetch ?? fetch;
 
   async function requestJson(
     pathname: string,
-    init: { body?: unknown; signal?: AbortSignal } = {},
+    init: { body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<unknown> {
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(init.timeoutMs ?? timeoutMs);
     let res: Response;
     try {
       res = await fetchFn(`${baseUrl}${pathname}`, {
@@ -238,7 +253,8 @@ export function createOllamaClient(
   }
 
   // NDJSON 스트림을 POST로 받아 줄마다 onRecord를 부르고, done 줄을 돌려준다.
-  // 토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT. 호출자가 취소하면 취소 사유를 그대로 던진다.
+  // 첫 응답 전에는 모델 로딩 시간이 섞이므로 loadTimeoutMs, 그 뒤 토큰 사이 무응답은 timeoutMs를
+  // 넘으면 OLLAMA_TIMEOUT. 호출자가 취소하면 취소 사유를 그대로 던진다.
   async function postStream(
     pathname: string,
     body: unknown,
@@ -246,12 +262,12 @@ export function createOllamaClient(
     onRecord: (record: Record<string, unknown>) => void,
   ): Promise<Record<string, unknown>> {
     const idle = new AbortController();
-    const armIdleTimer = () =>
+    const armIdleTimer = (ms: number) =>
       setTimeout(
         () => idle.abort(new DOMException('토큰 무응답', 'TimeoutError')),
-        timeoutMs,
+        ms,
       );
-    let timer = armIdleTimer();
+    let timer = armIdleTimer(loadTimeoutMs);
     const combined = signal
       ? AbortSignal.any([idle.signal, signal])
       : idle.signal;
@@ -310,7 +326,7 @@ export function createOllamaClient(
         const { done, value } = await reader.read();
         if (done) break;
         clearTimeout(timer);
-        timer = armIdleTimer();
+        timer = armIdleTimer(timeoutMs);
         buffer += decoder.decode(value, { stream: true });
         let newline = buffer.indexOf('\n');
         while (newline !== -1) {
@@ -474,6 +490,15 @@ export function createOllamaClient(
         evalDurationNs: numberOrNull(last.eval_duration),
         loadDurationNs: numberOrNull(last.load_duration),
       };
+    },
+
+    async loadModel({ model, signal }) {
+      // prompt 없이 보내면 Ollama는 생성하지 않고 모델을 올린 뒤 done_reason "load"로 답한다
+      await requestJson('/api/generate', {
+        body: { model },
+        signal,
+        timeoutMs: loadTimeoutMs,
+      });
     },
 
     async generate({ model, prompt, signal }) {
