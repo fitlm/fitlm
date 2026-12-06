@@ -283,7 +283,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - Main이 `http://localhost:11434/api/generate`를 `stream: true`로 호출하고, 토큰을 이벤트 `recommend:explain:chunk`로 렌더러에 흘려보낸다. 끝나면 전체 텍스트를 `recommend:explain` 응답(`ExplanationResponse`: `recommendationId`, `source`(`gemini`/`ollama`/`template`), `explanation`)으로 돌려준다.
 - F1-6 테스트 결과가 있으면 프롬프트에 근거로 넣는다. 후보의 Ollama 태그마다 그 태그를 포함한 가장 최근 완료(`done`) 실행의 요약을 쓴다.
 - 설명용 모델은 설정 키 `explainModel`(10장 "설정 채널")에서 고른다. 값이 없으면(null) 설치된 모델 중 가장 작은 것을 쓴다(`/api/tags`의 `size` 기준).
-- Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 스트리밍이므로 30초는 토큰 사이 무응답 기준이다(전체 생성 시간 제한 없음). 취소는 `recommend:explain:cancel`.
+- Ollama가 꺼져 있거나 30초 안에 응답이 없으면 템플릿 문장으로 대체하고 `source: "template"`을 돌려준다. 스트리밍이므로 30초는 토큰 사이 무응답 기준이다(전체 생성 시간 제한 없음). 첫 토큰까지는 모델 로딩 시간이 섞이므로 3분(`OLLAMA_LOAD_TIMEOUT_MS`)까지 기다린다. 취소는 `recommend:explain:cancel`.
 - 템플릿으로 대체하는 경우: Ollama 꺼짐, 30초 무응답(도중 포함), 취소, 빈 응답, 쓸 모델 없음, 후보 0개. 이미 조각을 보낸 뒤 대체되면 렌더러는 스트리밍으로 받은 글을 응답의 `explanation`으로 바꿔 보여 준다.
 - 같은 `recommendationId`로 다시 요청하면 이전 생성은 멈추고(템플릿으로 끝남) 새 요청만 이어간다.
 - `recommend:explain:cancel`은 생성 중이 아니어도 추천이 있으면 성공(`null`), 없는 `recommendationId`면 `RECOMMENDATION_NOT_FOUND`다.
@@ -313,7 +313,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **처리 순서**
   1. (`custom`) [Gemini] `problemSummary`와 `purpose`를 보내 문항 `itemCount`개를 받는다. 문항마다 `question`과 채점 기준 `rubric`이 있다. 출제가 실패하면(`fallbackReason`과 같은 사유) `benchmark`로 바꿔 계속하고 실행에 `fallbackReason`을 남긴다.
   2. 모델별로 문항을 하나씩 Ollama `POST /api/generate`에 보낸다(`stream: false`, `temperature: 0`으로 결과 고정). 두 모델은 동시에 돌리지 않고 순서대로 돌린다(12장 "동시 실행").
-  3. Ollama 응답의 `eval_count`, `eval_duration`으로 토큰/초를, 요청 시작~끝 시간으로 응답 시간을 잰다. 모델을 처음 올릴 때의 로딩 시간이 첫 문항에 섞이지 않도록 모델마다 짧은 예열 요청을 한 번 보내고 기록하지 않는다.
+  3. Ollama 응답의 `eval_count`, `eval_duration`으로 토큰/초를, 요청 시작~끝 시간으로 응답 시간을 잰다. 모델을 처음 올릴 때의 로딩 시간이 첫 문항에 섞이지 않도록 모델마다 문항 전에 예열 요청(`prompt` 없이 `POST /api/generate`, 3분 제한)을 한 번 보내고 기록하지 않는다. 예열이 시간 초과여도 문항은 그대로 실행하고, 연결 실패면 실행 전체를 실패로 끝낸다.
   4. (`benchmark`) 응답에서 선택지·정답 문자열을 뽑아 정답과 비교한다.
   5. (`custom`) 모델 하나의 응답이 다 모이면 [Gemini]에 문항·채점 기준·응답을 보내 문항별로 **항목 4개의 점수**(각 0~10)와 짧은 채점 이유를 받는다. 항목은 `accuracy`(정확성: 사실·계산·코드가 맞는가), `completeness`(완성도: 요구한 것을 빠짐없이 다뤘는가), `instruction`(지시 준수: 형식·조건을 지켰는가), `fluency`(언어 품질: 요청 언어로 자연스러운가)다. 문항 점수 `score`는 네 항목의 평균(소수 첫째 자리)이다. 두 모델 응답을 한 번에 보내 상대 비교하지 않고 모델별로 따로 채점한다(순서 편향 방지). 채점이 실패하면 그 모델의 점수는 null로 두고 속도 결과는 유지한다.
   6. 문항마다 결과를 `user.db`의 `test_results`에 저장하고 진행률 이벤트 `test:run:progress`를 보낸다.
@@ -557,7 +557,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 - **넘겨주는 것**: 상담 대화 전체가 아니라 `problemSummary`만 시스템 지시문에 넣는다. 로컬 모델은 문맥 길이가 짧아 긴 대화를 넣으면 느려지거나 잘리기 때문이다. 화면은 구분선에 "Gemini가 정리한 문제 요약을 넘겼습니다"와 요약 펼쳐 보기를 둔다.
 - `solve` 단계의 `chat:send`는 Ollama `POST /api/chat`을 `stream: true`로 부른다. 보내는 메시지는 시스템 지시문 + 이 세션의 해결 단계 메시지. 옵션 `num_ctx`는 세션 `intake.contextLength`(없으면 4,096)로 지정한다(Ollama 기본 문맥 길이가 작을 수 있다).
 - **문맥 넘침**: 직전 응답의 `prompt_eval_count` + 새 메시지 길이로 어림해 `num_ctx`를 넘으면, 시스템 지시문은 두고 오래된 해결 단계 메시지부터 빼고 보낸다. 화면에 "앞 대화 일부를 모델이 보지 못합니다" 표시.
-- 조각은 `chat:send:chunk`(`sessionId`, `messageId`, `text`, `done`)로 보낸다. 토큰 사이 30초 무응답이면 멈추고 메시지 `error`를 `OLLAMA_TIMEOUT`으로 남긴다. 취소는 `chat:send:cancel`(받은 데까지 저장, `finishReason: cancelled`). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 테스트(F1-6)나 플레이그라운드(F1-10)가 생성 중이면 `LOCAL_MODEL_BUSY`.
+- 조각은 `chat:send:chunk`(`sessionId`, `messageId`, `text`, `done`)로 보낸다. 토큰 사이 30초 무응답이면 멈추고 메시지 `error`를 `OLLAMA_TIMEOUT`으로 남긴다. 첫 토큰까지는 모델 로딩 때문에 3분까지 기다린다. 취소는 `chat:send:cancel`(받은 데까지 저장, `finishReason: cancelled`). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 테스트(F1-6)나 플레이그라운드(F1-10)가 생성 중이면 `LOCAL_MODEL_BUSY`.
 
 ### F5-5 메시지별 추론 기록
 
@@ -797,7 +797,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `FILE_NOT_FOUND`             | 없는 파일 경로·접근 불가                                     | 파일 경로 다시 선택 안내                             |
 | `HARDWARE_DETECT_FAILED`     | 사양 조회 실패                                               | GPU 직접 선택 화면                                   |
 | `OLLAMA_UNAVAILABLE`         | Ollama 미실행·미설치                                         | 설치·실행 안내                                       |
-| `OLLAMA_TIMEOUT`             | Ollama 30초 무응답                                           | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
+| `OLLAMA_TIMEOUT`             | Ollama 30초 무응답(첫 응답은 모델 로딩 포함 3분)             | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
 | `NETWORK_UNAVAILABLE`        | 외부 요청 실패                                               | "오프라인" 표시, 재시도 버튼                         |
 | `UPSTREAM_RATE_LIMITED`      | 외부 API 한도 초과                                           | 잠시 후 재시도 안내                                  |
 | `DISK_SPACE_INSUFFICIENT`    | 디스크 부족                                                  | 필요 용량 표시                                       |
