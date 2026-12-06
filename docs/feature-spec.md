@@ -542,13 +542,13 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 ### F5-3 상담 내용으로 추천 받기·비교
 
-- `chat:recommend`: `{ sessionId, limit? }`. `intake.ready`가 아니거나 `consult`·`compare` 단계가 아니면 `CHAT_STAGE_INVALID`. 세션 `intake`의 `purpose`·`language`·`contextLength`와 `problemSummary`로 F1-3을 `expandCandidates: true`로 부르고(온라인이면 Hugging Face 후보까지 넓힌다), `recommendationId`를 세션에 저장한 뒤 단계를 `compare`로 바꾼다. 응답은 F1-3의 `RecommendationResponse`이며, 같은 내용을 추천 카드 메시지(`kind: recommendation`)로 대화에 남긴다. 다시 부르면 새 추천으로 바꾼다.
+- `chat:recommend`: `{ sessionId, limit?, hardware? }`. `hardware`를 생략하면 저장된 PC 사양(F3-1)을 쓰고, 둘 다 없으면 `VALIDATION_ERROR`(`recommend:create`와 같다). `intake.ready`가 아니거나 `consult`·`compare` 단계가 아니면 `CHAT_STAGE_INVALID`. 세션 `intake`의 `purpose`·`language`·`contextLength`와 `problemSummary`로 F1-3을 `expandCandidates: true`로 부르고(온라인이면 Hugging Face 후보까지 넓힌다), `recommendationId`를 세션에 저장한 뒤 단계를 `compare`로 바꾼다. 응답은 F1-3의 `RecommendationResponse`이며, 같은 내용을 추천 카드 메시지(`kind: recommendation`)로 대화에 남긴다. 다시 부르면 새 추천으로 바꾼다.
 - `chat:startCompare`: `{ sessionId, ollamaTags }`(이번 추천 후보 중 1~2개, 기본은 화면에서 1·2순위). 후보 밖이면 `VALIDATION_ERROR`. 처리 순서:
   1. 설치되지 않은 모델들의 파일 크기 합으로 디스크 여유 공간을 확인한다. 부족하면 `DISK_SPACE_INSUFFICIENT`로 아무것도 시작하지 않는다.
   2. 없는 모델을 순서대로 받는다(F4-4, `sessionId` 포함).
   3. 다 받으면 F1-6을 `mode: auto`, `sessionId`와 함께 실행하고 `runId`를 세션에 저장한다.
   - 바로 `{ jobId }`를 돌려주고, 진행은 기존 이벤트(`installed:pull:progress`, `test:run:progress`)와 단계 이벤트 `chat:compare:progress`(`sessionId`, `jobId`, `step`: `pull`/`test`/`done`/`failed`/`cancelled`, `runId`)로 보낸다. 취소는 `chat:startCompare:cancel`(진행 중인 받기·테스트를 멈춘다. 이미 받은 모델은 남기고 화면이 삭제를 묻는다).
-- 테스트가 끝나면 화면은 대화 안에 A/B 비교 화면(F1-7)을 띄우고, "최종 결정"에서 `recommend:decide`(F1-8)를 부른다. 결정 id를 세션에 저장하고(`decisionId`), 결정 결과를 대화에 남긴 뒤 삭제 확인(F1-8 "결정 뒤 정리")으로 이어진다.
+- 테스트가 끝나면 화면은 대화 안에 A/B 비교 화면(F1-7)을 띄우고, "최종 결정"에서 `recommend:decide`(F1-8)를 `sessionId`와 함께 부른다. 결정 id를 세션에 저장하고(`decisionId`), 결정 결과를 대화에 남긴 뒤 삭제 확인(F1-8 "결정 뒤 정리")으로 이어진다.
 - 후보가 1개뿐이면 그 모델만 받아 테스트하고, 결정 단계 없이 해결 단계로 넘어갈 수 있다.
 
 ### F5-4 고른 로컬 모델로 이어서 해결
@@ -662,7 +662,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `recommend:explain`         | invoke | `{ recommendationId }`                                                                          | ExplanationResponse                                                              |
 | `recommend:explain:chunk`   | event  | —                                                                                               | `{ recommendationId, text }`                                                     |
 | `recommend:explain:cancel`  | invoke | `{ recommendationId }`                                                                          | `null`                                                                           |
-| `recommend:decide`          | invoke | `{ recommendationId, runId }`                                                                   | DecisionResponse                                                                 |
+| `recommend:decide`          | invoke | `{ recommendationId, runId, sessionId? }`                                                       | DecisionResponse                                                                 |
 | `gemini:status`             | invoke | —                                                                                               | `{ configured, encryptionAvailable }`                                            |
 | `gemini:setKey`             | invoke | `{ apiKey }`                                                                                    | `null`                                                                           |
 | `gemini:clearKey`           | invoke | —                                                                                               | `null`                                                                           |
@@ -697,7 +697,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `chat:send`                 | invoke | `{ sessionId, text }`                                                                           | `{ userMessageId, assistantMessageId }`                                          |
 | `chat:send:chunk`           | event  | —                                                                                               | `{ sessionId, messageId, text, done, message? }` (`done`이면 저장된 ChatMessage) |
 | `chat:send:cancel`          | invoke | `{ sessionId }`                                                                                 | `null`                                                                           |
-| `chat:recommend`            | invoke | `{ sessionId, limit? }`                                                                         | RecommendationResponse                                                           |
+| `chat:recommend`            | invoke | `{ sessionId, limit?, hardware? }`                                                              | RecommendationResponse                                                           |
 | `chat:startCompare`         | invoke | `{ sessionId, ollamaTags }`                                                                     | `{ jobId }`                                                                      |
 | `chat:compare:progress`     | event  | —                                                                                               | `{ sessionId, jobId, step, runId? }`                                             |
 | `chat:startCompare:cancel`  | invoke | `{ jobId }`                                                                                     | `null`                                                                           |

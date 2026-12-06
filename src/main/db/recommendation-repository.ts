@@ -5,7 +5,11 @@ import type {
   RecommendationCandidateRecord,
   RecommendationRecord,
 } from '../services/recommend-explain';
-import type { RecommendationId } from '../../shared/ipc';
+import type {
+  FallbackReason,
+  RecommendationId,
+  RecommendationResponse,
+} from '../../shared/ipc';
 import { withTransaction } from './connection';
 import {
   readNullableNumber,
@@ -31,6 +35,25 @@ function readSource(row: Row): 'gemini' | 'rule' {
   return source;
 }
 
+const FALLBACK_REASONS: readonly FallbackReason[] = [
+  'NO_KEY',
+  'OFFLINE',
+  'KEY_INVALID',
+  'RATE_LIMITED',
+  'TIMEOUT',
+  'BAD_RESPONSE',
+];
+
+function readFallbackReason(row: Row): FallbackReason | null {
+  const value = readNullableString(row, 'fallback_reason');
+  if (value === null) return null;
+  const reason = FALLBACK_REASONS.find((r) => r === value);
+  if (!reason) {
+    throw new Error(`알 수 없는 recommendations.fallback_reason: ${value}`);
+  }
+  return reason;
+}
+
 function toCandidate(row: Row): RecommendationCandidateRecord {
   return {
     rank: readNumber(row, 'rank'),
@@ -49,6 +72,11 @@ function toCandidate(row: Row): RecommendationCandidateRecord {
 export type RecommendationRepository = {
   getRecommendation: (id: RecommendationId) => RecommendationRecord | null;
   saveRecommendation: (recommendation: NewRecommendation) => RecommendationId;
+  // 챗봇 추천 카드(F5-3)에 그릴 F1-3 응답 모양. 언어는 기준 데이터에서 채운다.
+  getRecommendationResponse: (
+    id: RecommendationId,
+    languagesOf: (modelId: string) => string[],
+  ) => RecommendationResponse | null;
 };
 
 export function createRecommendationRepository(
@@ -65,6 +93,9 @@ export function createRecommendationRepository(
        FROM recommendation_candidates
       WHERE recommendation_id = ? ORDER BY rank`,
   );
+  const selectFallbackReason = db.prepare(
+    'SELECT fallback_reason FROM recommendations WHERE id = ?',
+  );
   const insertRecommendation = db.prepare(
     `INSERT INTO recommendations
        (purpose, language, context_length, limit_count, hardware_json,
@@ -78,20 +109,48 @@ export function createRecommendationRepository(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
+  function getRecommendation(
+    id: RecommendationId,
+  ): RecommendationRecord | null {
+    const row = selectRecommendation.get(id);
+    if (!row) return null;
+    return {
+      id: readNumber(row, 'id'),
+      purpose: readString(row, 'purpose'),
+      language: readNullableString(row, 'language'),
+      contextLength: readNumber(row, 'context_length'),
+      hardware: JSON.parse(readString(row, 'hardware_json')),
+      candidates: selectCandidates.all(id).map(toCandidate),
+      source: readSource(row),
+      summary: readNullableString(row, 'summary'),
+      createdAt: readString(row, 'created_at'),
+    };
+  }
+
   return {
-    getRecommendation(id) {
-      const row = selectRecommendation.get(id);
-      if (!row) return null;
+    getRecommendation,
+
+    getRecommendationResponse(id, languagesOf) {
+      const record = getRecommendation(id);
+      const row = selectFallbackReason.get(id);
+      if (!record || !row) return null;
       return {
-        id: readNumber(row, 'id'),
-        purpose: readString(row, 'purpose'),
-        language: readNullableString(row, 'language'),
-        contextLength: readNumber(row, 'context_length'),
-        hardware: JSON.parse(readString(row, 'hardware_json')),
-        candidates: selectCandidates.all(id).map(toCandidate),
-        source: readSource(row),
-        summary: readNullableString(row, 'summary'),
-        createdAt: readString(row, 'created_at'),
+        recommendationId: record.id,
+        source: record.source,
+        fallbackReason: readFallbackReason(row),
+        summary: record.summary,
+        candidates: record.candidates.map((c) => ({
+          modelId: c.modelId,
+          model: c.modelName,
+          quantization: c.quantization,
+          requiredBytes: c.requiredBytes,
+          usagePct: c.usagePct,
+          status: c.status,
+          languages: languagesOf(c.modelId),
+          score: c.score,
+          ollamaTag: c.ollamaTag,
+          reason: c.reason,
+        })),
       };
     },
 

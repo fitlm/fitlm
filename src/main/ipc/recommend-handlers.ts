@@ -11,6 +11,7 @@ import {
   DecisionRunNotFoundError,
   DecisionRunNotReadyError,
 } from '../services/recommend-decide';
+import { ChatSessionNotFoundError } from '../services/chat-service';
 import {
   RecommendationNotFoundError,
   type RecommendationExplainer,
@@ -32,7 +33,7 @@ const RecommendationIdInputSchema = z.strictObject({
   recommendationId: z.number().int().positive(),
 });
 
-const HardwareInputSchema = z.strictObject({
+export const HardwareInputSchema = z.strictObject({
   availableBytes: z.number().int().positive(),
   bandwidthBytesPerSec: z.number().int().positive().nullable(),
   memoryType: z.enum(['dedicated', 'unified', 'cpu_only']).optional(),
@@ -54,6 +55,8 @@ export const RecommendInputSchema = z.strictObject({
 const DecideInputSchema = z.strictObject({
   recommendationId: z.number().int().positive(),
   runId: z.number().int().positive(),
+  // 챗봇 비교 단계(F5-3)에서 부르면 결정을 그 세션에 남긴다
+  sessionId: z.number().int().positive().optional(),
 });
 
 export type RecommendHandlerDeps = {
@@ -66,6 +69,7 @@ export type RecommendHandlerDeps = {
   decide: (input: {
     recommendationId: RecommendationId;
     runId: TestRunId;
+    sessionId?: number;
   }) => Promise<DecisionResponse>;
 };
 
@@ -162,7 +166,8 @@ export function createRecommendHandlers(deps: RecommendHandlerDeps | null) {
         if (
           e instanceof RecommendationNotFoundError ||
           e instanceof DecisionRunNotFoundError ||
-          e instanceof DecisionRunNotReadyError
+          e instanceof DecisionRunNotReadyError ||
+          e instanceof ChatSessionNotFoundError
         ) {
           return fail(e.code, e.message);
         }

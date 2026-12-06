@@ -410,7 +410,7 @@ CREATE INDEX chat_messages_usage
 
 - 대화 순서는 `id` 순이다(`chat:getSession`의 시간순). 같은 밀리초에 생긴 메시지도 순서가 섞이지 않는다.
 - `provider`·`model`은 Gemini나 Ollama가 답한 메시지에만 채운다. 사용자 메시지와 앱이 만든 카드·구분선은 NULL이므로 F6-3 요청 수에 들어가지 않는다.
-- **카드 메시지의 `content`**: 화면이 기존 IPC로 내용을 불러오도록 가리키는 id만 JSON으로 둔다. 데이터는 원래 테이블에 이미 있으므로 복사하지 않는다.
+- **카드 메시지의 `content`**: 가리키는 id만 JSON으로 둔다. 데이터는 원래 테이블에 이미 있으므로 복사하지 않는다. `chat:getSession`이 추천·결정 카드에 내용(`recommendation`·`decision`)을 채워 내려주고, 비교 카드는 화면이 `test:getResult`로 불러온다.
 
 | `kind`           | `content`                  |
 | ---------------- | -------------------------- |

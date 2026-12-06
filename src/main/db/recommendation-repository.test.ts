@@ -124,7 +124,8 @@ describe('createDecisionRepository (F1-8)', () => {
        VALUES ('g', '[]', '[]', 'done', ?)`,
     ).run(T);
 
-    createDecisionRepository(db).saveDecision({
+    const decisions = createDecisionRepository(db);
+    const decisionId = decisions.saveDecision({
       recommendationId: 1,
       runId: 1,
       source: 'rule',
@@ -145,6 +146,17 @@ describe('createDecisionRepository (F1-8)', () => {
       chosen_model_id: null,
       ranking_json: '[{"ollamaTag":"a:7b","reason":null}]',
     });
+    // 챗봇 결정 카드(F5-3)가 id로 다시 읽는다
+    expect(decisions.getDecision(decisionId)).toEqual({
+      recommendationId: 1,
+      runId: 1,
+      source: 'rule',
+      fallbackReason: 'NO_KEY',
+      chosen: { ollamaTag: 'a:7b', modelId: null },
+      reason: '정답률이 가장 높음',
+      ranking: [{ ollamaTag: 'a:7b', reason: null }],
+    });
+    expect(decisions.getDecision(decisionId + 1)).toBeNull();
     // 0002 이전 기본값: 기존 추천 행은 규칙 기반
     expect(db.prepare('SELECT source FROM recommendations').get()).toEqual({
       source: 'rule',
@@ -218,6 +230,49 @@ describe('추천 저장 (F1-3)', () => {
         .prepare('SELECT fallback_reason, limit_count FROM recommendations')
         .get(),
     ).toEqual({ fallback_reason: null, limit_count: 5 });
+  });
+
+  it('챗봇 추천 카드용으로 F1-3 응답 모양을 다시 만든다', async () => {
+    const db = await openUserDb(IN_MEMORY);
+    const repo = createRecommendationRepository(db);
+    const candidate = {
+      modelId: 'qwen-7b',
+      model: 'Qwen 7B',
+      quantization: 'Q4_K_M',
+      requiredBytes: 9_000,
+      usagePct: 54.1,
+      status: 'ok' as const,
+      languages: ['ko'],
+      score: null,
+      ollamaTag: 'qwen:7b',
+      reason: null,
+    };
+    const id = repo.saveRecommendation({
+      purpose: 'coding',
+      language: null,
+      contextLength: 4096,
+      problemSummary: null,
+      limit: 5,
+      hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
+      source: 'rule',
+      fallbackReason: 'OFFLINE',
+      summary: null,
+      candidates: [candidate],
+      createdAt: T,
+    });
+
+    expect(
+      repo.getRecommendationResponse(id, (modelId) =>
+        modelId === 'qwen-7b' ? ['ko', 'en'] : [],
+      ),
+    ).toEqual({
+      recommendationId: id,
+      source: 'rule',
+      fallbackReason: 'OFFLINE',
+      summary: null,
+      candidates: [{ ...candidate, languages: ['ko', 'en'] }],
+    });
+    expect(repo.getRecommendationResponse(id + 1, () => [])).toBeNull();
   });
 
   it('후보 저장 중 실패하면 추천 행도 남기지 않는다', async () => {
