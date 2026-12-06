@@ -142,6 +142,8 @@ describe('extractFinalAnswer', () => {
     ['So the answer is 7 apples.\nDone.', '7 apples.'],
     ['계산하면\n정답: 15', '15'],
     ['first line\n\n  last line  \n', 'last line'],
+    ["```python\n'POO'\n```", "'POO'"],
+    ["The result is:\n```\n'POO'\n```\n", "'POO'"],
   ])('%j → %j', (response, expected) => {
     expect(extractFinalAnswer(response)).toBe(expected);
   });
@@ -149,6 +151,7 @@ describe('extractFinalAnswer', () => {
   it('빈 응답이면 null', () => {
     expect(extractFinalAnswer('  \n ')).toBeNull();
     expect(extractFinalAnswer('<think>...')).toBeNull();
+    expect(extractFinalAnswer('```\n```')).toBeNull();
   });
 });
 
@@ -231,6 +234,9 @@ describe('scoreResponse', () => {
       scoreResponse(literal, "The function returns 'POO'.").isCorrect,
     ).toBe(true);
     expect(scoreResponse(literal, '`POO`').isCorrect).toBe(true);
+    expect(scoreResponse(literal, "```python\n'POO'\n```").isCorrect).toBe(
+      true,
+    );
     expect(scoreResponse(literal, 'Answer: POO').isCorrect).toBe(true);
     expect(scoreResponse(literal, "f('   OOP   ') = 'OOP'").isCorrect).toBe(
       false,
