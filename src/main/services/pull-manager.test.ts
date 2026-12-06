@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OllamaError } from '../adapters/ollama';
 import {
   DEFAULT_PULL_IDLE_TIMEOUT_MS,
   PullError,
   PullManager,
+  VERIFY_IDLE_TIMEOUT_MIN_MS,
+  VERIFY_MIN_THROUGHPUT_BYTES_PER_SEC,
+  isNetworkErrorMessage,
   parseNdjsonStream,
   type PullNdjsonChunk,
   type PullProgressEvent,
@@ -698,5 +702,402 @@ describe('PullManager', () => {
 
     expect(error.code).toBe('OLLAMA_UNAVAILABLE');
     expect(manager.hasActiveJobs()).toBe(false);
+  });
+});
+
+const PULLING_MANIFEST_LINE = '{"status":"pulling manifest"}\n';
+const VERIFYING_LINE = '{"status":"verifying sha256 digest"}\n';
+
+function layerLine(digest: string, total: number, completed: number): string {
+  return `${JSON.stringify({
+    status: `pulling ${digest.slice(7, 19)}`,
+    digest,
+    total,
+    completed,
+  })}\n`;
+}
+
+describe('PullManager verifying 단계 유휴 상한', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('상한 상수는 5분과 50MB/s이다', () => {
+    expect(VERIFY_IDLE_TIMEOUT_MIN_MS).toBe(5 * 60_000);
+    expect(VERIFY_MIN_THROUGHPUT_BYTES_PER_SEC).toBe(50_000_000);
+  });
+
+  it('verifying sha256 digest 이후에는 기본 60초를 넘겨 침묵해도 끊기지 않고 완료한다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    const manager = new PullManager({
+      streamFactory: async () => controlled.iterable,
+      generateJobId: () => 'job-verify-ok',
+    });
+
+    const handle = manager.startPull('qwen3:8b');
+    controlled.push(PULLING_MANIFEST_LINE);
+    controlled.push(layerLine('sha256:aaaaaaaaaaaa', 1_000, 1_000));
+    controlled.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 기본 유휴 상한 60초를 크게 넘기는 4분 침묵이다(느린 디스크의 해시 검증 시뮬레이션).
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(manager.hasActiveJobs()).toBe(true);
+
+    controlled.push('{"status":"writing manifest"}\n');
+    controlled.push('{"status":"success"}\n');
+    controlled.end();
+
+    await expect(handle.completion).resolves.toEqual({
+      status: 'completed',
+      jobId: 'job-verify-ok',
+      ollamaTag: 'qwen3:8b',
+    });
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('total을 하나도 못 본 채 verifying에 들어가면 상한은 5분이고, 넘기면 OLLAMA_TIMEOUT이다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    let capturedSignal: AbortSignal | undefined;
+    const manager = new PullManager({
+      streamFactory: async (_tag, signal) => {
+        capturedSignal = signal;
+        return controlled.iterable;
+      },
+    });
+
+    const handle = manager.startPull('qwen3:8b');
+    const errorPromise = capturePullError(handle.completion);
+    controlled.push(PULLING_MANIFEST_LINE);
+    controlled.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(VERIFY_IDLE_TIMEOUT_MIN_MS - 1);
+    expect(manager.hasActiveJobs()).toBe(true);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('레이어 total 합계를 50MB/s로 나눈 시간이 5분보다 길면 그 시간까지 기다린다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    const manager = new PullManager({
+      streamFactory: async () => controlled.iterable,
+    });
+
+    const handle = manager.startPull('llama3.3:70b');
+    const errorPromise = capturePullError(handle.completion);
+    // 합계 30GB는 50MB/s로 600초이다. 레이어가 둘이면 total을 합산한다.
+    controlled.push(layerLine('sha256:aaaaaaaaaaaa', 29_000_000_000, 0));
+    controlled.push(layerLine('sha256:bbbbbbbbbbbb', 1_000_000_000, 0));
+    controlled.push(layerLine('sha256:aaaaaaaaaaaa', 29_000_000_000, 29e9));
+    controlled.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(manager.hasActiveJobs()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('verifying 줄을 받기 전의 60초 침묵은 기본 설정에서도 OLLAMA_TIMEOUT이다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    const manager = new PullManager({
+      streamFactory: async () => controlled.iterable,
+    });
+
+    const handle = manager.startPull('qwen3:8b');
+    const errorPromise = capturePullError(handle.completion);
+    controlled.push(PULLING_MANIFEST_LINE);
+    controlled.push(layerLine('sha256:aaaaaaaaaaaa', 20_000_000_000, 1_000));
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_PULL_IDLE_TIMEOUT_MS - 1);
+    expect(manager.hasActiveJobs()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('한 작업의 verifying 상한은 다음 작업의 유휴 상한을 늘리지 않는다', async () => {
+    vi.useFakeTimers();
+    const first = createControlledStream();
+    const second = createControlledStream();
+    const streams = [first, second];
+    const manager = new PullManager({
+      streamFactory: async () => {
+        const next = streams.shift();
+        if (next === undefined) {
+          throw new Error('예상보다 많은 pull 호출');
+        }
+        return next.iterable;
+      },
+      idleTimeoutMs: 1_000,
+      verifyIdleTimeoutMinMs: 5_000,
+    });
+
+    const firstHandle = manager.startPull('first:1b');
+    first.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+    first.push('{"status":"success"}\n');
+    first.end();
+    await firstHandle.completion;
+
+    const secondHandle = manager.startPull('second:1b');
+    const errorPromise = capturePullError(secondHandle.completion);
+    second.push(PULLING_MANIFEST_LINE);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+  });
+
+  it('verifyIdleTimeoutMinMs·verifyMinThroughputBytesPerSec 옵션으로 상한을 바꿀 수 있다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    const manager = new PullManager({
+      streamFactory: async () => controlled.iterable,
+      idleTimeoutMs: 1_000,
+      verifyIdleTimeoutMinMs: 2_000,
+      verifyMinThroughputBytesPerSec: 1_000,
+    });
+
+    const handle = manager.startPull('tiny:1b');
+    const errorPromise = capturePullError(handle.completion);
+    // 5,000바이트를 1,000B/s로 나누면 5초이고, 최소값 2초보다 길다.
+    controlled.push(layerLine('sha256:aaaaaaaaaaaa', 5_000, 5_000));
+    controlled.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(manager.hasActiveJobs()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+  });
+
+  it('verifying 상한은 평소 유휴 상한(idleTimeoutMs)보다 짧아지지 않는다', async () => {
+    vi.useFakeTimers();
+    const controlled = createControlledStream();
+    const manager = new PullManager({
+      streamFactory: async () => controlled.iterable,
+      idleTimeoutMs: 10_000,
+      verifyIdleTimeoutMinMs: 2_000,
+    });
+
+    const handle = manager.startPull('tiny:1b');
+    const errorPromise = capturePullError(handle.completion);
+    controlled.push(VERIFYING_LINE);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(manager.hasActiveJobs()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await errorPromise;
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+  });
+
+  it('verifying 관련 옵션이 0 이하이거나 유한하지 않으면 VALIDATION_ERROR를 던진다', () => {
+    const streamFactory: PullStreamFactory = async () => fromChunks([]);
+    const invalidOptions = [
+      { verifyIdleTimeoutMinMs: 0 },
+      { verifyIdleTimeoutMinMs: Number.NaN },
+      { verifyMinThroughputBytesPerSec: 0 },
+      { verifyMinThroughputBytesPerSec: Number.POSITIVE_INFINITY },
+    ];
+
+    for (const options of invalidOptions) {
+      let captured: unknown;
+      try {
+        new PullManager({ streamFactory, ...options });
+      } catch (error) {
+        captured = error;
+      }
+      expect(captured).toBeInstanceOf(PullError);
+      if (captured instanceof PullError) {
+        expect(captured.code).toBe('VALIDATION_ERROR');
+      }
+    }
+  });
+});
+
+describe('PullManager 어댑터 오류 코드 보존', () => {
+  it('streamFactory가 OllamaError(OLLAMA_TIMEOUT)을 던지면 OLLAMA_TIMEOUT으로 실패한다', async () => {
+    const cause = new OllamaError('OLLAMA_TIMEOUT', '/api/pull 응답 없음');
+    const manager = new PullManager({
+      streamFactory: async () => {
+        throw cause;
+      },
+    });
+
+    const handle = manager.startPull('qwen3:8b');
+    const error = await capturePullError(handle.completion);
+
+    expect(error.code).toBe('OLLAMA_TIMEOUT');
+    expect(error.cause).toBe(cause);
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('streamFactory가 OllamaError(OLLAMA_UNAVAILABLE)을 던지면 OLLAMA_UNAVAILABLE로 실패한다', async () => {
+    const manager = new PullManager({
+      streamFactory: async () => {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', '/api/pull 연결 실패');
+      },
+    });
+
+    const handle = manager.startPull('qwen3:8b');
+    const error = await capturePullError(handle.completion);
+
+    expect(error.code).toBe('OLLAMA_UNAVAILABLE');
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('스트림을 읽는 도중 OllamaError가 올라와도 코드를 그대로 살린다', async () => {
+    const cases = ['OLLAMA_TIMEOUT', 'OLLAMA_UNAVAILABLE'] as const;
+
+    for (const code of cases) {
+      const controlled = createControlledStream();
+      const manager = new PullManager({
+        streamFactory: async () => controlled.iterable,
+      });
+
+      const handle = manager.startPull('qwen3:8b');
+      const errorPromise = capturePullError(handle.completion);
+      controlled.push(PULLING_MANIFEST_LINE);
+      controlled.fail(new OllamaError(code, '/api/pull 스트림 읽기 실패'));
+
+      const error = await errorPromise;
+      expect(error.code).toBe(code);
+      expect(manager.hasActiveJobs()).toBe(false);
+    }
+  });
+});
+
+describe('isNetworkErrorMessage', () => {
+  it('Ollama가 레지스트리에 닿지 못할 때 실제로 받은 문구를 네트워크 오류로 판정한다', () => {
+    // Ollama 0.40.20에서 접속 불가 프록시를 지정해 받은 실제 error 줄이다.
+    expect(
+      isNetworkErrorMessage(
+        'pull model manifest: Get "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused',
+      ),
+    ).toBe(true);
+    expect(
+      isNetworkErrorMessage(
+        'pull model manifest: Get "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b": proxyconnect tcp: dial tcp: lookup nonexistent.invalid on 127.0.0.53:53: no such host',
+      ),
+    ).toBe(true);
+    // 다운로드 도중 연결을 끊고 재시도가 모두 실패했을 때의 error 줄이다(서명 URL은 줄였다).
+    expect(
+      isNetworkErrorMessage(
+        'max retries exceeded: Get "https://example.r2.cloudflarestorage.com/ollama/docker/registry/v2/blobs/sha256/74/74701a8c35f6/data?X-Amz-Algorithm=AWS4-HMAC-SHA256": proxyconnect tcp: dial tcp 127.0.0.1:18080: connect: connection refused',
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    'Get "https://registry.ollama.ai/v2/": dial tcp: lookup registry.ollama.ai: no such host',
+    'Get "https://registry.ollama.ai/v2/": dial tcp 104.21.75.227:443: connect: network is unreachable',
+    'Get "https://registry.ollama.ai/v2/": dial tcp 104.21.75.227:443: connect: no route to host',
+    'Get "https://registry.ollama.ai/v2/": dial tcp 104.21.75.227:443: i/o timeout',
+    'Get "https://registry.ollama.ai/v2/": net/http: TLS handshake timeout',
+    'Get "https://registry.ollama.ai/v2/": read tcp 10.0.0.2:51234->104.21.75.227:443: read: connection reset by peer',
+    'Get "https://registry.ollama.ai/v2/": context deadline exceeded (Client.Timeout exceeded while awaiting headers)',
+    'Get "https://registry.ollama.ai/v2/": dial tcp: lookup registry.ollama.ai on 127.0.0.53:53: server misbehaving',
+    'Get "https://registry.ollama.ai/v2/": dial tcp: lookup registry.ollama.ai: Temporary failure in name resolution',
+    'Get "https://registry.ollama.ai/v2/": connect: connection timed out',
+    'net/http: request canceled (Client.Timeout exceeded while reading body)',
+    'write tcp 10.0.0.2:51234->104.21.75.227:443: write: broken pipe',
+    'DIAL TCP 1.2.3.4:443: CONNECT: CONNECTION REFUSED',
+  ])('네트워크 오류로 판정한다: %s', (message) => {
+    expect(isNetworkErrorMessage(message)).toBe(true);
+  });
+
+  it.each([
+    'pull model manifest: file does not exist',
+    'pull model manifest: 401: access denied',
+    'invalid model name',
+    'digest mismatch, file must be downloaded again: want sha256:aaa, got sha256:bbb',
+    'write /home/user/.ollama/models/blobs/sha256-aaa-partial: no space left on device',
+    'unsupported model format',
+    'timeout',
+    'connection',
+    'context canceled',
+    '',
+  ])('네트워크 오류로 보지 않는다: %s', (message) => {
+    expect(isNetworkErrorMessage(message)).toBe(false);
+  });
+});
+
+describe('PullManager 스트림 error 줄 분류', () => {
+  function errorLine(message: string): string {
+    return `${JSON.stringify({ error: message })}\n`;
+  }
+
+  async function pullWithErrorLine(message: string): Promise<PullError> {
+    const manager = new PullManager({
+      streamFactory: async () =>
+        fromChunks([PULLING_MANIFEST_LINE, errorLine(message)]),
+    });
+    const handle = manager.startPull('qwen3:0.6b');
+    const error = await capturePullError(handle.completion);
+    expect(manager.hasActiveJobs()).toBe(false);
+    return error;
+  }
+
+  it('Ollama가 레지스트리에 닿지 못한 error 줄은 NETWORK_UNAVAILABLE이고 원문 메시지를 남긴다', async () => {
+    const message =
+      'pull model manifest: Get "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused';
+
+    const error = await pullWithErrorLine(message);
+
+    expect(error.code).toBe('NETWORK_UNAVAILABLE');
+    expect(error.message).toBe(message);
+  });
+
+  it('다운로드 도중 재시도 한도를 넘긴 error 줄도 원인이 네트워크면 NETWORK_UNAVAILABLE이다', async () => {
+    const error = await pullWithErrorLine(
+      'max retries exceeded: Get "https://example.r2.cloudflarestorage.com/ollama/data": dial tcp 127.0.0.1:18080: connect: connection refused',
+    );
+
+    expect(error.code).toBe('NETWORK_UNAVAILABLE');
+  });
+
+  it('DNS 실패 error 줄도 NETWORK_UNAVAILABLE이다', async () => {
+    const error = await pullWithErrorLine(
+      'pull model manifest: Get "https://registry.ollama.ai/v2/library/qwen3/manifests/0.6b": dial tcp: lookup registry.ollama.ai: no such host',
+    );
+
+    expect(error.code).toBe('NETWORK_UNAVAILABLE');
+  });
+
+  it('없는 태그의 error 줄은 INTERNAL_ERROR이고 Ollama 원문 메시지를 그대로 남긴다', async () => {
+    const message = 'pull model manifest: file does not exist';
+
+    const error = await pullWithErrorLine(message);
+
+    expect(error.code).toBe('INTERNAL_ERROR');
+    expect(error.message).toBe(message);
+  });
+
+  it('빈 error 문자열은 기본 문구의 INTERNAL_ERROR이다', async () => {
+    const error = await pullWithErrorLine('   ');
+
+    expect(error.code).toBe('INTERNAL_ERROR');
+    expect(error.message.trim().length).toBeGreaterThan(0);
   });
 });

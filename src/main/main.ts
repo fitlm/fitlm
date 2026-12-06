@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
+import { registerChatIpc } from './ipc/chat';
 import { registerGeminiIpc } from './ipc/gemini';
 import { registerSettingsIpc } from './ipc/settings';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
@@ -10,9 +11,12 @@ import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
+import { registerDashboardIpc } from './ipc/dashboard';
 import { registerHardwareIpc } from './ipc/hardware';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
+import { LocalModelLock } from './services/local-model-lock';
+import type { ResourceMonitor } from './services/resource-monitor';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -20,6 +24,7 @@ if (started) {
 }
 
 let userDb: DatabaseSync | null = null;
+let resourceMonitor: ResourceMonitor | null = null;
 
 async function initUserDb() {
   try {
@@ -42,6 +47,14 @@ const createWindow = () => {
       sandbox: true,
     },
   });
+
+  // 창을 최소화하거나 숨기면 대시보드 보내기를 멈추고 5초 수집으로 돌아간다(F6-1)
+  const setVisible = (visible: boolean) =>
+    resourceMonitor?.setWindowVisible(visible);
+  mainWindow.on('minimize', () => setVisible(false));
+  mainWindow.on('hide', () => setVisible(false));
+  mainWindow.on('restore', () => setVisible(true));
+  mainWindow.on('show', () => setVisible(true));
 
   // and load the index.html of the app.
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -72,10 +85,14 @@ app.whenReady().then(async () => {
   registerModelsIpc();
   registerOllamaIpc();
   registerGpusIpc();
+  resourceMonitor = registerDashboardIpc();
   const hardware = registerHardwareIpc(userDb);
   registerLeaderboardIpc(userDb);
-  registerTestIpc(userDb);
+  // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장)
+  const localModelLock = new LocalModelLock();
+  const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
+  registerChatIpc(userDb, gemini, localModelLock, testRunner);
   createWindow();
   // 창이 뜬 뒤에 기다리지 않고 시작한다. 저장된 프로필이 없을 때만 감지하고, 실패해도 앱은 계속 동작한다.
   hardware.detectInBackground();
@@ -99,6 +116,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  resourceMonitor?.shutdown();
   userDb?.close();
   userDb = null;
 });

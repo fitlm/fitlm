@@ -1,1 +1,699 @@
-[]
+[
+  {
+    "id": "deepseek-r1-0528-qwen3-8b",
+    "name": "DeepSeek R1 0528 Qwen3 8B",
+    "hfRepoId": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
+    "paramsB": 8.2,
+    "languages": ["en", "zh"],
+    "purposes": ["general"],
+    "maxContext": 131072,
+    "license": "mit",
+    "numLayers": 36,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 5225373760,
+        "ollamaTag": "deepseek-r1:8b-0528-qwen3-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 8851075136,
+        "ollamaTag": "deepseek-r1:8b-0528-qwen3-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "devstral-small-2-24b-instruct",
+    "name": "Devstral Small 2 24B Instruct",
+    "hfRepoId": "mistralai/Devstral-Small-2-24B-Instruct-2512",
+    "paramsB": 24,
+    "languages": ["en"],
+    "purposes": ["coding"],
+    "maxContext": 393216,
+    "license": "apache-2.0",
+    "numLayers": 40,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 15177370240,
+        "ollamaTag": "devstral-small-2:24b-instruct-2512-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 25909742208,
+        "ollamaTag": "devstral-small-2:24b-instruct-2512-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "exaone-3.5-2.4b-instruct",
+    "name": "EXAONE 3.5 2.4B Instruct",
+    "hfRepoId": "LGAI-EXAONE/EXAONE-3.5-2.4B-Instruct",
+    "paramsB": 2.4,
+    "languages": ["ko", "en"],
+    "purposes": ["general"],
+    "maxContext": 32768,
+    "license": "exaone",
+    "numLayers": 30,
+    "numKvHeads": 8,
+    "headDim": 80,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 1644918560,
+        "ollamaTag": "exaone3.5:2.4b-instruct-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 2838846240,
+        "ollamaTag": "exaone3.5:2.4b-instruct-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "exaone-3.5-32b-instruct",
+    "name": "EXAONE 3.5 32B Instruct",
+    "hfRepoId": "LGAI-EXAONE/EXAONE-3.5-32B-Instruct",
+    "paramsB": 32,
+    "languages": ["ko", "en"],
+    "purposes": ["general"],
+    "maxContext": 32768,
+    "license": "exaone",
+    "numLayers": 64,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 19343747808,
+        "ollamaTag": "exaone3.5:32b-instruct-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 34009557728,
+        "ollamaTag": "exaone3.5:32b-instruct-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "exaone-3.5-7.8b-instruct",
+    "name": "EXAONE 3.5 7.8B Instruct",
+    "hfRepoId": "LGAI-EXAONE/EXAONE-3.5-7.8B-Instruct",
+    "paramsB": 7.8,
+    "languages": ["ko", "en"],
+    "purposes": ["general"],
+    "maxContext": 32768,
+    "license": "exaone",
+    "numLayers": 32,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 4770650016,
+        "ollamaTag": "exaone3.5:7.8b-instruct-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 8312084384,
+        "ollamaTag": "exaone3.5:7.8b-instruct-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-12b-it",
+    "name": "Gemma 4 12B IT",
+    "hfRepoId": "google/gemma-4-12B-it",
+    "paramsB": 12,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 48,
+    "numKvHeads": 8,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 7381383680,
+        "ollamaTag": "gemma4:12b-it-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 12669645728,
+        "ollamaTag": "gemma4:12b-it-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-26b-a4b-it",
+    "name": "Gemma 4 26B A4B IT",
+    "hfRepoId": "google/gemma-4-26B-A4B-it",
+    "paramsB": 25.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 30,
+    "numKvHeads": 8,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 17987569344,
+        "ollamaTag": "gemma4:26b-a4b-it-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 26859860992,
+        "ollamaTag": "gemma4:26b-a4b-it-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-31b-it",
+    "name": "Gemma 4 31B IT",
+    "hfRepoId": "google/gemma-4-31B-it",
+    "paramsB": 31.3,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 60,
+    "numKvHeads": 16,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 18670033120,
+        "ollamaTag": "gemma4:31b-it-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 32635676896,
+        "ollamaTag": "gemma4:31b-it-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-e2b-it",
+    "name": "Gemma 4 E2B IT",
+    "hfRepoId": "google/gemma-4-E2B-it",
+    "paramsB": 5.1,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 131072,
+    "license": "apache-2.0",
+    "numLayers": 35,
+    "numKvHeads": 1,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 3502493472,
+        "ollamaTag": "gemma4:e2b-it-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 4967497152,
+        "ollamaTag": "gemma4:e2b-it-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-e4b-it",
+    "name": "Gemma 4 E4B IT",
+    "hfRepoId": "google/gemma-4-E4B-it",
+    "paramsB": 8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 131072,
+    "license": "apache-2.0",
+    "numLayers": 42,
+    "numKvHeads": 2,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 5493439296,
+        "ollamaTag": "gemma4:e4b-it-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 8031242688,
+        "ollamaTag": "gemma4:e4b-it-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "gpt-oss-20b",
+    "name": "gpt-oss 20B",
+    "hfRepoId": "openai/gpt-oss-20b",
+    "paramsB": 20.9,
+    "languages": ["en"],
+    "purposes": ["general", "coding"],
+    "maxContext": 131072,
+    "license": "apache-2.0",
+    "numLayers": 24,
+    "numKvHeads": 8,
+    "headDim": 64,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "MXFP4",
+        "fileSizeBytes": 13793422816,
+        "ollamaTag": "gpt-oss:20b"
+      }
+    ]
+  },
+  {
+    "id": "ministral-3-14b-instruct",
+    "name": "Ministral 3 14B Instruct",
+    "hfRepoId": "mistralai/Ministral-3-14B-Instruct-2512",
+    "paramsB": 13.9,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 40,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 9082522240,
+        "ollamaTag": "ministral-3:14b-instruct-2512-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 15214267008,
+        "ollamaTag": "ministral-3:14b-instruct-2512-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "ministral-3-3b-instruct",
+    "name": "Ministral 3 3B Instruct",
+    "hfRepoId": "mistralai/Ministral-3-3B-Instruct-2512",
+    "paramsB": 3.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 26,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 2953825504,
+        "ollamaTag": "ministral-3:3b-instruct-2512-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 4468886752,
+        "ollamaTag": "ministral-3:3b-instruct-2512-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "ministral-3-8b-instruct",
+    "name": "Ministral 3 8B Instruct",
+    "hfRepoId": "mistralai/Ministral-3-8B-Instruct-2512",
+    "paramsB": 8.9,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 34,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 6022221312,
+        "ollamaTag": "ministral-3:8b-instruct-2512-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 9862852096,
+        "ollamaTag": "ministral-3:8b-instruct-2512-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "phi-4",
+    "name": "Phi-4",
+    "hfRepoId": "microsoft/phi-4",
+    "paramsB": 14.7,
+    "languages": ["en"],
+    "purposes": ["general", "coding"],
+    "maxContext": 16384,
+    "license": "mit",
+    "numLayers": 40,
+    "numKvHeads": 10,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 9053114464,
+        "ollamaTag": "phi4:14b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 15580500064,
+        "ollamaTag": "phi4:14b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "phi-4-mini-instruct",
+    "name": "Phi-4 mini Instruct",
+    "hfRepoId": "microsoft/Phi-4-mini-instruct",
+    "paramsB": 3.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 131072,
+    "license": "mit",
+    "numLayers": 32,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 2491874624,
+        "ollamaTag": "phi4-mini:3.8b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 4084611392,
+        "ollamaTag": "phi4-mini:3.8b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen2.5-coder-14b-instruct",
+    "name": "Qwen2.5 Coder 14B Instruct",
+    "hfRepoId": "Qwen/Qwen2.5-Coder-14B-Instruct",
+    "paramsB": 14.8,
+    "languages": ["en"],
+    "purposes": ["coding"],
+    "maxContext": 32768,
+    "license": "apache-2.0",
+    "numLayers": 48,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 8988110784,
+        "ollamaTag": "qwen2.5-coder:14b-instruct-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 15701598144,
+        "ollamaTag": "qwen2.5-coder:14b-instruct-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen2.5-coder-7b-instruct",
+    "name": "Qwen2.5 Coder 7B Instruct",
+    "hfRepoId": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "paramsB": 7.6,
+    "languages": ["en"],
+    "purposes": ["coding"],
+    "maxContext": 32768,
+    "license": "apache-2.0",
+    "numLayers": 28,
+    "numKvHeads": 4,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 4683074048,
+        "ollamaTag": "qwen2.5-coder:7b-instruct-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 8098525696,
+        "ollamaTag": "qwen2.5-coder:7b-instruct-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3-1.7b",
+    "name": "Qwen3 1.7B",
+    "hfRepoId": "Qwen/Qwen3-1.7B",
+    "paramsB": 2,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 40960,
+    "license": "apache-2.0",
+    "numLayers": 28,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 1359279776,
+        "ollamaTag": "qwen3:1.7b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 2220088992,
+        "ollamaTag": "qwen3:1.7b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3-14b",
+    "name": "Qwen3 14B",
+    "hfRepoId": "Qwen/Qwen3-14B",
+    "paramsB": 14.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 40960,
+    "license": "apache-2.0",
+    "numLayers": 40,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 9276184896,
+        "ollamaTag": "qwen3:14b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 15895141696,
+        "ollamaTag": "qwen3:14b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3-8b",
+    "name": "Qwen3 8B",
+    "hfRepoId": "Qwen/Qwen3-8B",
+    "paramsB": 8.2,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 40960,
+    "license": "apache-2.0",
+    "numLayers": 36,
+    "numKvHeads": 8,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 5225374496,
+        "ollamaTag": "qwen3:8b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 8851075872,
+        "ollamaTag": "qwen3:8b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3-coder-30b-a3b-instruct",
+    "name": "Qwen3 Coder 30B A3B Instruct",
+    "hfRepoId": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+    "paramsB": 30.5,
+    "languages": ["en", "zh"],
+    "purposes": ["coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 48,
+    "numKvHeads": 4,
+    "headDim": 128,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 18556688736,
+        "ollamaTag": "qwen3-coder:30b-a3b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 32483934560,
+        "ollamaTag": "qwen3-coder:30b-a3b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3.5-4b",
+    "name": "Qwen3.5 4B",
+    "hfRepoId": "Qwen/Qwen3.5-4B",
+    "paramsB": 4.7,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 32,
+    "numKvHeads": 4,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 2648593216,
+        "ollamaTag": "qwen3.5:4b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 4482403136,
+        "ollamaTag": "qwen3.5:4b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3.5-9b",
+    "name": "Qwen3.5 9B",
+    "hfRepoId": "Qwen/Qwen3.5-9B",
+    "paramsB": 9.7,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 32,
+    "numKvHeads": 4,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 5629109120,
+        "ollamaTag": "qwen3.5:9b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 9527501696,
+        "ollamaTag": "qwen3.5:9b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3.6-27b",
+    "name": "Qwen3.6 27B",
+    "hfRepoId": "Qwen/Qwen3.6-27B",
+    "paramsB": 27.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 64,
+    "numKvHeads": 4,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 17420420832,
+        "ollamaTag": "qwen3.6:27b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 29047083200,
+        "ollamaTag": "qwen3.6:27b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3.6-35b-a3b",
+    "name": "Qwen3.6 35B A3B",
+    "hfRepoId": "Qwen/Qwen3.6-35B-A3B",
+    "paramsB": 36,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 40,
+    "numKvHeads": 2,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 23938321664,
+        "ollamaTag": "qwen3.6:35b-a3b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 37802149152,
+        "ollamaTag": "qwen3.6:35b-a3b-q8_0"
+      }
+    ]
+  },
+  {
+    "id": "qwen3.8-27b",
+    "name": "Qwen3.8 27B",
+    "hfRepoId": "Qwen/Qwen3.8-27B",
+    "paramsB": 27.8,
+    "languages": ["en", "ko", "zh", "ja"],
+    "purposes": ["general", "coding"],
+    "maxContext": 262144,
+    "license": "apache-2.0",
+    "numLayers": 64,
+    "numKvHeads": 4,
+    "headDim": 256,
+    "arenaNames": [],
+    "variants": [
+      {
+        "quantization": "Q4_K_M",
+        "fileSizeBytes": 16810714464,
+        "ollamaTag": "qwen3.8:27b-q4_K_M"
+      },
+      {
+        "quantization": "Q8_0",
+        "fileSizeBytes": 29047084384,
+        "ollamaTag": "qwen3.8:27b-q8_0"
+      }
+    ]
+  }
+]

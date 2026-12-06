@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { scoreResponse } from '../services/model-test-scoring';
 import { getTestItems, loadTestItems, TestItemsSchema } from './test-items';
 
 const valid = {
@@ -13,6 +14,21 @@ const valid = {
 describe('test-items.json', () => {
   it('배포되는 문항 데이터가 스키마를 통과한다', () => {
     expect(() => loadTestItems()).not.toThrow();
+  });
+
+  it('목적마다 기본 테스트 한 번 분량(10개)의 문항이 있다', () => {
+    const count = (purpose: string) =>
+      loadTestItems().filter((i) => i.purpose === purpose).length;
+
+    expect(count('general')).toBe(10);
+    expect(count('coding')).toBe(10);
+  });
+
+  it('모든 문항은 정답을 그대로 답하면 정답, 엉뚱한 답이면 오답으로 채점된다', () => {
+    for (const item of loadTestItems()) {
+      expect(scoreResponse(item, item.answer).isCorrect, item.id).toBe(true);
+      expect(scoreResponse(item, 'Answer: ???').isCorrect, item.id).toBe(false);
+    }
   });
 
   it('목적이 같은 문항만 돌려준다', async () => {

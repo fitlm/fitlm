@@ -312,6 +312,54 @@ function streamResponse(
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 
+describe('createOllamaClient.listRunning', () => {
+  it('GET /api/ps의 모델을 읽고 형식이 다른 항목은 건너뛴다', async () => {
+    const urls: string[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url) => {
+        urls.push(url);
+        return jsonResponse({
+          models: [
+            {
+              name: 'qwen3:8b',
+              size: 6e9,
+              size_vram: 4.5e9,
+              expires_at: '2026-12-06T10:05:00Z',
+            },
+            { name: 'gemma4:e4b' },
+            { size: 1 },
+          ],
+        });
+      },
+    });
+
+    await expect(client.listRunning()).resolves.toEqual([
+      {
+        name: 'qwen3:8b',
+        sizeBytes: 6e9,
+        sizeVramBytes: 4.5e9,
+        expiresAt: '2026-12-06T10:05:00Z',
+      },
+      {
+        name: 'gemma4:e4b',
+        sizeBytes: null,
+        sizeVramBytes: null,
+        expiresAt: null,
+      },
+    ]);
+    expect(urls).toEqual(['http://ollama.test/api/ps']);
+  });
+
+  it('형식이 다르면 OLLAMA_UNAVAILABLE', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ nope: true }),
+    });
+
+    await expectOllamaError(client.listRunning(), 'OLLAMA_UNAVAILABLE');
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];
@@ -430,6 +478,124 @@ describe('createOllamaClient.generateStream', () => {
     for (const client of [refused, notFound]) {
       await expectOllamaError(
         client.generateStream({ model: 'm', prompt: 'P', onChunk: () => {} }),
+        'OLLAMA_UNAVAILABLE',
+      );
+    }
+  });
+});
+
+describe('createOllamaClient.chatStream', () => {
+  it('/api/chat으로 메시지·옵션을 보내고 답 조각과 측정값을 돌려준다', async () => {
+    const chunks: string[] = [];
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: (url, init) => {
+        requests.push({ url, init });
+        return streamResponse([
+          line({ message: { role: 'assistant', thinking: '음' }, done: false }),
+          line({
+            message: { role: 'assistant', content: '안녕' },
+            done: false,
+          }),
+          line({
+            message: { role: 'assistant', content: '하세요' },
+            done: false,
+          }),
+          line({
+            message: { role: 'assistant', content: '' },
+            done: true,
+            done_reason: 'length',
+            prompt_eval_count: 30,
+            eval_count: 2,
+            eval_duration: 1e8,
+            load_duration: 5e8,
+          }),
+        ])(url, init);
+      },
+    });
+
+    const result = await client.chatStream({
+      model: 'qwen3:8b',
+      messages: [
+        { role: 'system', content: 'S' },
+        { role: 'user', content: 'U' },
+      ],
+      options: { num_ctx: 8192 },
+      onChunk: (t) => chunks.push(t),
+    });
+
+    expect(chunks).toEqual(['안녕', '하세요']);
+    expect(result).toEqual({
+      content: '안녕하세요',
+      doneReason: 'length',
+      promptEvalCount: 30,
+      evalCount: 2,
+      evalDurationNs: 1e8,
+      loadDurationNs: 5e8,
+    });
+    expect(requests[0]?.url).toBe('http://ollama.test/api/chat');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen3:8b',
+      messages: [
+        { role: 'system', content: 'S' },
+        { role: 'user', content: 'U' },
+      ],
+      stream: true,
+      options: { num_ctx: 8192 },
+    });
+  });
+
+  it('측정값이 없으면 null', async () => {
+    const client = createOllamaClient({
+      fetch: streamResponse([line({ done: true })]),
+    });
+
+    await expect(
+      client.chatStream({ model: 'm', messages: [], onChunk: () => {} }),
+    ).resolves.toEqual({
+      content: '',
+      doneReason: null,
+      promptEvalCount: null,
+      evalCount: null,
+      evalDurationNs: null,
+      loadDurationNs: null,
+    });
+  });
+
+  it('토큰 사이 무응답이 timeoutMs를 넘으면 OLLAMA_TIMEOUT', async () => {
+    const chunks: string[] = [];
+    const client = createOllamaClient({
+      timeoutMs: 20,
+      fetch: streamResponse([line({ message: { content: 'a' } })], {
+        hang: true,
+      }),
+    });
+
+    await expectOllamaError(
+      client.chatStream({
+        model: 'm',
+        messages: [],
+        onChunk: (t) => chunks.push(t),
+      }),
+      'OLLAMA_TIMEOUT',
+    );
+    expect(chunks).toEqual(['a']);
+  });
+
+  it('error 줄이나 연결 실패면 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: streamResponse([line({ error: 'model not found' })]),
+      }),
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+    ]) {
+      await expectOllamaError(
+        client.chatStream({ model: 'm', messages: [], onChunk: () => {} }),
         'OLLAMA_UNAVAILABLE',
       );
     }

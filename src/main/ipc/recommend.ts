@@ -15,13 +15,23 @@ import { loadModels } from '../seed/models';
 import type { GeminiKeyService } from '../services/gemini-key';
 import { latestScoresByModel } from '../services/leaderboard-service';
 import { findLatestModelSummaries } from '../services/model-test-results';
-import { createRecommendation } from '../services/recommend-create';
+import {
+  createRecommendation,
+  type RecommendRequest,
+} from '../services/recommend-create';
+import { recordDecision } from '../services/chat-compare';
+import { ChatSessionNotFoundError } from '../services/chat-service';
+import { createChatSessionRepository } from '../db/chat-session-repository';
 import { decideModel } from '../services/recommend-decide';
 import {
   pickExplainModel,
   RecommendationExplainer,
 } from '../services/recommend-explain';
-import { IPC, type ExplanationChunk } from '../../shared/ipc';
+import {
+  IPC,
+  type ExplanationChunk,
+  type RecommendationResponse,
+} from '../../shared/ipc';
 import { createRecommendHandlers } from './recommend-handlers';
 
 function broadcastChunk(chunk: ExplanationChunk) {
@@ -30,6 +40,27 @@ function broadcastChunk(chunk: ExplanationChunk) {
       window.webContents.send(IPC.recommend.explainChunk, chunk);
     }
   }
+}
+
+// F1-3 추천 만들기. recommend:create와 챗봇 chat:recommend(F5-3)가 같이 쓴다.
+export function createRecommendationCreator(
+  db: DatabaseSync,
+  gemini: GeminiKeyService | null,
+): (request: RecommendRequest) => Promise<RecommendationResponse> {
+  const recommendations = createRecommendationRepository(db);
+  const leaderboard = createLeaderboardRepository(db);
+  const geminiClient = createGeminiClient();
+  return (request) =>
+    createRecommendation(
+      {
+        models: loadModels(),
+        getLeaderboardScores: () => latestScoresByModel(leaderboard),
+        loadKey: () => gemini?.loadKey() ?? null,
+        generateJson: geminiClient.generateJson,
+        saveRecommendation: recommendations.saveRecommendation,
+      },
+      request,
+    );
 }
 
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
@@ -47,7 +78,6 @@ export function registerRecommendIpc(
     const ollama = createOllamaClient();
     const geminiClient = createGeminiClient();
     const decisions = createDecisionRepository(db);
-    const leaderboard = createLeaderboardRepository(db);
     const hardwareProfile = createHardwareProfileReader(db);
     const explainer = new RecommendationExplainer({
       getRecommendation: recommendations.getRecommendation,
@@ -59,34 +89,42 @@ export function registerRecommendIpc(
         ),
       generateStream: ollama.generateStream,
     });
+    const chatSessions = createChatSessionRepository(db);
     handlers = createRecommendHandlers({
-      create: (request) =>
-        createRecommendation(
-          {
-            models: loadModels(),
-            getLeaderboardScores: () => latestScoresByModel(leaderboard),
-            loadKey: () => gemini?.loadKey() ?? null,
-            generateJson: geminiClient.generateJson,
-            saveRecommendation: recommendations.saveRecommendation,
-          },
-          request,
-        ),
+      create: createRecommendationCreator(db, gemini),
       getStoredHardware: hardwareProfile.getStoredHardware,
       explainer,
       getRecommendation: recommendations.getRecommendation,
       onChunk: broadcastChunk,
-      decide: (input) =>
-        decideModel(
+      decide: async ({ sessionId, ...input }) => {
+        if (sessionId !== undefined && !chatSessions.getSession(sessionId)) {
+          throw new ChatSessionNotFoundError(sessionId);
+        }
+        const saved: { id: number | null } = { id: null };
+        const response = await decideModel(
           {
             getRecommendation: recommendations.getRecommendation,
             getRun: testRuns.getRun,
             getResults: testRuns.getResults,
             loadKey: () => gemini?.loadKey() ?? null,
             generateJson: geminiClient.generateJson,
-            saveDecision: decisions.saveDecision,
+            saveDecision: (decision) => {
+              saved.id = decisions.saveDecision(decision);
+            },
           },
           input,
-        ),
+        );
+        // 챗봇 비교 단계(F5-3)에서 불렀으면 결정을 세션에 남긴다
+        if (sessionId !== undefined && saved.id !== null) {
+          recordDecision(
+            chatSessions,
+            sessionId,
+            saved.id,
+            new Date().toISOString(),
+          );
+        }
+        return response;
+      },
     });
   }
 

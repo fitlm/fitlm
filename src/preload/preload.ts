@@ -1,8 +1,12 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC,
+  type ChatCompareProgress,
+  type ChatSendChunk,
   type ExplanationChunk,
   type FitlmApi,
+  type InstalledPullProgress,
+  type ResourceSample,
   type TestRunProgress,
 } from '../shared/ipc';
 
@@ -26,6 +30,18 @@ const api: FitlmApi = {
   },
   gpus: {
     list: (input) => ipcRenderer.invoke(IPC.gpus.list, input),
+  },
+  dashboard: {
+    start: (input) => ipcRenderer.invoke(IPC.dashboard.start, input),
+    stop: () => ipcRenderer.invoke(IPC.dashboard.stop),
+    onMetrics: (callback) => {
+      const listener = (_event: IpcRendererEvent, sample: ResourceSample) =>
+        callback(sample);
+      ipcRenderer.on(IPC.dashboard.metrics, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.dashboard.metrics, listener);
+      };
+    },
   },
   hardware: {
     detect: (input) => ipcRenderer.invoke(IPC.hardware.detect, input),
@@ -62,6 +78,49 @@ const api: FitlmApi = {
       ipcRenderer.on(IPC.test.runProgress, listener);
       return () => {
         ipcRenderer.removeListener(IPC.test.runProgress, listener);
+      };
+    },
+  },
+  chat: {
+    createSession: (input) => ipcRenderer.invoke(IPC.chat.createSession, input),
+    listSessions: () => ipcRenderer.invoke(IPC.chat.listSessions),
+    getSession: (input) => ipcRenderer.invoke(IPC.chat.getSession, input),
+    deleteSession: (input) => ipcRenderer.invoke(IPC.chat.deleteSession, input),
+    send: (input) => ipcRenderer.invoke(IPC.chat.send, input),
+    cancelSend: (input) => ipcRenderer.invoke(IPC.chat.sendCancel, input),
+    startSolve: (input) => ipcRenderer.invoke(IPC.chat.startSolve, input),
+    recommend: (input) => ipcRenderer.invoke(IPC.chat.recommend, input),
+    startCompare: (input) => ipcRenderer.invoke(IPC.chat.startCompare, input),
+    cancelCompare: (input) =>
+      ipcRenderer.invoke(IPC.chat.startCompareCancel, input),
+    onCompareProgress: (callback) => {
+      const listener = (
+        _event: IpcRendererEvent,
+        progress: ChatCompareProgress,
+      ) => callback(progress);
+      ipcRenderer.on(IPC.chat.compareProgress, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.chat.compareProgress, listener);
+      };
+    },
+    onSendChunk: (callback) => {
+      const listener = (_event: IpcRendererEvent, chunk: ChatSendChunk) =>
+        callback(chunk);
+      ipcRenderer.on(IPC.chat.sendChunk, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.chat.sendChunk, listener);
+      };
+    },
+  },
+  installed: {
+    onPullProgress: (callback) => {
+      const listener = (
+        _event: IpcRendererEvent,
+        progress: InstalledPullProgress,
+      ) => callback(progress);
+      ipcRenderer.on(IPC.installed.pullProgress, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.installed.pullProgress, listener);
       };
     },
   },

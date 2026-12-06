@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { withTransaction } from './connection';
 import type {
   TestResultQueries,
   TestRunRecord,
@@ -136,8 +137,9 @@ export function createTestRunRepository(
 ): TestRunRepository {
   const insertRun = db.prepare(
     `INSERT INTO test_runs
-       (purpose, mode, session_id, model_tags_json, item_ids_json, status, started_at)
-     VALUES (?, ?, ?, ?, ?, 'running', ?)`,
+       (purpose, mode, fallback_reason, session_id, model_tags_json, item_ids_json,
+        status, started_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`,
   );
   const selectSession = db.prepare('SELECT 1 FROM chat_sessions WHERE id = ?');
   const insertResult = db.prepare(
@@ -145,6 +147,14 @@ export function createTestRunRepository(
        (run_id, item_id, ollama_tag, question, is_correct, answer, score,
         judge_reason, latency_ms, tokens_per_sec, response_text, error, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateItems = db.prepare(
+    `UPDATE test_runs SET mode = ?, fallback_reason = ?, item_ids_json = ?
+      WHERE id = ?`,
+  );
+  const updateScore = db.prepare(
+    `UPDATE test_results SET score = ?, judge_reason = ?
+      WHERE run_id = ? AND ollama_tag = ? AND item_id = ?`,
   );
   const updateFinished = db.prepare(
     'UPDATE test_runs SET status = ?, finished_at = ? WHERE id = ?',
@@ -169,6 +179,7 @@ export function createTestRunRepository(
     async createRun({
       purpose,
       mode,
+      fallbackReason,
       sessionId,
       modelTags,
       itemIds,
@@ -181,12 +192,26 @@ export function createTestRunRepository(
       const { lastInsertRowid } = insertRun.run(
         purpose,
         mode,
+        fallbackReason,
         sessionId,
         JSON.stringify(modelTags),
         JSON.stringify(itemIds),
         startedAt,
       );
       return Number(lastInsertRowid);
+    },
+
+    async updateRunItems(runId, { mode, fallbackReason, itemIds }) {
+      updateItems.run(mode, fallbackReason, JSON.stringify(itemIds), runId);
+    },
+
+    // 한 모델의 채점을 한 번에 반영해, 일부만 점수가 들어간 상태가 남지 않게 한다
+    async saveItemScores(runId, ollamaTag, scores) {
+      withTransaction(db, () => {
+        for (const s of scores) {
+          updateScore.run(s.score, s.judgeReason, runId, ollamaTag, s.itemId);
+        }
+      });
     },
 
     async saveItemResult(runId, result) {

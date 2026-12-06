@@ -23,6 +23,11 @@ export const IPC = {
   gpus: {
     list: 'gpus:list',
   },
+  dashboard: {
+    start: 'dashboard:start',
+    stop: 'dashboard:stop',
+    metrics: 'dashboard:metrics',
+  },
   hardware: {
     detect: 'hardware:detect',
   },
@@ -44,6 +49,24 @@ export const IPC = {
     runCancel: 'test:run:cancel',
     getResult: 'test:getResult',
     listRuns: 'test:listRuns',
+  },
+  chat: {
+    createSession: 'chat:createSession',
+    listSessions: 'chat:listSessions',
+    getSession: 'chat:getSession',
+    deleteSession: 'chat:deleteSession',
+    send: 'chat:send',
+    sendChunk: 'chat:send:chunk',
+    sendCancel: 'chat:send:cancel',
+    startSolve: 'chat:startSolve',
+    recommend: 'chat:recommend',
+    startCompare: 'chat:startCompare',
+    startCompareCancel: 'chat:startCompare:cancel',
+    compareProgress: 'chat:compare:progress',
+  },
+  // F4-4. 받기 채널(installed:pull 등)은 F4 담당이 추가한다. 챗봇 비교(F5-3)가 먼저 쓰는 진행률 이벤트만 둔다.
+  installed: {
+    pullProgress: 'installed:pull:progress',
   },
 } as const;
 
@@ -70,6 +93,39 @@ export type FallbackReason =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
+
+// F6-1. 측정할 수 없는 값은 0이 아니라 null이다(화면은 "이 PC에서는 측정할 수 없음").
+export type GpuSample = {
+  name: string | null;
+  utilPct: number | null;
+  vramUsedBytes: number | null;
+  vramTotalBytes: number | null;
+  temperatureC: number | null;
+};
+
+// F6-2. Ollama /api/ps로 읽은, 지금 메모리에 올라간 모델
+export type LoadedModel = {
+  ollamaTag: string;
+  sizeBytes: number | null;
+  sizeVramBytes: number | null;
+  // sizeVramBytes ÷ sizeBytes(0~100). 100 미만이면 일부가 CPU에서 돈다
+  gpuPct: number | null;
+  // 이 시각에 자동으로 내려간다
+  expiresAt: string | null;
+};
+
+export type ResourceSample = {
+  at: string;
+  cpuLoadPct: number | null;
+  ramUsedBytes: number | null;
+  ramTotalBytes: number | null;
+  gpus: GpuSample[];
+  // Ollama 서버에 연결하지 못하면 null(화면은 "Ollama 꺼짐"). 프로세스 값은 10초마다 갱신하고 못 읽으면 null
+  ollama: { cpuPct: number | null; memBytes: number | null } | null;
+  loadedModels: LoadedModel[];
+  // Ollama 모델 폴더가 있는 디스크. 60초마다 갱신
+  diskFreeBytes: number | null;
+};
 
 // F3-1·F3-2. 하드웨어 메모리 구성. cpu_only는 GPU 항목이 아니라 프로필 전체의 값이다.
 export type HardwareMemoryType = 'dedicated' | 'unified' | 'cpu_only';
@@ -348,6 +404,117 @@ export type AppSettings = {
 
 export type AppSettingKey = keyof AppSettings;
 
+// F5 챗봇. 한 문제 = 한 세션이고 상담(Gemini) → 비교(앱) → 해결(로컬 모델) 단계로 이어진다(기능명세 8장).
+export type ChatSessionId = number;
+export type ChatMessageId = number;
+export type ChatStage = 'consult' | 'compare' | 'solve';
+export type ChatRole = 'user' | 'assistant' | 'system';
+// 카드 kind의 content는 가리키는 id의 JSON이다(docs/db-schema.md 6.8)
+export type ChatMessageKind =
+  | 'text'
+  | 'recommendation'
+  | 'compare'
+  | 'decision'
+  | 'handoff';
+export type ChatProvider = 'gemini' | 'ollama';
+export type ChatFinishReason = 'stop' | 'length' | 'cancelled' | 'error';
+
+// F5-2 상담에서 Gemini가 파악한 내용. ready이고 purpose가 있으면 추천(F5-3)으로 넘길 수 있다.
+export type ChatIntake = {
+  ready: boolean;
+  title: string | null;
+  purpose: string | null;
+  language: string | null;
+  contextLength: number;
+  problemSummary: string | null;
+};
+
+// F5-5 메시지별 추론 기록. 사용자 메시지와 앱 카드는 provider·model과 측정값이 null이다.
+export type ChatMessage = {
+  id: ChatMessageId;
+  sessionId: ChatSessionId;
+  role: ChatRole;
+  kind: ChatMessageKind;
+  stage: ChatStage;
+  content: string;
+  provider: ChatProvider | null;
+  model: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  ttftMs: number | null;
+  latencyMs: number | null;
+  loadMs: number | null;
+  tokensPerSec: number | null;
+  // 보낸 Ollama 옵션(num_ctx 등). 해결 대화에서 문맥 넘침으로 오래된 메시지를 빼고 보냈으면
+  // droppedMessages(뺀 개수)도 들어 있다. 화면은 "앞 대화 일부를 모델이 보지 못합니다"를 띄운다
+  options: Record<string, unknown> | null;
+  // 카드 메시지(F5-3)의 내용. chat:getSession이 content의 id로 채운다
+  // kind: recommendation이면 F1-3 응답, kind: decision이면 F1-8 응답. 비교 카드(runId)는 test:getResult로 불러온다
+  recommendation?: RecommendationResponse;
+  decision?: DecisionResponse;
+  // 생성 중이면 null
+  finishReason: ChatFinishReason | null;
+  // 상담은 5장 fallbackReason 값, 해결 대화는 OLLAMA_TIMEOUT·OLLAMA_UNAVAILABLE
+  error: string | null;
+  createdAt: string;
+};
+
+export type ChatSessionSummary = {
+  id: ChatSessionId;
+  // 첫 사용자 메시지 전까지 빈 문자열
+  title: string;
+  stage: ChatStage;
+  chosenOllamaTag: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatSessionDetail = ChatSessionSummary & {
+  intake: ChatIntake | null;
+  problemSummary: string | null;
+  recommendationId: RecommendationId | null;
+  runId: TestRunId | null;
+  decisionId: number | null;
+  // 시간순
+  messages: ChatMessage[];
+};
+
+export type ChatSendResponse = {
+  userMessageId: ChatMessageId;
+  assistantMessageId: ChatMessageId;
+};
+
+// F5-3. chat:startCompare 단계 이벤트
+export type ChatCompareStep = 'pull' | 'test' | 'done' | 'failed' | 'cancelled';
+
+export type ChatCompareProgress = {
+  sessionId: ChatSessionId;
+  jobId: string;
+  step: ChatCompareStep;
+  // 테스트를 시작한 뒤부터 있다
+  runId?: TestRunId;
+};
+
+// F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다
+export type InstalledPullProgress = {
+  jobId: string;
+  ollamaTag: string;
+  completedBytes?: number;
+  totalBytes?: number;
+  status: string;
+};
+
+// 상담(Gemini)은 완성된 답을 done 조각 하나로, 해결(Ollama)은 토큰 조각들로 보낸다.
+// 해결 대화의 done 조각은 text가 빈 문자열이고, 완성된 답은 message.content에 있다.
+export type ChatSendChunk = {
+  sessionId: ChatSessionId;
+  messageId: ChatMessageId;
+  text: string;
+  done: boolean;
+  // done이면 저장된 메시지(추론 기록·오류 포함)
+  message?: ChatMessage;
+};
+
 export type FitlmApi = {
   settings: {
     get: <K extends AppSettingKey>(input: {
@@ -374,6 +541,16 @@ export type FitlmApi = {
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
+  };
+  dashboard: {
+    // 최근 30분 버퍼를 돌려주고 이후 intervalMs(1,000~10,000, 기본 2,000)마다 onMetrics로 보낸다.
+    // 이미 시작했으면 간격만 바꾼다.
+    start: (input?: {
+      intervalMs?: number;
+    }) => Promise<IpcResult<{ samples: ResourceSample[] }>>;
+    // 보내기를 멈추고 5초 수집으로 돌아간다.
+    stop: () => Promise<IpcResult<null>>;
+    onMetrics: (callback: (sample: ResourceSample) => void) => () => void;
   };
   gpus: {
     // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.
@@ -410,9 +587,11 @@ export type FitlmApi = {
     }) => Promise<IpcResult<null>>;
     onExplainChunk: (callback: (chunk: ExplanationChunk) => void) => () => void;
     // F1-8. Gemini를 못 쓰면 규칙(정답률 → 속도)으로 정하고 source: rule로 알려 준다.
+    // sessionId를 주면 결정 id를 그 챗봇 세션에 저장하고 결정 카드를 남긴다(F5-3).
     decide: (input: {
       recommendationId: RecommendationId;
       runId: TestRunId;
+      sessionId?: ChatSessionId;
     }) => Promise<IpcResult<DecisionResponse>>;
   };
   test: {
@@ -429,6 +608,56 @@ export type FitlmApi = {
     // 구독 해제 함수를 돌려준다.
     onRunProgress: (
       callback: (progress: TestRunProgress) => void,
+    ) => () => void;
+  };
+  chat: {
+    // ollamaTag가 없으면 상담 단계(Gemini 키 필요), 있으면 바로 해결 단계로 만든다.
+    createSession: (input: {
+      ollamaTag?: string;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
+    listSessions: () => Promise<IpcResult<{ items: ChatSessionSummary[] }>>;
+    getSession: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
+    deleteSession: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<null>>;
+    // 사용자 메시지를 저장하고 id를 바로 돌려준다. 답은 onSendChunk로 온다.
+    send: (input: {
+      sessionId: ChatSessionId;
+      text: string;
+    }) => Promise<IpcResult<ChatSendResponse>>;
+    cancelSend: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<null>>;
+    // 고른 로컬 모델로 해결 단계를 시작한다. 해결 중에 부르면 모델을 바꾼다(새 구분선).
+    startSolve: (input: {
+      sessionId: ChatSessionId;
+      ollamaTag: string;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
+    // 상담 intake로 F1-3 추천을 받아 비교 단계로 넘어간다. 추천 카드도 대화에 남긴다.
+    // hardware를 생략하면 저장된 PC 사양을 쓰고, 그것도 없으면 VALIDATION_ERROR.
+    recommend: (input: {
+      sessionId: ChatSessionId;
+      limit?: number;
+      hardware?: HardwareInput;
+    }) => Promise<IpcResult<RecommendationResponse>>;
+    // 이번 추천 후보 1~2개를 받고(없는 것만) 테스트한다. jobId를 바로 돌려주고 진행은 onCompareProgress로 온다.
+    startCompare: (input: {
+      sessionId: ChatSessionId;
+      ollamaTags: string[];
+    }) => Promise<IpcResult<{ jobId: string }>>;
+    cancelCompare: (input: { jobId: string }) => Promise<IpcResult<null>>;
+    onCompareProgress: (
+      callback: (progress: ChatCompareProgress) => void,
+    ) => () => void;
+    // 구독 해제 함수를 돌려준다.
+    onSendChunk: (callback: (chunk: ChatSendChunk) => void) => () => void;
+  };
+  installed: {
+    // 모델 받기 진행률(F4-4). 지금은 챗봇 비교(F5-3)가 받을 때 보낸다.
+    onPullProgress: (
+      callback: (progress: InstalledPullProgress) => void,
     ) => () => void;
   };
 };
