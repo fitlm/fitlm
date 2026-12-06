@@ -10,8 +10,10 @@ import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
+import { registerDashboardIpc } from './ipc/dashboard';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
+import type { ResourceMonitor } from './services/resource-monitor';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -19,6 +21,7 @@ if (started) {
 }
 
 let userDb: DatabaseSync | null = null;
+let resourceMonitor: ResourceMonitor | null = null;
 
 async function initUserDb() {
   try {
@@ -41,6 +44,14 @@ const createWindow = () => {
       sandbox: true,
     },
   });
+
+  // 창을 최소화하거나 숨기면 대시보드 보내기를 멈추고 5초 수집으로 돌아간다(F6-1)
+  const setVisible = (visible: boolean) =>
+    resourceMonitor?.setWindowVisible(visible);
+  mainWindow.on('minimize', () => setVisible(false));
+  mainWindow.on('hide', () => setVisible(false));
+  mainWindow.on('restore', () => setVisible(true));
+  mainWindow.on('show', () => setVisible(true));
 
   // and load the index.html of the app.
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -71,6 +82,7 @@ app.whenReady().then(async () => {
   registerModelsIpc();
   registerOllamaIpc();
   registerGpusIpc();
+  resourceMonitor = registerDashboardIpc();
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb);
   registerRecommendIpc(userDb, gemini);
@@ -95,6 +107,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  resourceMonitor?.shutdown();
   userDb?.close();
   userDb = null;
 });

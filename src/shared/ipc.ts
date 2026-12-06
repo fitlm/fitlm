@@ -23,6 +23,11 @@ export const IPC = {
   gpus: {
     list: 'gpus:list',
   },
+  dashboard: {
+    start: 'dashboard:start',
+    stop: 'dashboard:stop',
+    metrics: 'dashboard:metrics',
+  },
   leaderboard: {
     fetch: 'leaderboard:fetch',
     listSnapshots: 'leaderboard:listSnapshots',
@@ -67,6 +72,39 @@ export type FallbackReason =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
+
+// F6-1. 측정할 수 없는 값은 0이 아니라 null이다(화면은 "이 PC에서는 측정할 수 없음").
+export type GpuSample = {
+  name: string | null;
+  utilPct: number | null;
+  vramUsedBytes: number | null;
+  vramTotalBytes: number | null;
+  temperatureC: number | null;
+};
+
+// F6-2. Ollama /api/ps로 읽은, 지금 메모리에 올라간 모델
+export type LoadedModel = {
+  ollamaTag: string;
+  sizeBytes: number | null;
+  sizeVramBytes: number | null;
+  // sizeVramBytes ÷ sizeBytes(0~100). 100 미만이면 일부가 CPU에서 돈다
+  gpuPct: number | null;
+  // 이 시각에 자동으로 내려간다
+  expiresAt: string | null;
+};
+
+export type ResourceSample = {
+  at: string;
+  cpuLoadPct: number | null;
+  ramUsedBytes: number | null;
+  ramTotalBytes: number | null;
+  gpus: GpuSample[];
+  // Ollama 서버에 연결하지 못하면 null(화면은 "Ollama 꺼짐"). 프로세스 값은 10초마다 갱신하고 못 읽으면 null
+  ollama: { cpuPct: number | null; memBytes: number | null } | null;
+  loadedModels: LoadedModel[];
+  // Ollama 모델 폴더가 있는 디스크. 60초마다 갱신
+  diskFreeBytes: number | null;
+};
 
 // F3-1·F3-2. 하드웨어 메모리 구성. cpu_only는 GPU 항목이 아니라 프로필 전체의 값이다.
 export type HardwareMemoryType = 'dedicated' | 'unified' | 'cpu_only';
@@ -348,6 +386,16 @@ export type FitlmApi = {
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
+  };
+  dashboard: {
+    // 최근 30분 버퍼를 돌려주고 이후 intervalMs(1,000~10,000, 기본 2,000)마다 onMetrics로 보낸다.
+    // 이미 시작했으면 간격만 바꾼다.
+    start: (input?: {
+      intervalMs?: number;
+    }) => Promise<IpcResult<{ samples: ResourceSample[] }>>;
+    // 보내기를 멈추고 5초 수집으로 돌아간다.
+    stop: () => Promise<IpcResult<null>>;
+    onMetrics: (callback: (sample: ResourceSample) => void) => () => void;
   };
   gpus: {
     // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.

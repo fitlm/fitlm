@@ -3,6 +3,7 @@ import {
   IPC,
   type ExplanationChunk,
   type FitlmApi,
+  type ResourceSample,
   type TestRunProgress,
 } from '../shared/ipc';
 
@@ -26,6 +27,18 @@ const api: FitlmApi = {
   },
   gpus: {
     list: (input) => ipcRenderer.invoke(IPC.gpus.list, input),
+  },
+  dashboard: {
+    start: (input) => ipcRenderer.invoke(IPC.dashboard.start, input),
+    stop: () => ipcRenderer.invoke(IPC.dashboard.stop),
+    onMetrics: (callback) => {
+      const listener = (_event: IpcRendererEvent, sample: ResourceSample) =>
+        callback(sample);
+      ipcRenderer.on(IPC.dashboard.metrics, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.dashboard.metrics, listener);
+      };
+    },
   },
   leaderboard: {
     fetch: () => ipcRenderer.invoke(IPC.leaderboard.fetch),
