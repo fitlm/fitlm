@@ -72,7 +72,7 @@ app.whenReady().then(async () => {
   registerOllamaIpc();
   registerGpusIpc();
   registerLeaderboardIpc(userDb);
-  registerTestIpc(userDb);
+  registerTestIpc(userDb, gemini);
   registerRecommendIpc(userDb, gemini);
   createWindow();
 

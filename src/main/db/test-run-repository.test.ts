@@ -44,6 +44,7 @@ describe('createTestRunRepository', () => {
     return repo.createRun({
       purpose: 'general',
       mode: 'benchmark',
+      fallbackReason: null,
       sessionId: null,
       modelTags,
       itemIds: ['mmlu-1', 'mmlu-2'],
@@ -144,6 +145,7 @@ describe('createTestRunRepository', () => {
       repo.createRun({
         purpose: 'general',
         mode: 'benchmark',
+        fallbackReason: null,
         sessionId,
         modelTags: ['qwen2.5:7b'],
         itemIds: ['mmlu-1'],
@@ -172,6 +174,54 @@ describe('createTestRunRepository', () => {
       fallbackReason: 'OFFLINE',
       sessionId: 1,
     });
+  });
+
+  it('맞춤 출제 뒤 실행의 방식·대체 이유·문항을 바꾼다', async () => {
+    const runId = await newRun();
+    await repo.updateRunItems(runId, {
+      mode: 'benchmark',
+      fallbackReason: 'OFFLINE',
+      itemIds: ['mmlu-9'],
+    });
+
+    expect(repo.getRun(runId)).toMatchObject({
+      mode: 'benchmark',
+      fallbackReason: 'OFFLINE',
+    });
+    expect(
+      db.prepare('SELECT item_ids_json FROM test_runs WHERE id = ?').get(runId),
+    ).toEqual({ item_ids_json: '["mmlu-9"]' });
+  });
+
+  it('채점 점수와 이유는 해당 모델·문항 결과에만 붙는다', async () => {
+    const runId = await newRun(T0, ['a:7b', 'b:8b']);
+    const unscored = (ollamaTag: string, itemId: string) =>
+      result({
+        itemId,
+        ollamaTag,
+        isCorrect: null,
+        answer: null,
+        score: null,
+      });
+    for (const tag of ['a:7b', 'b:8b']) {
+      await repo.saveItemResult(runId, unscored(tag, 'custom-1'));
+      await repo.saveItemResult(runId, unscored(tag, 'custom-2'));
+    }
+
+    await repo.saveItemScores(runId, 'a:7b', [
+      { itemId: 'custom-1', score: 7.5, judgeReason: '좋음' },
+    ]);
+
+    expect(
+      repo
+        .getResults(runId)
+        .map((r) => [r.ollamaTag, r.itemId, r.score, r.judgeReason]),
+    ).toEqual([
+      ['a:7b', 'custom-1', 7.5, '좋음'],
+      ['a:7b', 'custom-2', null, null],
+      ['b:8b', 'custom-1', null, null],
+      ['b:8b', 'custom-2', null, null],
+    ]);
   });
 
   it('종료 상태와 시각을 기록한다', async () => {

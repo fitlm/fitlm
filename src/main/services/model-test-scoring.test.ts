@@ -142,6 +142,8 @@ describe('extractFinalAnswer', () => {
     ['So the answer is 7 apples.\nDone.', '7 apples.'],
     ['계산하면\n정답: 15', '15'],
     ['first line\n\n  last line  \n', 'last line'],
+    ["```python\n'POO'\n```", "'POO'"],
+    ["The result is:\n```\n'POO'\n```\n", "'POO'"],
   ])('%j → %j', (response, expected) => {
     expect(extractFinalAnswer(response)).toBe(expected);
   });
@@ -149,6 +151,7 @@ describe('extractFinalAnswer', () => {
   it('빈 응답이면 null', () => {
     expect(extractFinalAnswer('  \n ')).toBeNull();
     expect(extractFinalAnswer('<think>...')).toBeNull();
+    expect(extractFinalAnswer('```\n```')).toBeNull();
   });
 });
 
@@ -208,5 +211,35 @@ describe('scoreResponse', () => {
     expect(
       scoreResponse(open('Paris'), 'Answer: Paris, France').isCorrect,
     ).toBe(false);
+  });
+
+  it('따옴표로 감싼 파이썬 문자열 정답은 대소문자·공백·기호까지 그대로 비교한다', () => {
+    const literal = (answer: string) =>
+      open(answer, { benchmark: 'cruxeval-o', purpose: 'coding' });
+
+    expect(scoreResponse(literal("'UppEr'"), "'UppEr'").isCorrect).toBe(true);
+    // 따옴표 종류가 달라도 같은 문자열
+    expect(scoreResponse(literal("'UppEr'"), '"UppEr"').isCorrect).toBe(true);
+    // 대소문자가 다르면 다른 출력
+    expect(scoreResponse(literal("'UppEr'"), "'upper'").isCorrect).toBe(false);
+    // 기호·공백도 답의 일부
+    expect(scoreResponse(literal("',saw'"), "'saw'").isCorrect).toBe(false);
+    expect(scoreResponse(literal("'a b'"), "'a  b'").isCorrect).toBe(false);
+  });
+
+  it('파이썬 문자열 정답은 설명 문장·코드 블록·따옴표 없는 답에서도 값을 찾는다', () => {
+    const literal = open("'POO'", { benchmark: 'cruxeval-o' });
+
+    expect(
+      scoreResponse(literal, "The function returns 'POO'.").isCorrect,
+    ).toBe(true);
+    expect(scoreResponse(literal, '`POO`').isCorrect).toBe(true);
+    expect(scoreResponse(literal, "```python\n'POO'\n```").isCorrect).toBe(
+      true,
+    );
+    expect(scoreResponse(literal, 'Answer: POO').isCorrect).toBe(true);
+    expect(scoreResponse(literal, "f('   OOP   ') = 'OOP'").isCorrect).toBe(
+      false,
+    );
   });
 });
