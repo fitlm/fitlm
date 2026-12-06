@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC,
+  type ChatCompareProgress,
   type ChatSendChunk,
   type ExplanationChunk,
   type FitlmApi,
+  type InstalledPullProgress,
   type TestRunProgress,
 } from '../shared/ipc';
 
@@ -71,12 +73,38 @@ const api: FitlmApi = {
     send: (input) => ipcRenderer.invoke(IPC.chat.send, input),
     cancelSend: (input) => ipcRenderer.invoke(IPC.chat.sendCancel, input),
     startSolve: (input) => ipcRenderer.invoke(IPC.chat.startSolve, input),
+    recommend: (input) => ipcRenderer.invoke(IPC.chat.recommend, input),
+    startCompare: (input) => ipcRenderer.invoke(IPC.chat.startCompare, input),
+    cancelCompare: (input) =>
+      ipcRenderer.invoke(IPC.chat.startCompareCancel, input),
+    onCompareProgress: (callback) => {
+      const listener = (
+        _event: IpcRendererEvent,
+        progress: ChatCompareProgress,
+      ) => callback(progress);
+      ipcRenderer.on(IPC.chat.compareProgress, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.chat.compareProgress, listener);
+      };
+    },
     onSendChunk: (callback) => {
       const listener = (_event: IpcRendererEvent, chunk: ChatSendChunk) =>
         callback(chunk);
       ipcRenderer.on(IPC.chat.sendChunk, listener);
       return () => {
         ipcRenderer.removeListener(IPC.chat.sendChunk, listener);
+      };
+    },
+  },
+  installed: {
+    onPullProgress: (callback) => {
+      const listener = (
+        _event: IpcRendererEvent,
+        progress: InstalledPullProgress,
+      ) => callback(progress);
+      ipcRenderer.on(IPC.installed.pullProgress, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.installed.pullProgress, listener);
       };
     },
   },

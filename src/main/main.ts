@@ -76,9 +76,9 @@ app.whenReady().then(async () => {
   registerLeaderboardIpc(userDb);
   // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장)
   const localModelLock = new LocalModelLock();
-  registerTestIpc(userDb, gemini, localModelLock);
+  const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
-  registerChatIpc(userDb, gemini, localModelLock);
+  registerChatIpc(userDb, gemini, localModelLock, testRunner);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

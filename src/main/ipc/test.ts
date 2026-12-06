@@ -28,8 +28,9 @@ export function registerTestIpc(
   db: DatabaseSync | null,
   gemini: GeminiKeyService | null,
   localModelLock: LocalModelLock,
-) {
+): TestRunner | null {
   let handlers = createTestHandlers(null);
+  let testRunner: TestRunner | null = null;
 
   if (db) {
     const repo = createTestRunRepository(
@@ -59,6 +60,7 @@ export function registerTestIpc(
       },
     });
     handlers = createTestHandlers({ runner, queries: repo });
+    testRunner = runner;
   }
 
   ipcMain.handle(IPC.test.run, (_event, raw: unknown) => handlers.run(raw));
@@ -69,4 +71,6 @@ export function registerTestIpc(
     handlers.getResult(raw),
   );
   ipcMain.handle(IPC.test.listRuns, () => handlers.listRuns());
+  // 챗봇 비교(F5-3)도 같은 실행기를 써서 테스트가 한 번에 하나만 돈다
+  return testRunner;
 }

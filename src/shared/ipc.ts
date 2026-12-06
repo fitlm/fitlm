@@ -51,6 +51,14 @@ export const IPC = {
     sendChunk: 'chat:send:chunk',
     sendCancel: 'chat:send:cancel',
     startSolve: 'chat:startSolve',
+    recommend: 'chat:recommend',
+    startCompare: 'chat:startCompare',
+    startCompareCancel: 'chat:startCompare:cancel',
+    compareProgress: 'chat:compare:progress',
+  },
+  // F4-4. 받기 채널(installed:pull 등)은 F4 담당이 추가한다. 챗봇 비교(F5-3)가 먼저 쓰는 진행률 이벤트만 둔다.
+  installed: {
+    pullProgress: 'installed:pull:progress',
   },
 } as const;
 
@@ -376,6 +384,10 @@ export type ChatMessage = {
   // 보낸 Ollama 옵션(num_ctx 등). 해결 대화에서 문맥 넘침으로 오래된 메시지를 빼고 보냈으면
   // droppedMessages(뺀 개수)도 들어 있다. 화면은 "앞 대화 일부를 모델이 보지 못합니다"를 띄운다
   options: Record<string, unknown> | null;
+  // 카드 메시지(F5-3)의 내용. chat:getSession이 content의 id로 채운다
+  // kind: recommendation이면 F1-3 응답, kind: decision이면 F1-8 응답. 비교 카드(runId)는 test:getResult로 불러온다
+  recommendation?: RecommendationResponse;
+  decision?: DecisionResponse;
   // 생성 중이면 null
   finishReason: ChatFinishReason | null;
   // 상담은 5장 fallbackReason 값, 해결 대화는 OLLAMA_TIMEOUT·OLLAMA_UNAVAILABLE
@@ -406,6 +418,26 @@ export type ChatSessionDetail = ChatSessionSummary & {
 export type ChatSendResponse = {
   userMessageId: ChatMessageId;
   assistantMessageId: ChatMessageId;
+};
+
+// F5-3. chat:startCompare 단계 이벤트
+export type ChatCompareStep = 'pull' | 'test' | 'done' | 'failed' | 'cancelled';
+
+export type ChatCompareProgress = {
+  sessionId: ChatSessionId;
+  jobId: string;
+  step: ChatCompareStep;
+  // 테스트를 시작한 뒤부터 있다
+  runId?: TestRunId;
+};
+
+// F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다
+export type InstalledPullProgress = {
+  jobId: string;
+  ollamaTag: string;
+  completedBytes?: number;
+  totalBytes?: number;
+  status: string;
 };
 
 // 상담(Gemini)은 완성된 답을 done 조각 하나로, 해결(Ollama)은 토큰 조각들로 보낸다.
@@ -474,9 +506,11 @@ export type FitlmApi = {
     }) => Promise<IpcResult<null>>;
     onExplainChunk: (callback: (chunk: ExplanationChunk) => void) => () => void;
     // F1-8. Gemini를 못 쓰면 규칙(정답률 → 속도)으로 정하고 source: rule로 알려 준다.
+    // sessionId를 주면 결정 id를 그 챗봇 세션에 저장하고 결정 카드를 남긴다(F5-3).
     decide: (input: {
       recommendationId: RecommendationId;
       runId: TestRunId;
+      sessionId?: ChatSessionId;
     }) => Promise<IpcResult<DecisionResponse>>;
   };
   test: {
@@ -520,7 +554,29 @@ export type FitlmApi = {
       sessionId: ChatSessionId;
       ollamaTag: string;
     }) => Promise<IpcResult<ChatSessionDetail>>;
+    // 상담 intake로 F1-3 추천을 받아 비교 단계로 넘어간다. 추천 카드도 대화에 남긴다.
+    // hardware를 생략하면 저장된 PC 사양을 쓰고, 그것도 없으면 VALIDATION_ERROR.
+    recommend: (input: {
+      sessionId: ChatSessionId;
+      limit?: number;
+      hardware?: HardwareInput;
+    }) => Promise<IpcResult<RecommendationResponse>>;
+    // 이번 추천 후보 1~2개를 받고(없는 것만) 테스트한다. jobId를 바로 돌려주고 진행은 onCompareProgress로 온다.
+    startCompare: (input: {
+      sessionId: ChatSessionId;
+      ollamaTags: string[];
+    }) => Promise<IpcResult<{ jobId: string }>>;
+    cancelCompare: (input: { jobId: string }) => Promise<IpcResult<null>>;
+    onCompareProgress: (
+      callback: (progress: ChatCompareProgress) => void,
+    ) => () => void;
     // 구독 해제 함수를 돌려준다.
     onSendChunk: (callback: (chunk: ChatSendChunk) => void) => () => void;
+  };
+  installed: {
+    // 모델 받기 진행률(F4-4). 지금은 챗봇 비교(F5-3)가 받을 때 보낸다.
+    onPullProgress: (
+      callback: (progress: InstalledPullProgress) => void,
+    ) => () => void;
   };
 };

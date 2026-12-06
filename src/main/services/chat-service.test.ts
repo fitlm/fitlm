@@ -141,6 +141,62 @@ describe('ChatService', () => {
     });
   });
 
+  describe('카드 메시지 (F5-3)', () => {
+    it('getSession이 카드 content의 id로 추천·결정 내용을 채운다', async () => {
+      const recommendation = {
+        recommendationId: 12,
+        source: 'rule' as const,
+        fallbackReason: null,
+        summary: null,
+        candidates: [],
+      };
+      const decision = {
+        recommendationId: 12,
+        runId: 5,
+        source: 'rule' as const,
+        fallbackReason: null,
+        chosen: { ollamaTag: 'qwen3:8b', modelId: null },
+        reason: '빠름',
+        ranking: [],
+      };
+      const chat = service({
+        getRecommendation: (id) => (id === 12 ? recommendation : null),
+        getDecision: (id) => (id === 3 ? decision : null),
+      });
+      const { id } = await chat.createSession({});
+      const card = (
+        kind: 'recommendation' | 'decision' | 'compare',
+        content: string,
+      ) =>
+        repo.addMessage({
+          sessionId: id,
+          role: 'assistant',
+          kind,
+          stage: 'compare',
+          content,
+          provider: null,
+          model: null,
+          finishReason: 'stop',
+          createdAt: NOW.toISOString(),
+        });
+      card('recommendation', '{"recommendationId":12}');
+      card('decision', '{"decisionId":3}');
+      card('compare', '{"runId":5}');
+      // 지워졌거나 깨진 id는 내용 없이 둔다
+      card('recommendation', '{"recommendationId":99}');
+      card('decision', '깨짐');
+
+      const [rec, dec, cmp, missing, broken] = chat.getSession(id).messages;
+
+      expect(rec?.recommendation).toEqual(recommendation);
+      expect(dec?.decision).toEqual(decision);
+      expect(cmp).not.toHaveProperty('recommendation');
+      expect(cmp).not.toHaveProperty('decision');
+      expect(missing).not.toHaveProperty('recommendation');
+      expect(broken).not.toHaveProperty('decision');
+    });
+  });
+
   describe('상담 보내기 (F5-2·F5-5)', () => {
     it('사용자 메시지와 빈 답을 먼저 저장하고 id를 바로 돌려준다', async () => {
       const chat = service();

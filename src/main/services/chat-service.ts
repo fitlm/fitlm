@@ -8,7 +8,10 @@ import {
   type OllamaClient,
 } from '../adapters/ollama';
 import type {
+  ChatMessage,
   ChatSendChunk,
+  DecisionResponse,
+  RecommendationResponse,
   ChatSendResponse,
   ChatSessionDetail,
   ChatSessionSummary,
@@ -31,6 +34,19 @@ import { tokensPerSec } from './model-test-metrics';
 import { normalizeOllamaTag } from './model-test-runner';
 
 const NANOS_PER_MS = 1e6;
+
+function cardId(content: string, key: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (typeof parsed !== 'object' || parsed === null || !(key in parsed)) {
+      return null;
+    }
+    const value: unknown = Reflect.get(parsed, key);
+    return typeof value === 'number' && Number.isInteger(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export const CHAT_TEXT_MAX = 8000;
 
@@ -88,6 +104,9 @@ export type ChatServiceDeps = {
   // 테스트(F1-6)와 같이 쓰는 로컬 모델 잠금
   localModelLock: LocalModelLock;
   onChunk: (chunk: ChatSendChunk) => void;
+  // 카드 메시지(F5-3)의 내용을 채운다. 없으면 카드는 content의 id만 갖는다
+  getRecommendation?: (id: number) => RecommendationResponse | null;
+  getDecision?: (id: number) => DecisionResponse | null;
   now?: () => Date;
   monotonicNow?: () => number;
 };
@@ -199,7 +218,29 @@ export class ChatService {
   }
 
   getSession(sessionId: number): ChatSessionDetail {
-    return this.requireSession(sessionId);
+    const session = this.requireSession(sessionId);
+    return {
+      ...session,
+      messages: session.messages.map((m) => this.withCard(m)),
+    };
+  }
+
+  // 카드 content는 가리키는 id의 JSON이다(docs/db-schema.md). 내용은 원래 테이블에서 읽는다.
+  private withCard(message: ChatMessage): ChatMessage {
+    if (message.kind !== 'recommendation' && message.kind !== 'decision') {
+      return message;
+    }
+    const id = cardId(
+      message.content,
+      message.kind === 'recommendation' ? 'recommendationId' : 'decisionId',
+    );
+    if (id === null) return message;
+    if (message.kind === 'recommendation') {
+      const recommendation = this.deps.getRecommendation?.(id);
+      return recommendation ? { ...message, recommendation } : message;
+    }
+    const decision = this.deps.getDecision?.(id);
+    return decision ? { ...message, decision } : message;
   }
 
   // 생성 중이면 먼저 멈춘다. 설치한 모델은 지우지 않는다(F5-1).
