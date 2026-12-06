@@ -576,7 +576,7 @@ describe('computeInstalledSyncDiff', () => {
     expect(diff.upserts).toEqual([
       {
         modelId: null,
-        model: 'llama3.1',
+        model: 'Llama3.1',
         ollamaTag: 'Llama3.1',
         quantization: null,
         revisionSha: null,
@@ -719,7 +719,7 @@ describe('computeInstalledSyncDiff', () => {
         {
           id: 1,
           modelId: null,
-          model: 'qwen3',
+          model: 'Qwen3',
           ollamaTag: 'Qwen3:0.6B',
           quantization: 'Q4_K_M',
           revisionSha: null,
@@ -927,5 +927,18 @@ describe('computeInstalledSyncDiff', () => {
 
     expect(numericDiff.upserts[0]?.modelId).toBe(42);
     expect(numericDiff.removals[0]?.id).toBe(7);
+  });
+
+  it('카탈로그에 없는 모델의 표시 이름은 원문 태그의 대소문자를 유지한다', () => {
+    const diff = computeInstalledSyncDiff({
+      tagsResponse: {
+        models: [{ name: 'Qwen3:0.6B', size: 500_000_000, digest: 'sha256:q' }],
+      },
+      catalogVariants: [],
+      existingRecords: [],
+      nowIso: '2026-12-06T00:00:00.000Z',
+    });
+    expect(diff.upserts[0]?.model).toBe('Qwen3');
+    expect(diff.upserts[0]?.ollamaTag).toBe('Qwen3:0.6B');
   });
 });

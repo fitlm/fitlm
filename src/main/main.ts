@@ -14,6 +14,7 @@ import { registerGpusIpc } from './ipc/gpus';
 import { registerDashboardIpc } from './ipc/dashboard';
 import { registerHardwareIpc } from './ipc/hardware';
 import { registerRecommendIpc } from './ipc/recommend';
+import { registerInstalledIpc } from './ipc/installed';
 import { initLogger, log } from './logger';
 import { LocalModelLock } from './services/local-model-lock';
 import type { ResourceMonitor } from './services/resource-monitor';
@@ -94,7 +95,10 @@ app.whenReady().then(async () => {
   const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
   registerChatIpc(userDb, gemini, localModelLock, testRunner);
+  const installed = registerInstalledIpc(userDb);
   createWindow();
+  // 기다리지 않고 시작한다. Ollama가 꺼져 있거나 실패해도 로그만 남기고 앱은 계속 동작한다.
+  installed.scanInBackground();
   // 창이 뜬 뒤에 기다리지 않고 시작한다. 저장된 프로필이 없을 때만 감지하고, 실패해도 앱은 계속 동작한다.
   hardware.detectInBackground();
 
