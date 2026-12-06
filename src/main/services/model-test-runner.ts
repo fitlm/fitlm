@@ -12,6 +12,7 @@ import {
   type OllamaGenerateResult,
 } from '../adapters/ollama';
 import { log } from '../logger';
+import type { LocalModelLock } from './local-model-lock';
 import {
   generateCustomItems,
   gradeCustomResponses,
@@ -102,6 +103,8 @@ export type TestRunnerDeps = {
   store: TestRunStore;
   onProgress: (progress: TestRunProgress) => void;
   custom?: CustomTestDeps;
+  // 해결 대화(F5-4)와 같이 쓰는 로컬 모델 잠금. 실행하는 동안 잡고 있는다.
+  localModelLock?: LocalModelLock;
   // 응답 시간 측정용 단조 시계(ms)와 시작·종료 시각용 시계. 테스트에서 고정한다.
   monotonicNow?: () => number;
   now?: () => Date;
@@ -239,8 +242,11 @@ function customRunItem(item: CustomTestItem): RunItem {
 }
 
 export class TestRunner {
-  private active: { runId: TestRunId; controller: AbortController } | null =
-    null;
+  private active: {
+    runId: TestRunId;
+    controller: AbortController;
+    releaseLock: () => void;
+  } | null = null;
   // 사전 확인(await) 중에 두 번째 요청이 끼어드는 것을 막는다.
   private starting = false;
   private readonly monotonicNow: () => number;
@@ -259,6 +265,9 @@ export class TestRunner {
   async start(rawInput: TestRunInput): Promise<StartedTestRun> {
     if (this.active) throw new TestRunInProgressError(this.active.runId);
     if (this.starting) throw new TestRunInProgressError(null);
+    // 해결 대화가 생성 중이면 LOCAL_MODEL_BUSY. 시작에 실패하면 아래 finally에서 푼다
+    const releaseLock = this.deps.localModelLock?.acquire('test') ?? (() => {});
+    let started = false;
     this.starting = true;
     try {
       const input = validateInput(rawInput);
@@ -296,7 +305,8 @@ export class TestRunner {
         startedAt: this.now().toISOString(),
       });
       const controller = new AbortController();
-      this.active = { runId, controller };
+      this.active = { runId, controller, releaseLock };
+      started = true;
       const finished = this.execute(
         runId,
         input,
@@ -307,6 +317,7 @@ export class TestRunner {
       return { runId, mode: plan.mode, finished };
     } finally {
       this.starting = false;
+      if (!started) releaseLock();
     }
   }
 
@@ -369,6 +380,7 @@ export class TestRunner {
     } catch (e) {
       log.error(`테스트 종료 기록 실패 runId=${runId}`, e);
     } finally {
+      this.active?.releaseLock();
       this.active = null;
     }
     return status;

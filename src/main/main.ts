@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
+import { registerChatIpc } from './ipc/chat';
 import { registerGeminiIpc } from './ipc/gemini';
 import { registerSettingsIpc } from './ipc/settings';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
@@ -12,6 +13,7 @@ import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
+import { LocalModelLock } from './services/local-model-lock';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -72,8 +74,11 @@ app.whenReady().then(async () => {
   registerOllamaIpc();
   registerGpusIpc();
   registerLeaderboardIpc(userDb);
-  registerTestIpc(userDb, gemini);
+  // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장)
+  const localModelLock = new LocalModelLock();
+  registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
+  registerChatIpc(userDb, gemini, localModelLock);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   IPC,
+  type ChatSendChunk,
   type ExplanationChunk,
   type FitlmApi,
   type TestRunProgress,
@@ -59,6 +60,23 @@ const api: FitlmApi = {
       ipcRenderer.on(IPC.test.runProgress, listener);
       return () => {
         ipcRenderer.removeListener(IPC.test.runProgress, listener);
+      };
+    },
+  },
+  chat: {
+    createSession: (input) => ipcRenderer.invoke(IPC.chat.createSession, input),
+    listSessions: () => ipcRenderer.invoke(IPC.chat.listSessions),
+    getSession: (input) => ipcRenderer.invoke(IPC.chat.getSession, input),
+    deleteSession: (input) => ipcRenderer.invoke(IPC.chat.deleteSession, input),
+    send: (input) => ipcRenderer.invoke(IPC.chat.send, input),
+    cancelSend: (input) => ipcRenderer.invoke(IPC.chat.sendCancel, input),
+    startSolve: (input) => ipcRenderer.invoke(IPC.chat.startSolve, input),
+    onSendChunk: (callback) => {
+      const listener = (_event: IpcRendererEvent, chunk: ChatSendChunk) =>
+        callback(chunk);
+      ipcRenderer.on(IPC.chat.sendChunk, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.chat.sendChunk, listener);
       };
     },
   },
