@@ -185,7 +185,11 @@ const FINAL_ANSWER_PATTERNS = [
   /(?:answer\s*(?:is|:)|정답\s*(?:은|는|:))\s*:?\s*(.+)/gi,
 ];
 
+// 코드 블록 울타리 줄(```, ```python)
+const CODE_FENCE_LINE = /^```/;
+
 // 풀이를 길게 쓰는 모델이 많아 명시적 최종 답 표기를 우선하고, 없으면 마지막 줄을 쓴다.
+// 답을 코드 블록에 담는 모델이 있어 울타리 줄은 마지막 줄로 고르지 않는다.
 export function extractFinalAnswer(response: string): string | null {
   const text = stripReasoning(response);
   for (const pattern of FINAL_ANSWER_PATTERNS) {
@@ -196,7 +200,7 @@ export function extractFinalAnswer(response: string): string | null {
   const lines = text
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => line.length > 0 && !CODE_FENCE_LINE.test(line));
   return lines.at(-1) ?? null;
 }
 
