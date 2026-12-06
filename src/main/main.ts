@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
+import { registerChatIpc } from './ipc/chat';
 import { registerGeminiIpc } from './ipc/gemini';
 import { registerSettingsIpc } from './ipc/settings';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
@@ -72,6 +73,7 @@ app.whenReady().then(async () => {
   registerLeaderboardIpc(userDb);
   registerTestIpc(userDb, gemini);
   registerRecommendIpc(userDb, gemini);
+  registerChatIpc(userDb, gemini);
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

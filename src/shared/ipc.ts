@@ -39,6 +39,15 @@ export const IPC = {
     getResult: 'test:getResult',
     listRuns: 'test:listRuns',
   },
+  chat: {
+    createSession: 'chat:createSession',
+    listSessions: 'chat:listSessions',
+    getSession: 'chat:getSession',
+    deleteSession: 'chat:deleteSession',
+    send: 'chat:send',
+    sendChunk: 'chat:send:chunk',
+    sendCancel: 'chat:send:cancel',
+  },
 } as const;
 
 // F1-4. 추천 id는 user.db 자동 증가 정수다(docs/db-schema.md 3장).
@@ -300,6 +309,90 @@ export type AppSettings = {
 
 export type AppSettingKey = keyof AppSettings;
 
+// F5 챗봇. 한 문제 = 한 세션이고 상담(Gemini) → 비교(앱) → 해결(로컬 모델) 단계로 이어진다(기능명세 8장).
+export type ChatSessionId = number;
+export type ChatMessageId = number;
+export type ChatStage = 'consult' | 'compare' | 'solve';
+export type ChatRole = 'user' | 'assistant' | 'system';
+// 카드 kind의 content는 가리키는 id의 JSON이다(docs/db-schema.md 6.8)
+export type ChatMessageKind =
+  | 'text'
+  | 'recommendation'
+  | 'compare'
+  | 'decision'
+  | 'handoff';
+export type ChatProvider = 'gemini' | 'ollama';
+export type ChatFinishReason = 'stop' | 'length' | 'cancelled' | 'error';
+
+// F5-2 상담에서 Gemini가 파악한 내용. ready이고 purpose가 있으면 추천(F5-3)으로 넘길 수 있다.
+export type ChatIntake = {
+  ready: boolean;
+  title: string | null;
+  purpose: string | null;
+  language: string | null;
+  contextLength: number;
+  problemSummary: string | null;
+};
+
+// F5-5 메시지별 추론 기록. 사용자 메시지와 앱 카드는 provider·model과 측정값이 null이다.
+export type ChatMessage = {
+  id: ChatMessageId;
+  sessionId: ChatSessionId;
+  role: ChatRole;
+  kind: ChatMessageKind;
+  stage: ChatStage;
+  content: string;
+  provider: ChatProvider | null;
+  model: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  ttftMs: number | null;
+  latencyMs: number | null;
+  loadMs: number | null;
+  tokensPerSec: number | null;
+  options: Record<string, unknown> | null;
+  // 생성 중이면 null
+  finishReason: ChatFinishReason | null;
+  // 상담은 5장 fallbackReason 값, 해결 대화는 OLLAMA_TIMEOUT·OLLAMA_UNAVAILABLE
+  error: string | null;
+  createdAt: string;
+};
+
+export type ChatSessionSummary = {
+  id: ChatSessionId;
+  // 첫 사용자 메시지 전까지 빈 문자열
+  title: string;
+  stage: ChatStage;
+  chosenOllamaTag: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChatSessionDetail = ChatSessionSummary & {
+  intake: ChatIntake | null;
+  problemSummary: string | null;
+  recommendationId: RecommendationId | null;
+  runId: TestRunId | null;
+  decisionId: number | null;
+  // 시간순
+  messages: ChatMessage[];
+};
+
+export type ChatSendResponse = {
+  userMessageId: ChatMessageId;
+  assistantMessageId: ChatMessageId;
+};
+
+// 상담(Gemini)은 완성된 답을 done 조각 하나로, 해결(Ollama)은 토큰 조각들로 보낸다.
+export type ChatSendChunk = {
+  sessionId: ChatSessionId;
+  messageId: ChatMessageId;
+  text: string;
+  done: boolean;
+  // done이면 저장된 메시지(추론 기록·오류 포함)
+  message?: ChatMessage;
+};
+
 export type FitlmApi = {
   settings: {
     get: <K extends AppSettingKey>(input: {
@@ -371,5 +464,28 @@ export type FitlmApi = {
     onRunProgress: (
       callback: (progress: TestRunProgress) => void,
     ) => () => void;
+  };
+  chat: {
+    // ollamaTag가 없으면 상담 단계(Gemini 키 필요), 있으면 바로 해결 단계로 만든다.
+    createSession: (input: {
+      ollamaTag?: string;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
+    listSessions: () => Promise<IpcResult<{ items: ChatSessionSummary[] }>>;
+    getSession: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<ChatSessionDetail>>;
+    deleteSession: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<null>>;
+    // 사용자 메시지를 저장하고 id를 바로 돌려준다. 답은 onSendChunk로 온다.
+    send: (input: {
+      sessionId: ChatSessionId;
+      text: string;
+    }) => Promise<IpcResult<ChatSendResponse>>;
+    cancelSend: (input: {
+      sessionId: ChatSessionId;
+    }) => Promise<IpcResult<null>>;
+    // 구독 해제 함수를 돌려준다.
+    onSendChunk: (callback: (chunk: ChatSendChunk) => void) => () => void;
   };
 };
