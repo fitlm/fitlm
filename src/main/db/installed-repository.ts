@@ -21,7 +21,7 @@ export type CreateManualInstalledInput = {
 };
 
 export type OllamaSyncDiffInput = {
-  upserts: readonly InstalledOllamaUpsert<string>[];
+  upserts: readonly InstalledOllamaUpsert<string, number>[];
   removals: readonly InstalledRemovalMark<number>[];
 };
 
@@ -114,6 +114,14 @@ export function createInstalledRepository(
        size_bytes = excluded.size_bytes`,
   );
 
+  // 기존 활성 행을 id로 갱신한다. 대소문자만 다른 원문 태그도 새 값으로 바꾼다.
+  const updateActiveOllamaStmt = db.prepare(
+    `UPDATE installed_models
+        SET model_id = ?, model_name = ?, ollama_tag = ?,
+            quantization = ?, digest = ?, size_bytes = ?
+      WHERE id = ? AND source = 'ollama' AND removed_at IS NULL`,
+  );
+
   function getById(id: number): InstalledModelRecord | null {
     const row = selectById.get(id);
     return row ? toInstalledModelRecord(row) : null;
@@ -164,8 +172,25 @@ export function createInstalledRepository(
         for (const removal of diff.removals) {
           markRemovedStmt.run(removal.removedAt, removal.id);
         }
-        // DO UPDATE에서 installed_at을 갱신하지 않아 최초 설치 시각을 보존한다.
+        // installed_at은 UPDATE·DO UPDATE 모두 갱신하지 않아 최초 설치 시각을 보존한다.
         for (const upsert of diff.upserts) {
+          // 유일 인덱스는 원문 태그를 비교하므로, 대소문자만 다른 기존 행은 충돌 없이 새 행이 된다.
+          // 그래서 기존 행이 있으면 id로 먼저 갱신한다.
+          if (upsert.existingId !== undefined) {
+            const updated = updateActiveOllamaStmt.run(
+              upsert.modelId,
+              upsert.model,
+              upsert.ollamaTag,
+              upsert.quantization,
+              upsert.digest,
+              upsert.sizeBytes,
+              upsert.existingId,
+            );
+            if (Number(updated.changes) > 0) {
+              continue;
+            }
+            // 그 사이 행이 사라졌어도 Ollama에는 있으므로 아래에서 새로 넣는다.
+          }
           upsertOllamaStmt.run(
             upsert.modelId,
             upsert.model,

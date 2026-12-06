@@ -91,7 +91,7 @@
     "id": "nvidia-rtx-4090",
     "name": "NVIDIA GeForce RTX 4090",
     "vendor": "nvidia",
-    "vramBytes": 25757220864,
+    "vramBytes": 25769803776,
     "bandwidthBytesPerSec": 1008000000000,
     "memoryType": "dedicated",
     // 선택: systeminformation이 돌려주는 이름이 다를 때 매칭용 (F3-1 담당 확인 필요)

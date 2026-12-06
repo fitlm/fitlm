@@ -309,6 +309,112 @@ describe('createInstalledRepository', () => {
       ]);
     });
 
+    it('existingId가 있으면 그 활성 행을 UPDATE해 원문 태그를 갱신하고 id와 최초 installedAt을 유지한다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'Qwen2.5:7B',
+            digest: 'sha256:old',
+            installedAt: T0,
+          }),
+        ],
+        removals: [],
+      });
+      const first = repo.listActiveBySource('ollama')[0]!;
+
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            existingId: first.id,
+            ollamaTag: 'qwen2.5:7b',
+            digest: 'sha256:new',
+            sizeBytes: 5_000,
+            installedAt: T2,
+          }),
+        ],
+        removals: [],
+      });
+
+      expect(repo.listActive()).toEqual([
+        {
+          ...first,
+          ollamaTag: 'qwen2.5:7b',
+          digest: 'sha256:new',
+          sizeBytes: 5_000,
+          installedAt: T0,
+        },
+      ]);
+    });
+
+    it('existingId의 행이 이미 삭제됐다면 UPDATE하지 않고 새 활성 행을 넣는다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag: 'gone:latest' })],
+        removals: [],
+      });
+      const goneId = repo.listActiveBySource('ollama')[0]!.id;
+      repo.markRemoved(goneId, T1);
+
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            existingId: goneId,
+            ollamaTag: 'Gone:latest',
+            installedAt: T2,
+          }),
+        ],
+        removals: [],
+      });
+
+      expect(repo.getById(goneId)?.removedAt).toBe(T1);
+      expect(repo.getById(goneId)?.ollamaTag).toBe('gone:latest');
+      const active = repo.listActiveBySource('ollama');
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({
+        ollamaTag: 'Gone:latest',
+        installedAt: T2,
+        removedAt: null,
+      });
+      expect(active[0]?.id).not.toBe(goneId);
+    });
+
+    it('중복 활성 행의 삭제 마킹과 남긴 행의 태그 갱신이 한 diff에 와도 유일 인덱스와 충돌하지 않는다', () => {
+      // 과거 버그로 대소문자만 다른 활성 행이 둘 있는 상태를 만든다.
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({ ollamaTag: 'Qwen2.5:7B', installedAt: T0 }),
+          makeOllamaUpsert({ ollamaTag: 'QWEN2.5:7b', installedAt: T1 }),
+        ],
+        removals: [],
+      });
+      expect(repo.listActiveBySource('ollama')).toHaveLength(2);
+
+      const diff = computeInstalledSyncDiff({
+        tagsResponse: {
+          models: [
+            {
+              name: 'qwen2.5:7b',
+              size: 4_683_073_536,
+              digest: 'sha256:aaa111',
+              details: { quantization_level: 'Q4_K_M' },
+            },
+          ],
+        },
+        catalogVariants: [],
+        existingRecords: repo.listActive(),
+        nowIso: T2,
+      });
+      repo.applyOllamaSyncDiff(diff);
+
+      const active = repo.listActiveBySource('ollama');
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({
+        id: 1,
+        ollamaTag: 'qwen2.5:7b',
+        installedAt: T0,
+      });
+      expect(repo.getById(2)?.removedAt).toBe(T2);
+    });
+
     it('삭제된 Ollama 태그를 재설치하면 부분 유일 인덱스 충돌 없이 새 행이 생기고 과거 이력 행이 유지된다', () => {
       repo.applyOllamaSyncDiff({
         upserts: [
@@ -526,12 +632,10 @@ describe('createInstalledRepository', () => {
       const afterFirst = repo.listActiveBySource('ollama');
       expect(afterFirst).toHaveLength(3);
       const qwenFirst = afterFirst.find(
-        (r) => r.ollamaTag === 'qwen2.5:7b-instruct-q4_k_m',
+        (r) => r.ollamaTag === 'qwen2.5:7b-instruct-q4_K_M',
       )!;
       const llamaFirst = afterFirst.find((r) => r.ollamaTag === 'llama3.1:8b')!;
-      const customFirst = afterFirst.find(
-        (r) => r.ollamaTag === 'my-custom:latest',
-      )!;
+      const customFirst = afterFirst.find((r) => r.ollamaTag === 'my-custom')!;
       expect(qwenFirst.modelId).toBe('qwen2.5-7b-instruct');
       expect(customFirst.modelId).toBeNull();
       expect(customFirst.model).toBe('my-custom');
@@ -603,7 +707,7 @@ describe('createInstalledRepository', () => {
 
       const customReinstalled = repo
         .listActiveBySource('ollama')
-        .find((r) => r.ollamaTag === 'my-custom:latest');
+        .find((r) => r.ollamaTag === 'my-custom');
       expect(customReinstalled).toBeDefined();
       expect(customReinstalled!.id).not.toBe(customFirst.id);
       expect(customReinstalled!.installedAt).toBe(T3);
