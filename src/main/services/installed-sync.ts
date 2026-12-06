@@ -287,7 +287,8 @@ export function computeInstalledSyncDiff<
     const modelId = matchedVariant ? matchedVariant.modelId : null;
     const model = matchedVariant
       ? matchedVariant.model
-      : extractModelDisplayName(normalizedTag);
+      : // 표시 이름은 사용자가 보는 값이라 소문자로 바꾸지 않은 원문 태그에서 뽑는다.
+        extractModelDisplayName(tagModel.name.trim());
     // 실제 Ollama에 설치된 양자화 레벨을 우선 반영하고, 없으면 기준 데이터 값을 사용한다.
     const quantization =
       normalizeOptionalText(tagModel.details?.quantization_level) ??
