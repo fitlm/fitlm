@@ -7,8 +7,11 @@
 export const GEMINI_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta';
 export const GEMINI_TIMEOUT_MS = 30_000;
-// 2026-12 기준 최신 안정 Flash 모델(aistudio.google.com/docs/models). 바꾸면 기능명세 5장도 고친다.
-export const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
+// 바꾸면 기능명세 5장도 고친다. 2026-12-06 실측: 3.5·3.7·3.8 flash는 생성에 20~60초가 걸리거나
+// 30초 안에 답하지 못했고, 3.5 flash-lite는 1~5초에 답했다. 상담·추천은 짧은 구조화 출력이라 lite로 충분하다.
+export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+// 503(요청 몰림, 보통 잠깐)이면 이만큼 기다렸다가 한 번만 다시 보낸다.
+export const GEMINI_RETRY_DELAY_MS = 1_000;
 
 // 명세의 fallbackReason 중 Gemini 호출에서 생기는 것(NO_KEY는 호출 전 판단).
 export type GeminiFailure =
@@ -35,6 +38,8 @@ export type GeminiClientOptions = {
   timeoutMs?: number;
   model?: string;
   fetch?: FetchFn;
+  // 테스트용. 기본값은 GEMINI_RETRY_DELAY_MS
+  retryDelayMs?: number;
 };
 
 export type GeminiJsonRequest<T> = {
@@ -72,7 +77,8 @@ function failureForStatus(
       ? 'KEY_INVALID'
       : 'BAD_RESPONSE';
   }
-  if (status === 429) return 'RATE_LIMITED';
+  // 503은 Gemini 쪽 요청 몰림이다. 한도 초과와 같이 "잠시 후 다시"로 안내한다.
+  if (status === 429 || status === 503) return 'RATE_LIMITED';
   return 'BAD_RESPONSE';
 }
 
@@ -114,6 +120,7 @@ export function createGeminiClient(
   const timeoutMs = options.timeoutMs ?? GEMINI_TIMEOUT_MS;
   const model = options.model ?? GEMINI_DEFAULT_MODEL;
   const fetchFn = options.fetch ?? fetch;
+  const retryDelayMs = options.retryDelayMs ?? GEMINI_RETRY_DELAY_MS;
 
   async function request(
     pathname: string,
@@ -165,22 +172,36 @@ export function createGeminiClient(
       parse,
       signal,
     }) {
-      const res = await request('/interactions', apiKey, {
-        body: {
-          model,
-          system_instruction: systemInstruction,
-          input,
-          // 추천 판단에 긴 추론은 필요 없고 30초 안에 끝나야 한다.
-          generation_config: { thinking_level: 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema,
-          },
-          store: false,
+      const body = {
+        model,
+        system_instruction: systemInstruction,
+        input,
+        // 추천 판단에 긴 추론은 필요 없고 30초 안에 끝나야 한다.
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
         },
-        signal,
-      });
+        store: false,
+      };
+      const send = () => request('/interactions', apiKey, { body, signal });
+      let res = await send();
+      if (res.status === 503) {
+        if (signal?.aborted) throw signal.reason;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, retryDelayMs);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+        res = await send();
+      }
       await checkStatus(res, true);
       let text: string;
       try {

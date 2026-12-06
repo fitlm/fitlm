@@ -46,6 +46,13 @@ describe('createGeminiClient.verifyKey', () => {
     );
   });
 
+  it('HTTP 503(요청 몰림)이면 RATE_LIMITED', async () => {
+    await expectFailure(
+      createGeminiClient({ fetch: status(503) }).verifyKey('k'),
+      'RATE_LIMITED',
+    );
+  });
+
   it('그 밖의 HTTP 오류면 BAD_RESPONSE', async () => {
     await expectFailure(
       createGeminiClient({ fetch: status(500) }).verifyKey('k'),
@@ -180,9 +187,12 @@ describe('createGeminiClient.generateJson', () => {
     [400, '{"error":{"message":"Invalid schema"}}', 'BAD_RESPONSE'],
     [403, '{}', 'KEY_INVALID'],
     [429, '{}', 'RATE_LIMITED'],
+    [503, '{}', 'RATE_LIMITED'],
+    [500, '{}', 'BAD_RESPONSE'],
   ])('HTTP %i (%s) → %s', async (code, body, reason) => {
     const client = createGeminiClient({
       fetch: async () => new Response(body, { status: code }),
+      retryDelayMs: 0,
     });
 
     await expectFailure(
@@ -195,5 +205,90 @@ describe('createGeminiClient.generateJson', () => {
       }),
       reason,
     );
+  });
+});
+
+describe('createGeminiClient.generateJson 503 재시도', () => {
+  const ok = () =>
+    new Response(
+      JSON.stringify({
+        status: 'completed',
+        steps: [
+          {
+            type: 'model_output',
+            content: [{ type: 'text', text: '{"a":1}' }],
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  const req = (signal?: AbortSignal) => ({
+    apiKey: 'k',
+    systemInstruction: '',
+    input: '',
+    schema: {},
+    parse: (v: unknown) => v,
+    signal,
+  });
+
+  it('503이면 한 번만 다시 보내 성공하면 그 답을 쓴다', async () => {
+    const bodies: unknown[] = [];
+    const responses = [new Response('{}', { status: 503 }), ok()];
+    const client = createGeminiClient({
+      retryDelayMs: 0,
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return responses.shift() ?? ok();
+      },
+    });
+
+    await expect(client.generateJson(req())).resolves.toEqual({ a: 1 });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+
+  it('다시 보내도 503이면 RATE_LIMITED이고 더 보내지 않는다', async () => {
+    let calls = 0;
+    const client = createGeminiClient({
+      retryDelayMs: 0,
+      fetch: async () => {
+        calls++;
+        return new Response('{}', { status: 503 });
+      },
+    });
+
+    await expectFailure(client.generateJson(req()), 'RATE_LIMITED');
+    expect(calls).toBe(2);
+  });
+
+  it('기다리는 사이 취소하면 다시 보내지 않는다', async () => {
+    let calls = 0;
+    const controller = new AbortController();
+    const client = createGeminiClient({
+      retryDelayMs: 10_000,
+      fetch: async () => {
+        calls++;
+        setTimeout(() => controller.abort(new Error('취소')), 0);
+        return new Response('{}', { status: 503 });
+      },
+    });
+
+    await expect(client.generateJson(req(controller.signal))).rejects.toThrow(
+      '취소',
+    );
+    expect(calls).toBe(1);
+  });
+
+  it('기본 모델은 gemini-3.5-flash-lite', async () => {
+    const bodies: { model?: unknown }[] = [];
+    const client = createGeminiClient({
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return ok();
+      },
+    });
+
+    await client.generateJson(req());
+    expect(bodies[0]?.model).toBe('gemini-3.5-flash-lite');
   });
 });
