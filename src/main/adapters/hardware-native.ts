@@ -1,13 +1,30 @@
 import { execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { GpuInfo, HardwareMemoryType } from '../../shared/ipc';
+import type {
+  GpuInfo,
+  HardwareConfidence,
+  HardwareMemoryType,
+  HardwareOs,
+} from '../../shared/ipc';
+import type { SeedGpu } from '../seed/gpus';
 
 /** 1 MiB에 해당하는 바이트 수 (1024 × 1024). */
 export const BYTES_PER_MIB = 1_048_576;
 
-/** 네이티브 OS 명령 실행 타임아웃(ms). */
+/**
+ * 네이티브 OS 명령 한 개가 결과를 내야 하는 상한(ms).
+ * `execFile`의 timeout은 SIGTERM을 보낸 뒤 프로세스가 끝나기를 기다려서 상한이 되지 못한다.
+ * 그래서 호출 쪽에서도 이 시간에 결과를 끊는다(`runWithDeadline`).
+ */
 export const NATIVE_COMMAND_TIMEOUT_MS = 5_000;
+
+/**
+ * 같은 이름의 변형(예: RTX 4060 Ti 8GB·16GB)을 감지한 VRAM으로 고를 때 허용하는 오차 비율.
+ * nvidia-smi의 MiB 값(8188 MiB)과 sysfs 값이 표기 용량(8 GiB)보다 조금 작은 것을 흡수한다.
+ * 변형끼리 용량이 20% 이상 벌어져 있어 이 값으로는 두 변형이 겹치지 않는다.
+ */
+export const GPU_VRAM_MATCH_TOLERANCE_RATIO = 0.05;
 
 /** Windows 환경에서 순차 탐색할 `nvidia-smi` 실행 후보 경로 목록. */
 export const WINDOWS_NVIDIA_SMI_CANDIDATES: readonly string[] = [
@@ -36,6 +53,8 @@ const NVIDIA_SMI_ARGS: readonly string[] = [
   '--format=csv,noheader,nounits',
 ];
 
+const NVIDIA_VENDOR: SeedGpu['vendor'] = 'nvidia';
+
 const LINUX_DRM_SYSFS_ROOT = '/sys/class/drm';
 const AMD_PCI_VENDOR_ID = '0x1002';
 
@@ -50,12 +69,6 @@ const LEADING_GPU_PREFIXES = new Set([
 ]);
 
 const TRAILING_GPU_SUFFIXES = new Set(['gpu', 'graphics', 'series']);
-
-/** 지원 OS 플랫폼 식별자. */
-export type HardwareOs = 'win32' | 'darwin' | 'linux';
-
-/** 하드웨어 감지 신뢰도 등급. */
-export type HardwareConfidence = 'detected' | 'partial' | 'manual';
 
 /** 통합 메모리 및 CPU 전용 환경의 가용 메모리 산출 비율. */
 export interface MemoryAllocationRatios {
@@ -102,6 +115,8 @@ export interface GpuCatalogEntry<TId extends string | number = string> {
   id: TId;
   name: string;
   vendor: string;
+  // 같은 이름의 변형을 감지한 VRAM으로 고를 때만 쓴다. 생략하거나 null(통합 메모리)이면 비교에서 빠진다.
+  vramBytes?: number | null;
   bandwidthBytesPerSec: number | null;
   memoryType?: HardwareMemoryType;
   aliases?: readonly string[];
@@ -117,7 +132,7 @@ export interface NativeHardwareProfile<TId extends string | number = string> {
   cpuCores: number;
   cpuModel: string;
   os: HardwareOs;
-  confidence: 'detected' | 'partial';
+  confidence: Exclude<HardwareConfidence, 'manual'>;
 }
 
 /** 비동기 프로세스 실행 결과. */
@@ -154,7 +169,8 @@ export interface NativeProbeResult {
   wiredLimitBytes: number | null;
 }
 
-function defaultExecFile(
+/** 기본 `execFile` 구현. 타임아웃이면 SIGKILL로 자식을 끝내 콜백이 바로 오게 한다. */
+export function defaultExecFile(
   file: string,
   args: readonly string[],
   options: { timeout: number },
@@ -162,10 +178,16 @@ function defaultExecFile(
   return new Promise((resolve, reject) => {
     // 셸 문자열 조합으로 인한 명령 주입을 막기 위해 인자 배열 그대로 execFile에 넘기고,
     // Windows에서 콘솔 창이 깜빡이지 않도록 windowsHide를 켠다.
+    // 기본 killSignal(SIGTERM)은 무시되거나 늦게 처리될 수 있어 SIGKILL로 바꾼다.
     execFile(
       file,
       [...args],
-      { timeout: options.timeout, encoding: 'utf8', windowsHide: true },
+      {
+        timeout: options.timeout,
+        killSignal: 'SIGKILL',
+        encoding: 'utf8',
+        windowsHide: true,
+      },
       (error, stdout, stderr) => {
         if (error !== null) {
           reject(error);
@@ -175,6 +197,40 @@ function defaultExecFile(
       },
     );
   });
+}
+
+/** 명령이 `NATIVE_COMMAND_TIMEOUT_MS` 안에 끝나지 않았을 때 던진다. */
+export class NativeCommandTimeoutError extends Error {
+  constructor(file: string) {
+    super(
+      `${file} 실행이 ${NATIVE_COMMAND_TIMEOUT_MS}ms 안에 끝나지 않았습니다.`,
+    );
+    this.name = 'NativeCommandTimeoutError';
+  }
+}
+
+// 프로세스가 SIGKILL에도 끝나지 않는 상태(드라이버 대기 등)여도 감지 전체가 따라 멈추지 않도록,
+// 주입된 execFile의 결과와 상관없이 자체 타이머로 결과를 끊는다. 늦게 끝난 결과는 버린다.
+async function runWithDeadline(
+  exec: ExecFileFn,
+  file: string,
+  args: readonly string[],
+): Promise<ExecFileResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new NativeCommandTimeoutError(file)),
+      NATIVE_COMMAND_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([
+      exec(file, args, { timeout: NATIVE_COMMAND_TIMEOUT_MS }),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const defaultFs: NativeFsPort = {
@@ -342,9 +398,11 @@ export async function queryNvidiaSmi(
 
   for (const executable of candidates) {
     try {
-      const result = await resolved.execFile(executable, NVIDIA_SMI_ARGS, {
-        timeout: NATIVE_COMMAND_TIMEOUT_MS,
-      });
+      const result = await runWithDeadline(
+        resolved.execFile,
+        executable,
+        NVIDIA_SMI_ARGS,
+      );
       return parseNvidiaSmiCsv(result.stdout);
     } catch (error: unknown) {
       // Windows에서는 PATH에 없더라도 기본 설치 경로에 있을 수 있어 ENOENT에 한해 다음 후보를 시도한다.
@@ -451,11 +509,10 @@ export async function queryAppleSiliconWiredLimitBytes(
   }
 
   try {
-    const result = await resolved.execFile(
-      'sysctl',
-      ['-n', 'iogpu.wired_limit_mb'],
-      { timeout: NATIVE_COMMAND_TIMEOUT_MS },
-    );
+    const result = await runWithDeadline(resolved.execFile, 'sysctl', [
+      '-n',
+      'iogpu.wired_limit_mb',
+    ]);
     const trimmed = result.stdout.trim();
     if (!/^\d+$/.test(trimmed)) {
       return null;
@@ -551,10 +608,51 @@ function splitNormalizedGpuNameAndGb(normalizedName: string): {
   };
 }
 
-/** 정규화된 GPU 이름 기준으로 카탈로그에서 대역폭·ID 기준 항목을 찾는다. */
+/**
+ * 이름만으로 하나로 정해지지 않는 후보(예: RTX 4060 Ti 8GB·16GB)에서 감지한 VRAM에 맞는 변형을 고른다.
+ * VRAM을 모르거나 허용 오차(`GPU_VRAM_MATCH_TOLERANCE_RATIO`) 안에 드는 후보가 없거나,
+ * 가장 가까운 후보가 둘 이상이면 잘못 붙이는 것보다 낫도록 null이다.
+ */
+function pickCandidateByVram<TId extends string | number>(
+  candidates: readonly GpuCatalogEntry<TId>[],
+  vramBytes: number | null | undefined,
+): GpuCatalogEntry<TId> | null {
+  if (!isPositiveSafeByteNumber(vramBytes)) {
+    return null;
+  }
+
+  let best: GpuCatalogEntry<TId> | null = null;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  let tied = false;
+  for (const candidate of candidates) {
+    const candidateVram = candidate.vramBytes;
+    if (!isPositiveSafeByteNumber(candidateVram)) {
+      continue;
+    }
+    const diff = Math.abs(candidateVram - vramBytes);
+    if (diff > candidateVram * GPU_VRAM_MATCH_TOLERANCE_RATIO) {
+      continue;
+    }
+    if (diff < bestDiff) {
+      best = candidate;
+      bestDiff = diff;
+      tied = false;
+    } else if (diff === bestDiff) {
+      tied = true;
+    }
+  }
+
+  return tied ? null : best;
+}
+
+/**
+ * 정규화된 GPU 이름 기준으로 카탈로그에서 대역폭·ID 기준 항목을 찾는다.
+ * 같은 이름의 변형이 여럿이면 `vramBytes`(감지한 VRAM)로 고르고, 모르면 null이다.
+ */
 export function matchGpuCatalogEntry<TId extends string | number = string>(
   gpuName: string,
   catalog: readonly GpuCatalogEntry<TId>[],
+  vramBytes?: number | null,
 ): GpuCatalogEntry<TId> | null {
   const normalizedTarget = normalizeGpuName(gpuName);
   if (normalizedTarget.length === 0) {
@@ -584,7 +682,7 @@ export function matchGpuCatalogEntry<TId extends string | number = string>(
     }
   }
 
-  // 2순위: 별칭(aliases) 정확 일치 (복수 항목이 같은 별칭을 공유하면 모호하므로 제외)
+  // 2순위: 별칭(aliases) 정확 일치 (복수 항목이 같은 별칭을 공유하면 모호하므로 VRAM으로 고르고, 못 고르면 제외)
   const aliasMatches: GpuCatalogEntry<TId>[] = [];
   for (const item of normalizedEntries) {
     if (item.normalizedAliases.has(normalizedTarget)) {
@@ -592,7 +690,9 @@ export function matchGpuCatalogEntry<TId extends string | number = string>(
     }
   }
   if (aliasMatches.length > 0) {
-    return aliasMatches.length === 1 ? aliasMatches[0] : null;
+    return aliasMatches.length === 1
+      ? aliasMatches[0]
+      : pickCandidateByVram(aliasMatches, vramBytes);
   }
 
   // 3순위: 정확 매칭 실패 시 후미 GB 표기를 분리해 재시도하되, 용량 충돌과 모호한 복수 후보는 배제한다.
@@ -631,7 +731,9 @@ export function matchGpuCatalogEntry<TId extends string | number = string>(
     }
   }
 
-  return candidates.length === 1 ? candidates[0] : null;
+  return candidates.length === 1
+    ? candidates[0]
+    : pickCandidateByVram(candidates, vramBytes);
 }
 
 function isAmdGpuHint(gpu: Pick<SystemGpuInput, 'name' | 'vendor'>): boolean {
@@ -787,7 +889,8 @@ export function mergeGpuDetections(
     const addedIdx = merged.length;
     merged.push({
       name: nvidia.name,
-      vendor: 'NVIDIA',
+      // gpus.json의 vendor enum과 같은 값이어야 카탈로그·화면에서 같은 제조사로 묶인다.
+      vendor: NVIDIA_VENDOR,
       vramBytes: nvidia.vramBytes,
       vramDynamic: false,
       pciBusId: normalizePciBusId(nvidia.pciBusId),
@@ -1026,7 +1129,11 @@ export function buildHardwareProfile<
   );
 
   const classified = mergedGpus.map((gpu) => {
-    const matched = matchGpuCatalogEntry(gpu.name, input.catalog);
+    const matched = matchGpuCatalogEntry(
+      gpu.name,
+      input.catalog,
+      gpu.vramBytes,
+    );
     // 내장 GPU·APU는 전용 VRAM이 없어 통합 메모리로 취급하고 외장 후보에서 뺀다.
     // 기준 데이터가 외장(dedicated)으로 확정한 GPU는 이름 규칙으로 뒤집지 않는다.
     const isUnified =

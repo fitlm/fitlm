@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../logger';
+import {
+  HardwareDetectError,
+  type HardwareDetector,
+} from '../services/hardware-detect';
+import type { HardwareProfile } from '../../shared/ipc';
+import { createHardwareHandlers } from './hardware-handlers';
+
+const GIB = 1024 ** 3;
+
+const PROFILE: HardwareProfile = {
+  gpus: [
+    {
+      id: 'nvidia-rtx-4090',
+      name: 'NVIDIA GeForce RTX 4090',
+      vendor: 'nvidia',
+      vramBytes: 24 * GIB,
+      bandwidthBytesPerSec: 1_008_000_000_000,
+      memoryType: 'dedicated',
+    },
+  ],
+  memoryType: 'dedicated',
+  availableBytes: 24 * GIB,
+  bandwidthBytesPerSec: 1_008_000_000_000,
+  ramBytes: 64 * GIB,
+  cpuCores: 16,
+  cpuModel: 'AMD Ryzen 9 7950X',
+  os: 'win32',
+  confidence: 'detected',
+};
+
+function createDetector(
+  impl: HardwareDetector['detect'] = async () => PROFILE,
+) {
+  return { detect: vi.fn<HardwareDetector['detect']>(impl) };
+}
+
+describe('hardware:detect', () => {
+  let errorLog: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errorLog = vi.spyOn(log, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('입력 검증', () => {
+    it.each([
+      ['문자열 force', { force: 'yes' }],
+      ['숫자 force', { force: 1 }],
+      ['null', null],
+      ['문자열', 'force'],
+      ['배열', [true]],
+      ['알 수 없는 키', { force: true, extra: 1 }],
+    ])('%s는 VALIDATION_ERROR이고 감지하지 않는다', async (_label, raw) => {
+      const detector = createDetector();
+      const handlers = createHardwareHandlers(detector);
+
+      const result = await handlers.detect(raw);
+
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+      expect(detector.detect).not.toHaveBeenCalled();
+    });
+
+    it('DB가 없어도 잘못된 입력은 먼저 VALIDATION_ERROR다', async () => {
+      const handlers = createHardwareHandlers(null);
+
+      const result = await handlers.detect({ force: 'yes' });
+
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+    });
+  });
+
+  describe('성공', () => {
+    it.each([
+      ['undefined', undefined, {}],
+      ['빈 객체', {}, {}],
+      ['force: false', { force: false }, { force: false }],
+      ['force: true', { force: true }, { force: true }],
+    ])(
+      '%s 입력을 서비스에 넘기고 프로필을 돌려준다',
+      async (_label, raw, expected) => {
+        const detector = createDetector();
+        const handlers = createHardwareHandlers(detector);
+
+        const result = await handlers.detect(raw);
+
+        expect(result).toEqual({ ok: true, data: PROFILE });
+        expect(detector.detect).toHaveBeenCalledExactlyOnceWith(expected);
+      },
+    );
+  });
+
+  describe('실패', () => {
+    it('감지 실패는 HARDWARE_DETECT_FAILED이고 예외를 던지지 않는다', async () => {
+      const handlers = createHardwareHandlers(
+        createDetector(async () => {
+          throw new HardwareDetectError(
+            'PC 사양을 조회하지 못했습니다 (RAM 용량을 조회하지 못했습니다.)',
+          );
+        }),
+      );
+
+      const result = await handlers.detect({ force: true });
+
+      expect(result).toEqual({
+        ok: false,
+        code: 'HARDWARE_DETECT_FAILED',
+        message:
+          'PC 사양을 조회하지 못했습니다 (RAM 용량을 조회하지 못했습니다.)',
+      });
+      expect(errorLog).toHaveBeenCalled();
+    });
+
+    it('감지 밖의 오류(저장 실패 등)는 INTERNAL_ERROR이고 원인 문구를 돌려주지 않는다', async () => {
+      const handlers = createHardwareHandlers(
+        createDetector(async () => {
+          throw new Error('SQLITE_FULL: /home/someone/user.db');
+        }),
+      );
+
+      const result = await handlers.detect(undefined);
+
+      expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+      expect(JSON.stringify(result)).not.toContain('someone');
+    });
+
+    it('user.db를 열지 못했으면 INTERNAL_ERROR다', async () => {
+      const handlers = createHardwareHandlers(null);
+
+      const result = await handlers.detect(undefined);
+
+      expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+    });
+  });
+
+  describe('앱 시작 때 백그라운드 감지', () => {
+    it('저장본을 먼저 쓰도록 force: false로 부른다', async () => {
+      const detector = createDetector();
+      const handlers = createHardwareHandlers(detector);
+
+      handlers.detectInBackground();
+
+      await vi.waitFor(() => {
+        expect(detector.detect).toHaveBeenCalledExactlyOnceWith({
+          force: false,
+        });
+      });
+    });
+
+    it('감지가 끝나기를 기다리지 않고 바로 돌아온다', () => {
+      const detector = createDetector(() => new Promise(() => undefined));
+      const handlers = createHardwareHandlers(detector);
+
+      const returned: unknown = handlers.detectInBackground();
+
+      expect(returned).toBeUndefined();
+      expect(detector.detect).toHaveBeenCalledTimes(1);
+    });
+
+    it('실패해도 던지지 않고 로그만 남긴다', async () => {
+      const detector = createDetector(async () => {
+        throw new HardwareDetectError('PC 사양을 조회하지 못했습니다');
+      });
+      const handlers = createHardwareHandlers(detector);
+
+      handlers.detectInBackground();
+
+      await vi.waitFor(() => {
+        expect(errorLog).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('user.db를 열지 못했으면 아무것도 하지 않는다', () => {
+      const handlers = createHardwareHandlers(null);
+
+      expect(() => handlers.detectInBackground()).not.toThrow();
+      expect(errorLog).not.toHaveBeenCalled();
+    });
+  });
+});

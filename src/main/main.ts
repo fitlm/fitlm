@@ -12,6 +12,7 @@ import { registerTestIpc } from './ipc/test';
 import { registerOllamaIpc } from './ipc/ollama';
 import { registerGpusIpc } from './ipc/gpus';
 import { registerDashboardIpc } from './ipc/dashboard';
+import { registerHardwareIpc } from './ipc/hardware';
 import { registerRecommendIpc } from './ipc/recommend';
 import { initLogger, log } from './logger';
 import { LocalModelLock } from './services/local-model-lock';
@@ -85,6 +86,7 @@ app.whenReady().then(async () => {
   registerOllamaIpc();
   registerGpusIpc();
   resourceMonitor = registerDashboardIpc();
+  const hardware = registerHardwareIpc(userDb);
   registerLeaderboardIpc(userDb);
   // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장)
   const localModelLock = new LocalModelLock();
@@ -92,6 +94,8 @@ app.whenReady().then(async () => {
   registerRecommendIpc(userDb, gemini);
   registerChatIpc(userDb, gemini, localModelLock, testRunner);
   createWindow();
+  // 창이 뜬 뒤에 기다리지 않고 시작한다. 저장된 프로필이 없을 때만 감지하고, 실패해도 앱은 계속 동작한다.
+  hardware.detectInBackground();
 
   // On OS X it's common to re-create a window in the app when the
   // dock icon is clicked and there are no other windows open.
