@@ -1,7 +1,7 @@
 import { Card, PageHeader, Placeholder } from '../components/Page';
 import { Gauge } from '../components/dashboard/Gauge';
 import { percent } from '../components/dashboard/spark';
-import { useDashboard } from '../hooks/use-dashboard';
+import { useDashboard, useDashboardCounts } from '../hooks/use-dashboard';
 import { formatGiB } from '../format';
 import type { ResourceSample } from '../../shared/ipc';
 
@@ -9,14 +9,15 @@ import type { ResourceSample } from '../../shared/ipc';
 export function DashboardPage() {
   const { samples, latest, error, unloading, unloadError, unload } =
     useDashboard();
+  const counts = useDashboardCounts();
+  const show = (n: number | null | undefined) =>
+    n === null || n === undefined ? '–' : String(n);
+  // 세션은 지우지 않은 대화 전부다. 단계와 상관없이 이어서 대화할 수 있어서다
   const summary = [
-    { label: '설치 모델', value: '–' },
-    {
-      label: '메모리에 올라간 모델',
-      value: latest ? String(latest.loadedModels.length) : '–',
-    },
-    { label: '진행 중 세션', value: '–' },
-    { label: '완료된 테스트', value: '–' },
+    { label: '설치 모델', value: show(counts.installed) },
+    { label: '메모리에 올라간 모델', value: show(latest?.loadedModels.length) },
+    { label: '진행 중 세션', value: show(counts.sessions) },
+    { label: '완료된 테스트', value: show(counts.doneTests) },
   ];
 
   return (

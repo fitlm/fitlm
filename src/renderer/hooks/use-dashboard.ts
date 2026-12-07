@@ -48,3 +48,31 @@ export function useDashboard() {
     unload,
   };
 }
+
+// 요약 카드 숫자. 화면을 열 때 한 번 읽는다. 못 읽은 값은 null(화면은 "–")
+export function useDashboardCounts() {
+  const [counts, setCounts] = useState<{
+    installed: number | null;
+    sessions: number | null;
+    doneTests: number | null;
+  }>({ installed: null, sessions: null, doneTests: null });
+
+  useEffect(() => {
+    void (async () => {
+      const [installed, sessions, runs] = await Promise.all([
+        window.fitlm.installed.list(),
+        window.fitlm.chat.listSessions(),
+        window.fitlm.test.listRuns(),
+      ]);
+      setCounts({
+        installed: installed.ok ? installed.data.items.length : null,
+        sessions: sessions.ok ? sessions.data.items.length : null,
+        doneTests: runs.ok
+          ? runs.data.items.filter((r) => r.status === 'done').length
+          : null,
+      });
+    })();
+  }, []);
+
+  return counts;
+}
