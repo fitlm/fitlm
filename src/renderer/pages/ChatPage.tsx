@@ -31,7 +31,7 @@ export function ChatPage() {
   const lastRecId = session?.messages.findLast(
     (m) => m.kind === 'recommendation',
   )?.id;
-  // 다시 시도는 대화의 마지막 답이 실패했을 때만 띄운다
+  // 다시 시도·이어서 쓰기는 대화의 마지막 답에만 띄운다
   const lastId = session?.messages.at(-1)?.id;
 
   // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
@@ -113,6 +113,11 @@ export function ChatPage() {
                 onRetry={
                   m.id === lastId && m.error && !inCompare && !chat.busy
                     ? chat.retry
+                    : undefined
+                }
+                onContinue={
+                  m.id === lastId && !inCompare && !chat.busy
+                    ? () => void chat.send(CONTINUE_TEXT)
                     : undefined
                 }
               />
@@ -257,6 +262,9 @@ function CompareStatus({
   );
 }
 
+// F5-6 "이어서 쓰기"가 보내는 사용자 메시지
+const CONTINUE_TEXT = '이어서 계속 작성해 줘';
+
 function MessageItem({
   message,
   problemSummary,
@@ -267,6 +275,7 @@ function MessageItem({
   comparing,
   onDecide,
   onRetry,
+  onContinue,
 }: {
   message: ChatMessage;
   problemSummary: string | null;
@@ -277,6 +286,7 @@ function MessageItem({
   comparing: boolean;
   onDecide?: (runId: TestRunId) => void;
   onRetry?: () => void;
+  onContinue?: () => void;
 }) {
   // 단계가 바뀌는 자리의 구분선 (F5-4)
   if (message.kind === 'handoff') {
@@ -341,6 +351,20 @@ function MessageItem({
       {runId !== null && <CompareCard runId={runId} onDecide={onDecide} />}
       {message.kind === 'decision' && message.decision && (
         <DecisionCard decision={message.decision} onChoose={onChoose} />
+      )}
+      {/* shortcut: 원인(생성 길이 한도·문맥 꽉 참) 구분과 "길이 제한 늘리기"는 빠졌다, F4-6 실행 설정 채널이 생기면 붙이기 */}
+      {message.finishReason === 'length' && (
+        <p className="msg-error" role="note">
+          답이 길이 제한으로 끊겼어요.
+          {onContinue && (
+            <>
+              {' '}
+              <button type="button" className="link-btn" onClick={onContinue}>
+                이어서 쓰기
+              </button>
+            </>
+          )}
+        </p>
       )}
       {message.error && (
         <p className="msg-error" role="alert">
