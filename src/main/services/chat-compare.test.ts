@@ -89,6 +89,7 @@ describe('ChatCompareService', () => {
   let progress: ChatCompareProgress[];
   let requests: RecommendRequest[];
   let pulls: string[];
+  let pullSessionIds: (number | undefined)[];
   let pullCancels: string[];
   let runs: TestRunInput[];
   let runCancels: number[];
@@ -139,6 +140,7 @@ describe('ChatCompareService', () => {
     progress = [];
     requests = [];
     pulls = [];
+    pullSessionIds = [];
     pullCancels = [];
     runs = [];
     runCancels = [];
@@ -170,8 +172,9 @@ describe('ChatCompareService', () => {
         return { sufficient: true, availableBytes: 100e9 };
       },
       pull: {
-        startPull: (tag) => {
+        startPull: (tag, _onProgress, options) => {
           pulls.push(tag);
+          pullSessionIds.push(options?.sessionId);
           const jobId = `pull-${++pullCount}`;
           return {
             jobId,
@@ -330,6 +333,8 @@ describe('ChatCompareService', () => {
       expect(started.jobId).toBe('job-1');
       expect(diskChecks).toEqual([5e9]);
       expect(pulls).toEqual(['qwen3:8b']);
+      // 받은 모델에 세션 표시를 남기도록 세션 id를 함께 넘긴다(F4-4 후처리)
+      expect(pullSessionIds).toEqual([id]);
       expect(runs).toEqual([
         {
           modelTags: ['qwen3:8b', 'gemma4:e4b'],

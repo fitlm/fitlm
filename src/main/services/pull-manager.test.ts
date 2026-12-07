@@ -8,6 +8,7 @@ import {
   VERIFY_MIN_THROUGHPUT_BYTES_PER_SEC,
   isNetworkErrorMessage,
   parseNdjsonStream,
+  stripUrlQueries,
   type PullNdjsonChunk,
   type PullProgressEvent,
   type PullStreamFactory,
@@ -454,7 +455,20 @@ describe('PullManager', () => {
     expect(error.code).toBe('INTERNAL_ERROR');
     expect(error.message).toContain('file does not exist');
     expect(capturedSignal?.aborted).toBe(true);
-    expect(events).toHaveLength(1);
+    // 스트림에서 온 한 줄과 매니저가 보내는 끝 이벤트(failed)
+    expect(events).toStrictEqual([
+      {
+        jobId: handle.jobId,
+        ollamaTag: 'unknown:model',
+        status: 'pulling manifest',
+      },
+      {
+        jobId: handle.jobId,
+        ollamaTag: 'unknown:model',
+        status: 'failed',
+        code: 'INTERNAL_ERROR',
+      },
+    ]);
     expect(manager.hasActiveJobs()).toBe(false);
   });
 
@@ -553,6 +567,11 @@ describe('PullManager', () => {
         jobId: 'job-cancel-in-cb',
         ollamaTag: 'llama3.1:8b',
         status: 'pulling manifest',
+      },
+      {
+        jobId: 'job-cancel-in-cb',
+        ollamaTag: 'llama3.1:8b',
+        status: 'cancelled',
       },
     ]);
     expect(manager.hasActiveJobs()).toBe(false);
@@ -1099,5 +1118,249 @@ describe('PullManager 스트림 error 줄 분류', () => {
 
     expect(error.code).toBe('INTERNAL_ERROR');
     expect(error.message.trim().length).toBeGreaterThan(0);
+  });
+});
+
+describe('PullManager 줄 세우기·끝 이벤트·URL 쿼리 제거', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const SUCCESS = '{"status":"success"}\n';
+
+  it('다른 태그는 거절하지 않고 앞 작업이 끝난 뒤에 시작한다', async () => {
+    const first = createControlledStream();
+    const started: string[] = [];
+    const ids = ['job-a', 'job-b'];
+    const manager = new PullManager({
+      streamFactory: async (tag) => {
+        started.push(tag);
+        return tag === 'a:1' ? first.iterable : fromChunks([SUCCESS]);
+      },
+      generateJobId: () => ids.shift() ?? 'extra',
+    });
+
+    const a = manager.startPull('a:1');
+    const b = manager.startPull('b:1');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(started).toEqual(['a:1']);
+    expect(manager.getActiveJobIds()).toEqual(['job-a', 'job-b']);
+
+    first.push(SUCCESS);
+    first.end();
+    expect((await a.completion).status).toBe('completed');
+    expect((await b.completion).status).toBe('completed');
+    expect(started).toEqual(['a:1', 'b:1']);
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('줄 서 있는 작업을 취소하면 앞 작업을 기다리지 않고 cancelled로 끝나며 시작하지 않는다', async () => {
+    const first = createControlledStream();
+    const started: string[] = [];
+    const events: PullProgressEvent[] = [];
+    const ids = ['job-a', 'job-b'];
+    const manager = new PullManager({
+      streamFactory: async (tag) => {
+        started.push(tag);
+        return first.iterable;
+      },
+      generateJobId: () => ids.shift() ?? 'extra',
+    });
+
+    const a = manager.startPull('a:1');
+    const b = manager.startPull('b:1', (event) => events.push(event));
+
+    expect(manager.cancel('job-b')).toBe(true);
+    expect(await b.completion).toEqual({
+      status: 'cancelled',
+      jobId: 'job-b',
+      ollamaTag: 'b:1',
+    });
+    expect(events).toEqual([
+      { jobId: 'job-b', ollamaTag: 'b:1', status: 'cancelled' },
+    ]);
+    expect(started).toEqual(['a:1']);
+
+    first.push(SUCCESS);
+    first.end();
+    expect((await a.completion).status).toBe('completed');
+  });
+
+  it('앞 작업이 실패해도 줄 선 다음 작업은 이어서 받는다', async () => {
+    const ids = ['job-a', 'job-b'];
+    const manager = new PullManager({
+      streamFactory: async (tag) =>
+        fromChunks(
+          tag === 'a:1'
+            ? ['{"error":"pull model manifest: file does not exist"}\n']
+            : [SUCCESS],
+        ),
+      generateJobId: () => ids.shift() ?? 'extra',
+    });
+
+    const a = manager.startPull('a:1');
+    const b = manager.startPull('b:1');
+    const aError = capturePullError(a.completion);
+
+    expect((await aError).code).toBe('INTERNAL_ERROR');
+    expect((await b.completion).status).toBe('completed');
+  });
+
+  it('같은 태그(대소문자·:latest 무시)를 다시 요청하면 기존 jobId를 돌려준다', async () => {
+    const controlled = createControlledStream();
+    let calls = 0;
+    const manager = new PullManager({
+      streamFactory: async () => {
+        calls += 1;
+        return controlled.iterable;
+      },
+    });
+
+    const first = manager.startPull('Qwen3');
+    const second = manager.startPull('qwen3:LATEST');
+
+    expect(second.jobId).toBe(first.jobId);
+    expect(second.completion).toBe(first.completion);
+    expect(manager.getActiveJobIds()).toHaveLength(1);
+
+    controlled.push(SUCCESS);
+    controlled.end();
+    await first.completion;
+    expect(calls).toBe(1);
+
+    // 끝난 뒤에는 새 작업이다.
+    const third = manager.startPull('qwen3');
+    expect(third.jobId).not.toBe(first.jobId);
+    third.completion.catch(() => {});
+    manager.cancel(third.jobId);
+  });
+
+  it('모르는 jobId 취소는 false를 돌려주고 아무것도 하지 않는다', () => {
+    const manager = new PullManager({
+      streamFactory: async () => fromChunks([SUCCESS]),
+    });
+
+    expect(manager.cancel('없는-작업')).toBe(false);
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('실패하면 failed 이벤트를 code와 함께 한 번 더 보낸다', async () => {
+    const events: PullProgressEvent[] = [];
+    const manager = new PullManager({
+      streamFactory: async () =>
+        fromChunks([
+          '{"error":"pull model manifest: dial tcp: lookup registry.ollama.ai: no such host"}\n',
+        ]),
+    });
+
+    const handle = manager.startPull('qwen3:8b', (event) => events.push(event));
+    const error = await capturePullError(handle.completion);
+
+    expect(error.code).toBe('NETWORK_UNAVAILABLE');
+    expect(events).toEqual([
+      {
+        jobId: handle.jobId,
+        ollamaTag: 'qwen3:8b',
+        status: 'failed',
+        code: 'NETWORK_UNAVAILABLE',
+      },
+    ]);
+  });
+
+  it('정상 완료는 Ollama의 success 줄만 보내고 끝 이벤트를 따로 더하지 않는다', async () => {
+    const events: PullProgressEvent[] = [];
+    const manager = new PullManager({
+      streamFactory: async () => fromChunks([SUCCESS]),
+    });
+
+    const handle = manager.startPull('qwen3:8b', (event) => events.push(event));
+    await handle.completion;
+
+    expect(events.map((e) => e.status)).toEqual(['success']);
+  });
+
+  it('끝 이벤트 콜백이 던져도 작업 결과는 그대로다', async () => {
+    const manager = new PullManager({
+      streamFactory: async () =>
+        fromChunks(['{"status":"pulling manifest"}\n']),
+    });
+    const handle = manager.startPull('a:1', (event) => {
+      if (event.status === 'pulling manifest') manager.cancel(event.jobId);
+      if (event.status === 'cancelled') throw new Error('콜백 오류');
+    });
+
+    expect((await handle.completion).status).toBe('cancelled');
+  });
+
+  it('네트워크 오류 문구의 서명된 다운로드 URL에서 쿼리를 잘라낸다', async () => {
+    const signed =
+      'max retries exceeded: Get "https://abc.r2.cloudflarestorage.com/ollama/blobs/sha256-1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=SECRET&X-Amz-Signature=deadbeef": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused';
+    const events: PullProgressEvent[] = [];
+    const manager = new PullManager({
+      streamFactory: async () =>
+        fromChunks([JSON.stringify({ error: signed }) + '\n']),
+    });
+
+    const handle = manager.startPull('qwen3:8b', (event) => events.push(event));
+    const error = await capturePullError(handle.completion);
+
+    expect(error.code).toBe('NETWORK_UNAVAILABLE');
+    expect(error.message).toContain(
+      'https://abc.r2.cloudflarestorage.com/ollama/blobs/sha256-1',
+    );
+    expect(error.message).not.toContain('X-Amz');
+    expect(error.message).not.toContain('SECRET');
+    expect(JSON.stringify(events)).not.toContain('X-Amz');
+  });
+
+  it('stripUrlQueries는 URL이 없는 문구와 쿼리 없는 URL은 그대로 둔다', () => {
+    expect(stripUrlQueries('file does not exist')).toBe('file does not exist');
+    expect(stripUrlQueries('Get "https://a.b/c": boom')).toBe(
+      'Get "https://a.b/c": boom',
+    );
+    expect(stripUrlQueries('Get https://a.b/c?x=1 failed')).toBe(
+      'Get https://a.b/c failed',
+    );
+  });
+
+  it('받기가 성공하면 후처리를 기다린 뒤 completion이 끝나고 세션 id를 넘긴다', async () => {
+    const calls: unknown[] = [];
+    let hookFinished = false;
+    const manager = new PullManager({
+      streamFactory: async () => fromChunks([SUCCESS]),
+    });
+    manager.setCompletedHook(async (info) => {
+      calls.push(info);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      hookFinished = true;
+    });
+
+    const handle = manager.startPull('qwen3:8b', undefined, { sessionId: 7 });
+    await handle.completion;
+
+    expect(calls).toEqual([{ ollamaTag: 'qwen3:8b', sessionId: 7 }]);
+    expect(hookFinished).toBe(true);
+  });
+
+  it('후처리가 실패해도 받기는 성공으로 끝나고, 취소·실패에서는 후처리를 부르지 않는다', async () => {
+    let hookCalls = 0;
+    const manager = new PullManager({
+      streamFactory: async (tag) =>
+        fromChunks(tag === 'bad:1' ? ['{"error":"x"}\n'] : [SUCCESS]),
+    });
+    manager.setCompletedHook(async () => {
+      hookCalls += 1;
+      throw new Error('스캔 실패');
+    });
+
+    expect((await manager.startPull('ok:1').completion).status).toBe(
+      'completed',
+    );
+    expect(hookCalls).toBe(1);
+
+    await capturePullError(manager.startPull('bad:1').completion);
+    expect(hookCalls).toBe(1);
   });
 });

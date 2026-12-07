@@ -5,10 +5,20 @@ import type {
   InstalledOllamaUpsert,
   InstalledRemovalMark,
 } from '../services/installed-sync';
+import { normalizeOllamaTag } from '../services/installed-sync';
 import { withTransaction } from './connection';
-import { readNullableString, readNumber, readString, type Row } from './rows';
+import {
+  readNullableNumber,
+  readNullableString,
+  readNumber,
+  readString,
+  type Row,
+} from './rows';
 
-export type InstalledModelRecord = ExistingInstalledRecord<number, string>;
+export type InstalledModelRecord = ExistingInstalledRecord<number, string> & {
+  // F4-4가 비교 세션과 함께 새로 받은 모델만 값이 있다(docs/db-schema.md 6.8)
+  addedBySessionId: number | null;
+};
 
 export type CreateManualInstalledInput = {
   modelId: string;
@@ -33,10 +43,14 @@ export type InstalledRepository = {
   createManualHf: (input: CreateManualInstalledInput) => InstalledModelRecord;
   applyOllamaSyncDiff: (diff: OllamaSyncDiffInput) => void;
   markRemoved: (id: number, removedAt?: string) => boolean;
+  // 활성 ollama 행 중 태그가 같은 것(대소문자·:latest 무시)에 세션 id를 남긴다.
+  // 이미 표시된 행이나 맞는 행이 없으면 false.
+  markAddedBySession: (ollamaTag: string, sessionId: number) => boolean;
 };
 
 const INSTALLED_COLUMNS = `id, model_id, model_name, source, ollama_tag, file_path,
-  quantization, revision_sha, digest, size_bytes, installed_at, removed_at`;
+  quantization, revision_sha, digest, size_bytes, installed_at, removed_at,
+  added_by_session_id`;
 
 function readSource(row: Row): 'ollama' | 'hf' {
   const source = readString(row, 'source');
@@ -60,6 +74,7 @@ function toInstalledModelRecord(row: Row): InstalledModelRecord {
     sizeBytes: readNumber(row, 'size_bytes'),
     filePath: readNullableString(row, 'file_path'),
     removedAt: readNullableString(row, 'removed_at'),
+    addedBySessionId: readNullableNumber(row, 'added_by_session_id'),
   };
 }
 
@@ -120,6 +135,16 @@ export function createInstalledRepository(
         SET model_id = ?, model_name = ?, ollama_tag = ?,
             quantization = ?, digest = ?, size_bytes = ?
       WHERE id = ? AND source = 'ollama' AND removed_at IS NULL`,
+  );
+
+  const selectActiveOllamaTags = db.prepare(
+    `SELECT id, ollama_tag FROM installed_models
+      WHERE removed_at IS NULL AND source = 'ollama' AND added_by_session_id IS NULL`,
+  );
+  const markSessionStmt = db.prepare(
+    `UPDATE installed_models
+        SET added_by_session_id = ?
+      WHERE id = ? AND removed_at IS NULL AND added_by_session_id IS NULL`,
   );
 
   function getById(id: number): InstalledModelRecord | null {
@@ -202,6 +227,17 @@ export function createInstalledRepository(
           );
         }
       });
+    },
+
+    markAddedBySession(ollamaTag, sessionId) {
+      const wanted = normalizeOllamaTag(ollamaTag);
+      for (const row of selectActiveOllamaTags.all()) {
+        const tag = readNullableString(row, 'ollama_tag');
+        if (tag === null || normalizeOllamaTag(tag) !== wanted) continue;
+        const result = markSessionStmt.run(sessionId, readNumber(row, 'id'));
+        return Number(result.changes) > 0;
+      }
+      return false;
     },
 
     markRemoved(id, removedAt) {

@@ -16,8 +16,10 @@ import { registerHardwareIpc } from './ipc/hardware';
 import { registerCompatIpc } from './ipc/compat';
 import { registerRecommendIpc } from './ipc/recommend';
 import { registerInstalledIpc } from './ipc/installed';
+import { createOllamaClient } from './adapters/ollama';
 import { initLogger, log } from './logger';
 import { LocalModelLock } from './services/local-model-lock';
+import { PullManager } from './services/pull-manager';
 import type { ResourceMonitor } from './services/resource-monitor';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
@@ -96,8 +98,13 @@ app.whenReady().then(async () => {
   registerLeaderboardIpc(userDb);
   const testRunner = registerTestIpc(userDb, gemini, localModelLock);
   registerRecommendIpc(userDb, gemini);
-  registerChatIpc(userDb, gemini, localModelLock, testRunner);
-  const installed = registerInstalledIpc(userDb);
+  // 모델 받기는 앱 전체에서 순서대로 한다. 설치 모델 탭(F4-4)과 챗봇 비교(F5-3)가 이 하나를 같이 쓴다.
+  const ollama = createOllamaClient();
+  const pullManager = new PullManager({
+    streamFactory: (tag, signal) => ollama.pullStream({ model: tag, signal }),
+  });
+  registerChatIpc(userDb, gemini, localModelLock, testRunner, pullManager);
+  const installed = registerInstalledIpc(userDb, pullManager);
   createWindow();
   // 기다리지 않고 시작한다. Ollama가 꺼져 있거나 실패해도 로그만 남기고 앱은 계속 동작한다.
   installed.scanInBackground();

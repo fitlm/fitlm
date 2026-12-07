@@ -1,19 +1,41 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
+import { checkDiskSpaceForPull } from '../adapters/disk';
 import { createOllamaClient } from '../adapters/ollama';
+import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
 import { loadModels } from '../seed/models';
+import {
+  createInstalledPull,
+  createPullCompletedHook,
+} from '../services/installed-pull';
+import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
   toCatalogVariants,
 } from '../services/installed-scan';
-import { IPC } from '../../shared/ipc';
+import type { PullManager } from '../services/pull-manager';
+import { IPC, type InstalledPullProgress } from '../../shared/ipc';
 import { createInstalledHandlers } from './installed-handlers';
 
-// 시작 스캔을 돌려줄 수 있도록 scanInBackground를 반환한다(main.ts가 창을 만든 뒤 부른다).
-export function registerInstalledIpc(db: DatabaseSync | null) {
+function broadcastPull(progress: InstalledPullProgress) {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send(IPC.installed.pullProgress, progress);
+    }
+  }
+}
+
+// pullManager는 챗봇 비교(F5-3)와 함께 쓰는 하나다(받기는 앱 전체에서 순서대로 한다).
+// 받기가 끝나면 스캔하고 세션 표시를 남기는 후처리를 여기서 걸어 두므로, F5-3 경로도 같은 처리를 받는다.
+// scanInBackground는 main.ts가 창을 만든 뒤 부른다.
+export function registerInstalledIpc(
+  db: DatabaseSync | null,
+  pullManager: PullManager,
+) {
   const client = createOllamaClient();
   const repository = db ? createInstalledRepository(db) : null;
+  const sessions = db ? createChatSessionRepository(db) : null;
   const handlers = createInstalledHandlers(
     repository
       ? () =>
@@ -24,7 +46,49 @@ export function registerInstalledIpc(db: DatabaseSync | null) {
             now: () => new Date(),
           })
       : null,
+    repository && sessions
+      ? createInstalledPull({
+          pull: pullManager,
+          getVersion: client.getVersion,
+          listInstalledTags: async () =>
+            (await client.listModels()).map((m) => m.name),
+          catalogFileSizes: new Map(
+            loadModels().flatMap((m) =>
+              m.variants.flatMap((v) =>
+                v.ollamaTag
+                  ? [
+                      [
+                        normalizeOllamaTag(v.ollamaTag),
+                        v.fileSizeBytes,
+                      ] as const,
+                    ]
+                  : [],
+              ),
+            ),
+          ),
+          checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
+          sessionExists: (id) => sessions.getSession(id) !== null,
+          onProgress: broadcastPull,
+        })
+      : null,
   );
+  if (repository) {
+    pullManager.setCompletedHook(
+      createPullCompletedHook({
+        scan: async () => (await handlers.scan()).ok,
+        markAddedBySession: repository.markAddedBySession,
+      }),
+    );
+  }
   ipcMain.handle(IPC.installed.scan, () => handlers.scan());
-  return { scanInBackground: () => handlers.scanInBackground() };
+  ipcMain.handle(IPC.installed.pull, (_event, raw: unknown) =>
+    handlers.pull(raw),
+  );
+  ipcMain.handle(IPC.installed.pullCancel, (_event, raw: unknown) =>
+    handlers.cancel(raw),
+  );
+  return {
+    scan: () => handlers.scan(),
+    scanInBackground: () => handlers.scanInBackground(),
+  };
 }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { OllamaError } from '../adapters/ollama';
+import { normalizeOllamaTag } from './installed-sync';
 
 /** Ollama pull 스트림 청크 간 기본 유휴 타임아웃(밀리초). */
 export const DEFAULT_PULL_IDLE_TIMEOUT_MS = 60_000;
@@ -59,6 +60,14 @@ export function isNetworkErrorMessage(message: string): boolean {
   return NETWORK_ERROR_PATTERNS.some((pattern) => lowered.includes(pattern));
 }
 
+/**
+ * 오류 문구에서 URL의 쿼리 문자열을 잘라낸다. Ollama의 다운로드 실패 문구에는
+ * 서명된 저장소 URL(`X-Amz-*` 쿼리)이 들어 있어 화면·로그로 보내면 안 된다.
+ */
+export function stripUrlQueries(message: string): string {
+  return message.replace(/(https?:\/\/[^\s"'?]+)\?[^\s"']*/g, '$1');
+}
+
 /** 기능명세서 9장의 에러 코드를 보관하는 pull 전용 오류 클래스. */
 export class PullError extends Error {
   readonly code: PullErrorCode;
@@ -85,7 +94,13 @@ export interface PullProgressEvent {
   ollamaTag: string;
   completedBytes?: number;
   totalBytes?: number;
+  /**
+   * Ollama가 보낸 값 외에 끝 상태를 이 매니저가 한 번 더 보낸다(명세 10장 "받기 진행 이벤트").
+   * 성공은 Ollama 마지막 줄 `success`, 취소는 `cancelled`, 실패는 `failed`(+`code`).
+   */
   status: string;
+  /** `status`가 `failed`일 때만 있다. */
+  code?: PullErrorCode;
 }
 
 /** Ollama pull 스트림을 생성하는 어댑터 팩토리 함수 타입. */
@@ -108,6 +123,18 @@ export interface PullJobHandle {
   completion: Promise<PullJobOutcome>;
 }
 
+/** 받기가 끝난 뒤(성공) 매니저가 기다렸다 부르는 후처리. 실패해도 받기 결과는 바뀌지 않는다. */
+export type PullCompletedHook = (info: {
+  ollamaTag: string;
+  sessionId?: number;
+}) => Promise<void>;
+
+/** `startPull` 옵션. */
+export interface StartPullOptions {
+  /** 비교 세션에서 받는 경우. 후처리가 받은 모델에 세션 표시를 남긴다. */
+  sessionId?: number;
+}
+
 /** `PullManager` 생성 옵션. */
 export interface PullManagerOptions {
   streamFactory: PullStreamFactory;
@@ -127,6 +154,20 @@ interface LayerProgress {
 interface ActivePullJob {
   controller: AbortController;
   abortReason: 'cancelled' | 'timeout' | null;
+  // 줄을 서 있는 동안 취소되면 바로 깨워 순서를 기다리지 않고 끝낸다.
+  wakeOnCancel: () => void;
+  cancelWake: Promise<void>;
+}
+
+function noop(): void {}
+
+// 비교 키. 형식이 이상해 정규화에 실패하면 소문자 원문으로 비교한다.
+function tagKey(ollamaTag: string): string {
+  try {
+    return normalizeOllamaTag(ollamaTag);
+  } catch {
+    return ollamaTag.trim().toLowerCase();
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -352,6 +393,13 @@ export class PullManager {
   private readonly verifyMinThroughputBytesPerSec: number;
   private readonly generateJobId: () => string;
   private readonly activeJobs = new Map<string, ActivePullJob>();
+  // 줄 서 있거나 받는 중인 작업. 같은 태그를 다시 요청하면 이 핸들을 돌려준다.
+  private readonly handlesByTag = new Map<string, PullJobHandle>();
+  // 앞선 작업이 모두 끝나야 resolve된다. 받기는 한 번에 하나씩 한다(명세 F4-4, 12장).
+  private queueTail: Promise<void> = Promise.resolve();
+  // 줄 서 있거나 받는 중이거나 후처리 중인 작업 수. 0이면 새 작업은 기다리지 않고 바로 시작한다.
+  private pendingJobs = 0;
+  private completedHook: PullCompletedHook | null = null;
 
   constructor(options: PullManagerOptions) {
     this.idleTimeoutMs = requirePositiveFinite(
@@ -372,12 +420,20 @@ export class PullManager {
     this.generateJobId = options.generateJobId ?? (() => randomUUID());
   }
 
+  /** 받기가 성공한 뒤 부를 후처리를 정한다(설치 목록 스캔, 세션 표시). */
+  setCompletedHook(hook: PullCompletedHook | null): void {
+    this.completedHook = hook;
+  }
+
   /**
    * 모델 설치 작업을 시작하고 작업 핸들(`jobId`, `completion`)을 즉시 반환한다.
+   * 앞선 작업이 있으면 줄을 서서 순서대로 받는다. 같은 태그(대소문자·`:latest` 무시)가
+   * 이미 줄 서 있거나 받는 중이면 새로 만들지 않고 그 핸들을 돌려준다.
    */
   startPull(
     ollamaTag: string,
     onProgress?: (event: PullProgressEvent) => void,
+    options?: StartPullOptions,
   ): PullJobHandle {
     const trimmedTag = ollamaTag.trim();
     if (trimmedTag.length === 0) {
@@ -385,6 +441,12 @@ export class PullManager {
         'VALIDATION_ERROR',
         '설치할 Ollama 모델 태그가 비어 있습니다.',
       );
+    }
+
+    const key = tagKey(trimmedTag);
+    const existing = this.handlesByTag.get(key);
+    if (existing) {
+      return existing;
     }
 
     const jobId = this.generateJobId();
@@ -395,19 +457,41 @@ export class PullManager {
       );
     }
 
+    let wakeOnCancel = noop;
+    const cancelWake = new Promise<void>((resolve) => {
+      wakeOnCancel = resolve;
+    });
     const job: ActivePullJob = {
       controller: new AbortController(),
       abortReason: null,
+      wakeOnCancel,
+      cancelWake,
     };
     this.activeJobs.set(jobId, job);
 
-    const completion = this.executePull(jobId, trimmedTag, job, onProgress);
+    const previous = this.queueTail;
+    const startNow = this.pendingJobs === 0;
+    this.pendingJobs += 1;
+    const completion = this.runJob(
+      startNow ? null : previous,
+      jobId,
+      trimmedTag,
+      key,
+      job,
+      onProgress,
+      options?.sessionId,
+    );
+    this.queueTail = Promise.all([previous, completion.then(noop, noop)]).then(
+      noop,
+    );
 
-    return {
+    const handle: PullJobHandle = {
       jobId,
       ollamaTag: trimmedTag,
       completion,
     };
+    this.handlesByTag.set(key, handle);
+    return handle;
   }
 
   /**
@@ -423,6 +507,7 @@ export class PullManager {
     if (job.abortReason === null) {
       job.abortReason = 'cancelled';
       job.controller.abort();
+      job.wakeOnCancel();
     }
 
     return job.abortReason === 'cancelled';
@@ -436,6 +521,85 @@ export class PullManager {
   /** 현재 활성 상태인 pull 작업 ID 목록을 반환한다. */
   getActiveJobIds(): string[] {
     return Array.from(this.activeJobs.keys());
+  }
+
+  /**
+   * 순서를 기다린 뒤 받고, 끝 상태 이벤트(`cancelled`·`failed`)와 성공 뒤 후처리를 맡는다.
+   * 호출한 쪽(F4-4, F5-3)에 상관없이 같은 규칙이 적용된다.
+   */
+  private async runJob(
+    previous: Promise<void> | null,
+    jobId: string,
+    ollamaTag: string,
+    key: string,
+    job: ActivePullJob,
+    onProgress: ((event: PullProgressEvent) => void) | undefined,
+    sessionId: number | undefined,
+  ): Promise<PullJobOutcome> {
+    try {
+      // 앞선 작업이 없으면 기다림 없이 바로 시작한다(스트림 요청과 유휴 타이머도 즉시 시작).
+      if (previous !== null) {
+        await Promise.race([previous, job.cancelWake]);
+      }
+
+      const outcome: PullJobOutcome =
+        job.abortReason === 'cancelled'
+          ? { status: 'cancelled', jobId, ollamaTag }
+          : await this.executePull(jobId, ollamaTag, job, onProgress);
+
+      if (outcome.status === 'cancelled') {
+        this.emitTerminal(onProgress, {
+          jobId,
+          ollamaTag,
+          status: 'cancelled',
+        });
+      } else {
+        await this.runCompletedHook(ollamaTag, sessionId);
+      }
+      return outcome;
+    } catch (error) {
+      this.emitTerminal(onProgress, {
+        jobId,
+        ollamaTag,
+        status: 'failed',
+        code: error instanceof PullError ? error.code : 'INTERNAL_ERROR',
+      });
+      throw error;
+    } finally {
+      this.pendingJobs -= 1;
+      this.activeJobs.delete(jobId);
+      if (this.handlesByTag.get(key)?.jobId === jobId) {
+        this.handlesByTag.delete(key);
+      }
+    }
+  }
+
+  private async runCompletedHook(
+    ollamaTag: string,
+    sessionId: number | undefined,
+  ): Promise<void> {
+    if (!this.completedHook) {
+      return;
+    }
+    try {
+      await this.completedHook(
+        sessionId === undefined ? { ollamaTag } : { ollamaTag, sessionId },
+      );
+    } catch {
+      // 모델은 이미 받았다. 후처리 실패가 받기 결과를 뒤집으면 안 된다(다음 스캔이 맞춘다).
+    }
+  }
+
+  // 끝 이벤트를 못 보내도 작업 결과는 그대로여야 하므로 콜백 오류는 삼킨다.
+  private emitTerminal(
+    onProgress: ((event: PullProgressEvent) => void) | undefined,
+    event: PullProgressEvent,
+  ): void {
+    try {
+      onProgress?.(event);
+    } catch {
+      // 위 설명 참고
+    }
   }
 
   private async executePull(
@@ -554,9 +718,10 @@ export class PullManager {
 
           if (chunk.error !== undefined) {
             abortStreamWithoutReason();
+            // 서명된 다운로드 URL의 쿼리는 화면·로그에 나가지 않게 여기서 자른다.
             const errorMessage =
               chunk.error.trim().length > 0
-                ? chunk.error
+                ? stripUrlQueries(chunk.error)
                 : 'Ollama 모델 설치 중 오류가 발생했습니다.';
             // 없는 태그 등 그 밖의 오류는 INTERNAL_ERROR로 두고 Ollama 원문을 남긴다.
             throw new PullError(

@@ -10,7 +10,7 @@ import { createRecommendationRepository } from '../db/recommendation-repository'
 import { ChatCompareService } from '../services/chat-compare';
 import type { TestRunner } from '../services/model-test-runner';
 import { normalizeOllamaTag } from '../services/model-test-runner';
-import { PullManager } from '../services/pull-manager';
+import type { PullManager } from '../services/pull-manager';
 import { createChatCompareHandlers } from './chat-compare-handlers';
 import { createRecommendationCreator } from './recommend';
 import { loadModels } from '../seed/models';
@@ -53,6 +53,7 @@ export function registerChatIpc(
   gemini: GeminiKeyService | null,
   localModelLock: LocalModelLock,
   runner: TestRunner | null,
+  pullManager: PullManager,
 ) {
   let service: ChatService | null = null;
   let compare: ChatCompareService | null = null;
@@ -104,11 +105,8 @@ export function registerChatIpc(
         getFileSizeBytes: (tag) =>
           fileSizeByTag.get(normalizeOllamaTag(tag)) ?? null,
         checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
-        // shortcut: F4-4 installed:pull이 생기면 같은 PullManager를 함께 써서 받기를 순서대로 한다
-        pull: new PullManager({
-          streamFactory: (tag, signal) =>
-            ollama.pullStream({ model: tag, signal }),
-        }),
+        // installed:pull(F4-4)과 같은 PullManager라서 받기가 앱 전체에서 순서대로 돈다
+        pull: pullManager,
         runner,
         onPullProgress: broadcastPull,
         onProgress: broadcastCompare,
