@@ -231,7 +231,7 @@ describe('createGeminiClient.generateJson 503 재시도', () => {
     signal,
   });
 
-  it('503이면 한 번만 다시 보내 성공하면 그 답을 쓴다', async () => {
+  it('503이면 다시 보내 성공하면 그 답을 쓴다', async () => {
     const bodies: unknown[] = [];
     const responses = [new Response('{}', { status: 503 }), ok()];
     const client = createGeminiClient({
@@ -247,7 +247,26 @@ describe('createGeminiClient.generateJson 503 재시도', () => {
     expect(bodies[1]).toEqual(bodies[0]);
   });
 
-  it('다시 보내도 503이면 RATE_LIMITED이고 더 보내지 않는다', async () => {
+  it('503이 두 번 이어져도 세 번째에 성공하면 그 답을 쓴다', async () => {
+    const responses = [
+      new Response('{}', { status: 503 }),
+      new Response('{}', { status: 503 }),
+      ok(),
+    ];
+    let calls = 0;
+    const client = createGeminiClient({
+      retryDelayMs: 0,
+      fetch: async () => {
+        calls++;
+        return responses.shift() ?? ok();
+      },
+    });
+
+    await expect(client.generateJson(req())).resolves.toEqual({ a: 1 });
+    expect(calls).toBe(3);
+  });
+
+  it('두 번 다시 보내도 503이면 RATE_LIMITED이고 더 보내지 않는다', async () => {
     let calls = 0;
     const client = createGeminiClient({
       retryDelayMs: 0,
@@ -258,7 +277,21 @@ describe('createGeminiClient.generateJson 503 재시도', () => {
     });
 
     await expectFailure(client.generateJson(req()), 'RATE_LIMITED');
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
+  });
+
+  it('429는 다시 보내지 않는다', async () => {
+    let calls = 0;
+    const client = createGeminiClient({
+      retryDelayMs: 0,
+      fetch: async () => {
+        calls++;
+        return new Response('{}', { status: 429 });
+      },
+    });
+
+    await expectFailure(client.generateJson(req()), 'RATE_LIMITED');
+    expect(calls).toBe(1);
   });
 
   it('기다리는 사이 취소하면 다시 보내지 않는다', async () => {
