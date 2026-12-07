@@ -809,3 +809,24 @@ button {
 .data-table .btn {
   white-space: nowrap;
 }
+
+/* 첫 실행 온보딩 (F3-1): 본 화면 대신 화면 전체를 쓴다 */
+.onboarding {
+  height: 100vh;
+  overflow-y: auto;
+  padding: var(--space-lg);
+}
+
+.onboarding-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.onboarding-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}

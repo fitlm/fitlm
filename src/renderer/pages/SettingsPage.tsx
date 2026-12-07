@@ -28,7 +28,7 @@ const SENT_INFO = [
   '맞춤 테스트: 문제 요약, 채점할 문항과 로컬 모델의 응답',
 ];
 
-function GeminiKeyCard() {
+export function GeminiKeyCard() {
   const { gemini, geminiError } = useAppStatus();
   const { saving, error, save, clear } = useGeminiKey();
   const [apiKey, setApiKey] = useState('');
@@ -137,7 +137,7 @@ function GeminiKeyCard() {
   );
 }
 
-function OllamaCard() {
+export function OllamaCard() {
   const {
     ollama,
     ollamaError,
