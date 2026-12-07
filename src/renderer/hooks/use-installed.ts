@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { InstalledModel, InstalledPullProgress } from '../../shared/ipc';
+import type {
+  InstalledCreateRequest,
+  InstalledModel,
+  InstalledPullProgress,
+} from '../../shared/ipc';
 import { errorMessage } from '../error-messages';
 
 const PULL_ENDED = new Set(['success', 'cancelled', 'failed']);
@@ -54,6 +58,28 @@ export function useInstalled() {
     if (!res.ok) setError(errorMessage(res.code));
   }
 
+  // 직접 받은 GGUF 등록(F4-2). 취소하면 null
+  async function selectFile(): Promise<string | null> {
+    const res = await window.fitlm.installed.selectFile();
+    if (!res.ok) {
+      setError(errorMessage(res.code));
+      return null;
+    }
+    return res.data?.filePath ?? null;
+  }
+
+  // 등록되면 true. 목록에 바로 넣는다
+  async function register(input: InstalledCreateRequest): Promise<boolean> {
+    const res = await window.fitlm.installed.create(input);
+    if (!res.ok) {
+      setError(errorMessage(res.code));
+      return false;
+    }
+    setError(null);
+    setItems((prev) => [...(prev ?? []), res.data]);
+    return true;
+  }
+
   return {
     items,
     scanning,
@@ -61,5 +87,7 @@ export function useInstalled() {
     pulls: Object.values(pulls),
     scan,
     cancel,
+    selectFile,
+    register,
   };
 }

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { HardwareCard } from '../components/HardwareCard';
 import { Card, PageHeader } from '../components/Page';
 import { useAppStatus } from '../hooks/app-status';
+import { useExplainModel } from '../hooks/use-explain-model';
 import { API_KEY_MAX_LENGTH, useGeminiKey } from '../hooks/use-gemini-key';
 
 export function SettingsPage() {
@@ -15,7 +16,54 @@ export function SettingsPage() {
       <GeminiKeyCard />
       <OllamaCard />
       <HardwareCard />
+      <ExplainModelCard />
     </div>
+  );
+}
+
+// 규칙 추천 카드의 "왜 이 모델인가" 설명을 만들 로컬 모델(F1-4). 고르면 바로 저장한다
+function ExplainModelCard() {
+  const explain = useExplainModel();
+  // 저장된 모델이 지워졌어도 목록에서 보이게 한다
+  const tags =
+    explain.value && !explain.tags.includes(explain.value)
+      ? [explain.value, ...explain.tags]
+      : explain.tags;
+
+  return (
+    <Card title="추천 설명 모델">
+      <p className="nav-desc">
+        Gemini 키 없이 받은 추천에 설명을 붙일 때 쓰는 로컬 모델이에요. 자동이면
+        설치된 모델 중 가장 작은 것을 써요.
+      </p>
+      <div className="filter-row">
+        <label>
+          모델
+          <select
+            value={explain.value ?? ''}
+            disabled={explain.value === undefined}
+            onChange={(e) => void explain.save(e.target.value || null)}
+          >
+            <option value="">자동 (가장 작은 모델)</option>
+            {tags.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
+              </option>
+            ))}
+          </select>
+        </label>
+        {explain.saved && (
+          <span className="nav-desc" role="status">
+            저장했어요
+          </span>
+        )}
+      </div>
+      {explain.error && (
+        <p className="form-error" role="alert">
+          {explain.error}
+        </p>
+      )}
+    </Card>
   );
 }
 
