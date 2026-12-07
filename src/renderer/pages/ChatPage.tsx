@@ -297,6 +297,8 @@ function MessageItem({
   }
 
   const runId = message.kind === 'compare' ? parseRunId(message.content) : null;
+  // 문맥 길이를 넘어 오래된 해결 메시지를 빼고 보냈으면 Main이 뺀 개수를 options에 남긴다(F5-4)
+  const dropped = message.options?.droppedMessages;
   const who =
     message.provider === 'ollama'
       ? `${message.model ?? '로컬 모델'} · 내 PC`
@@ -314,6 +316,12 @@ function MessageItem({
           추론 기록
         </button>
       </div>
+      {typeof dropped === 'number' && dropped > 0 && (
+        <p className="nav-desc" role="note">
+          앞 대화 일부({dropped}개)를 모델이 보지 못합니다. 문맥 길이를 넘어
+          오래된 메시지부터 빼고 보냈어요.
+        </p>
+      )}
       {/* 카드 메시지의 content는 가리키는 id의 JSON이라 보여 주지 않는다(db-schema 6.8) */}
       {message.kind === 'text' && <p className="msg-text">{message.content}</p>}
       {message.kind === 'recommendation' && message.recommendation && (
