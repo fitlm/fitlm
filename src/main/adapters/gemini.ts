@@ -10,8 +10,11 @@ export const GEMINI_TIMEOUT_MS = 30_000;
 // 바꾸면 기능명세 5장도 고친다. 2026-12-06 실측: 3.5·3.7·3.8 flash는 생성에 20~60초가 걸리거나
 // 30초 안에 답하지 못했고, 3.5 flash-lite는 1~5초에 답했다. 상담·추천은 짧은 구조화 출력이라 lite로 충분하다.
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-// 503(요청 몰림, 보통 잠깐)이면 이만큼 기다렸다가 한 번만 다시 보낸다.
+// 503(요청 몰림, 보통 잠깐)이면 이만큼 기다렸다가 다시 보내고, 다음에는 두 배씩 늘려 기다린다.
+// 2026-12-08 실측: 몰릴 때는 1초 뒤 한 번으로는 4번 중 3번이 또 503이었고, 몇 초 사이에 성공이 섞였다.
+// 서버는 Retry-After 30초를 주지만 상담 화면에서 30초를 더 기다리게 할 수 없어 따르지 않는다.
 export const GEMINI_RETRY_DELAY_MS = 1_000;
+export const GEMINI_MAX_RETRIES = 2;
 
 // 명세의 fallbackReason 중 Gemini 호출에서 생기는 것(NO_KEY는 호출 전 판단).
 export type GeminiFailure =
@@ -187,10 +190,15 @@ export function createGeminiClient(
       };
       const send = () => request('/interactions', apiKey, { body, signal });
       let res = await send();
-      if (res.status === 503) {
+      for (
+        let attempt = 0;
+        res.status === 503 && attempt < GEMINI_MAX_RETRIES;
+        attempt++
+      ) {
         if (signal?.aborted) throw signal.reason;
+        const delay = retryDelayMs * 2 ** attempt;
         await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, retryDelayMs);
+          const timer = setTimeout(resolve, delay);
           signal?.addEventListener(
             'abort',
             () => {
