@@ -136,7 +136,13 @@ export function useChat() {
     if (res.ok) {
       await reloadSession(sessionId);
       await refreshList();
-    } else setError(errorMessage(res.code));
+    } else
+      setError(
+        // 저장된 PC 사양이 없을 때도 VALIDATION_ERROR가 온다(shared/ipc.ts chat.recommend)
+        res.code === 'VALIDATION_ERROR'
+          ? 'PC 사양을 아직 확인하지 못했어요. 설정 > 내 PC에서 "다시 감지"를 눌러 주세요.'
+          : errorMessage(res.code),
+      );
     setPending(false);
   }
 

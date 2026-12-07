@@ -1,3 +1,4 @@
+import { reasonText } from './fallback';
 import type { DecisionResponse } from '../../../shared/ipc';
 
 // 최종 결정 카드 (F1-8). onChoose가 있으면 고른 모델로 해결 단계(F5-4)로 넘어간다
@@ -14,7 +15,8 @@ export function DecisionCard({
       {decision.source === 'rule' && (
         <p className="rec-fallback" role="note">
           Gemini를 쓰지 못해 테스트 점수 순서로 골랐어요
-          {decision.fallbackReason && ` (${decision.fallbackReason})`}
+          {decision.fallbackReason &&
+            `. ${reasonText(decision.fallbackReason)}`}
         </p>
       )}
       <div className="rec-item">

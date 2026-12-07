@@ -1,3 +1,4 @@
+import { reasonText } from './fallback';
 import { useState } from 'react';
 import type { RecommendationResponse } from '../../../shared/ipc';
 
@@ -36,7 +37,7 @@ export function RecommendationCard({
         <p className="rec-fallback" role="note">
           Gemini를 쓰지 못해 앱 규칙으로 추천했어요
           {recommendation.fallbackReason &&
-            ` (${recommendation.fallbackReason})`}
+            `. ${reasonText(recommendation.fallbackReason)}`}
         </p>
       )}
       {recommendation.summary && <p>{recommendation.summary}</p>}

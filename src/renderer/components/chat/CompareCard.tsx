@@ -1,3 +1,4 @@
+import { reasonText } from './fallback';
 import type {
   TestItemResult,
   TestModelSummary,
@@ -62,7 +63,8 @@ export function CompareCard({
       )}
       {result.fallbackReason && (
         <p className="rec-fallback" role="note">
-          맞춤 테스트를 못 해 기본 테스트로 바꿨어요 ({result.fallbackReason})
+          맞춤 테스트를 못 해 기본 테스트로 바꿨어요.{' '}
+          {reasonText(result.fallbackReason)}
         </p>
       )}
 

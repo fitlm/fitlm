@@ -1,3 +1,4 @@
+import { reasonText } from '../components/chat/fallback';
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CompareCard } from '../components/chat/CompareCard';
@@ -338,7 +339,7 @@ function MessageItem({
       )}
       {message.error && (
         <p className="msg-error" role="alert">
-          답을 받지 못했어요 ({message.error})
+          답을 받지 못했어요. {reasonText(message.error)}
           {onRetry && (
             <>
               {' '}
