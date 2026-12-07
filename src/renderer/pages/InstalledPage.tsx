@@ -9,6 +9,27 @@ import { useModels } from '../hooks/use-models';
 
 export function InstalledPage() {
   const installed = useInstalled();
+  // 지우는 중인 태그. 한 번에 하나만 지운다
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null);
+  // 받는 중인 모델은 Main이 MODEL_PULL_IN_PROGRESS로 막으므로 버튼도 미리 막는다
+  const pullingTags = new Set(installed.pulls.map((p) => p.ollamaTag));
+
+  async function onRemove(ollamaTag: string) {
+    if (
+      !window.confirm(
+        `${ollamaTag}을(를) 지울까요? 다시 쓰려면 모델을 새로 받아야 해요.`,
+      )
+    )
+      return;
+    setRemoving(ollamaTag);
+    setRemovedNotice(null);
+    try {
+      setRemovedNotice(await installed.remove(ollamaTag));
+    } finally {
+      setRemoving(null);
+    }
+  }
 
   return (
     <div className="page">
@@ -94,6 +115,7 @@ export function InstalledPage() {
                 <th>양자화</th>
                 <th>크기</th>
                 <th>설치일</th>
+                <th aria-label="관리" />
               </tr>
             </thead>
             <tbody>
@@ -109,10 +131,35 @@ export function InstalledPage() {
                   <td>{m.quantization ?? <span className="muted">-</span>}</td>
                   <td>{formatGiB(m.sizeBytes)}</td>
                   <td>{new Date(m.installedAt).toLocaleDateString()}</td>
+                  <td>
+                    {/* 직접 등록한 GGUF(태그 없음)는 Ollama 모델이 아니라 지울 대상이 없다 */}
+                    {m.ollamaTag && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={
+                          removing !== null || pullingTags.has(m.ollamaTag)
+                        }
+                        title={
+                          pullingTags.has(m.ollamaTag)
+                            ? '받는 중인 모델은 지울 수 없어요'
+                            : undefined
+                        }
+                        onClick={() => void onRemove(m.ollamaTag ?? '')}
+                      >
+                        {removing === m.ollamaTag ? '지우는 중…' : '삭제'}
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {removedNotice && (
+          <p className="nav-desc" role="status">
+            {removedNotice}
+          </p>
         )}
       </Card>
 

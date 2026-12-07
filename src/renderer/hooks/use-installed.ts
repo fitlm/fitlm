@@ -5,6 +5,7 @@ import type {
   InstalledPullProgress,
 } from '../../shared/ipc';
 import { errorMessage } from '../error-messages';
+import { formatGiB } from '../format';
 
 const PULL_ENDED = new Set(['success', 'cancelled', 'failed']);
 
@@ -80,6 +81,21 @@ export function useInstalled() {
     return true;
   }
 
+  // 모델 삭제(F4-5). 설치 모델 탭에서 직접 지우므로 sessionId는 보내지 않는다.
+  // 성공하면 화면에 띄울 안내 문구를, 실패하면 null을 돌려준다
+  async function remove(ollamaTag: string): Promise<string | null> {
+    const res = await window.fitlm.installed.remove({ ollamaTag });
+    if (!res.ok) {
+      setError(errorMessage(res.code));
+      // Main이 설치 기록도 정리했으므로 목록을 맞춘다
+      if (res.code === 'INSTALLED_NOT_FOUND') await load();
+      return null;
+    }
+    setError(null);
+    setItems((prev) => prev?.filter((m) => m.ollamaTag !== ollamaTag) ?? null);
+    return removedNotice(res.data.ollamaTag, res.data.freedBytes);
+  }
+
   return {
     items,
     scanning,
@@ -89,5 +105,13 @@ export function useInstalled() {
     cancel,
     selectFile,
     register,
+    remove,
   };
+}
+
+// freedBytes가 0이면 같은 파일을 쓰는 다른 이름이 남아 디스크는 그대로다(shared/ipc.ts)
+export function removedNotice(ollamaTag: string, freedBytes: number): string {
+  return freedBytes > 0
+    ? `${ollamaTag}을(를) 지웠어요. ${formatGiB(freedBytes)}를 비웠어요.`
+    : `${ollamaTag}을(를) 지웠어요. 같은 파일을 쓰는 다른 모델이 있어 디스크 공간은 그대로예요.`;
 }

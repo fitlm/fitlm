@@ -33,6 +33,11 @@ const MESSAGES: Record<string, string> = {
   RECOMMENDATION_NOT_FOUND: '추천 기록을 찾지 못했어요. 다시 추천받아 주세요.',
   DISK_SPACE_INSUFFICIENT:
     '디스크 공간이 부족해 모델을 받을 수 없어요. 공간을 비운 뒤 다시 시도해 주세요.',
+  INSTALLED_NOT_FOUND:
+    'Ollama에 이미 없는 모델이에요. 설치 목록을 새로 불러왔어요.',
+  MODEL_PULL_IN_PROGRESS:
+    '이 모델을 받는 중이에요. 받기가 끝나거나 취소한 뒤 다시 시도해 주세요.',
+  MODEL_NOT_REMOVABLE: '이 모델은 여기서 지울 수 없어요.',
 };
 
 const FALLBACK = '문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
