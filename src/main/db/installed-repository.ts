@@ -1,4 +1,4 @@
-// installed_models 읽기·쓰기 저장소(F4-1·F4-2·F4-3).
+// installed_models 읽기·쓰기 저장소(F4-1~F4-5).
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   ExistingInstalledRecord,
@@ -40,6 +40,9 @@ export type InstalledRepository = {
   listActiveBySource: (source: 'ollama' | 'hf') => InstalledModelRecord[];
   getById: (id: number) => InstalledModelRecord | null;
   getActiveById: (id: number) => InstalledModelRecord | null;
+  // 활성 ollama 행 중 태그가 같은 것(대소문자·:latest 무시). 없으면 null.
+  // 같은 태그의 활성 행이 여럿이면(예전 대소문자 중복) 가장 최근 설치 행이다. 삭제(F4-5)는 null이 될 때까지 되풀이해 모두 찍는다.
+  getActiveByTag: (ollamaTag: string) => InstalledModelRecord | null;
   createManualHf: (input: CreateManualInstalledInput) => InstalledModelRecord;
   applyOllamaSyncDiff: (diff: OllamaSyncDiffInput) => void;
   markRemoved: (id: number, removedAt?: string) => boolean;
@@ -166,6 +169,18 @@ export function createInstalledRepository(
     getActiveById(id) {
       const row = selectActiveById.get(id);
       return row ? toInstalledModelRecord(row) : null;
+    },
+
+    getActiveByTag(ollamaTag) {
+      // 정규화 비교는 SQL로 못 하므로 markAddedBySession처럼 읽은 뒤 비교한다.
+      const wanted = normalizeOllamaTag(ollamaTag);
+      for (const row of selectActiveBySource.all('ollama')) {
+        const tag = readNullableString(row, 'ollama_tag');
+        if (tag !== null && normalizeOllamaTag(tag) === wanted) {
+          return toInstalledModelRecord(row);
+        }
+      }
+      return null;
     },
 
     createManualHf(input) {

@@ -1238,6 +1238,47 @@ describe('PullManager 줄 세우기·끝 이벤트·URL 쿼리 제거', () => {
     manager.cancel(third.jobId);
   });
 
+  it('isPulling은 줄 서 있거나 받는 중이거나 후처리 중인 태그를 대소문자·:latest 무시로 알려 준다', async () => {
+    const first = createControlledStream();
+    let hookStarted = false;
+    let releaseHook = () => {};
+    const manager = new PullManager({
+      streamFactory: async (tag) =>
+        tag === 'a:1' ? first.iterable : fromChunks([SUCCESS]),
+    });
+    manager.setCompletedHook(
+      (info) =>
+        new Promise<void>((resolve) => {
+          if (info.ollamaTag !== 'a:1') {
+            resolve();
+            return;
+          }
+          hookStarted = true;
+          releaseHook = resolve;
+        }),
+    );
+
+    const a = manager.startPull('a:1');
+    const b = manager.startPull('Qwen3');
+
+    expect(manager.isPulling('A:1')).toBe(true);
+    // b는 a 뒤에 줄 서 있다
+    expect(manager.isPulling('qwen3:latest')).toBe(true);
+    expect(manager.isPulling('c:1')).toBe(false);
+
+    first.push(SUCCESS);
+    first.end();
+    // 받기는 끝났지만 후처리(스캔)가 남아 있으면 아직 받는 중으로 본다
+    await vi.waitFor(() => expect(hookStarted).toBe(true));
+    expect(manager.isPulling('a:1')).toBe(true);
+
+    releaseHook();
+    await a.completion;
+    await b.completion;
+    expect(manager.isPulling('a:1')).toBe(false);
+    expect(manager.isPulling('qwen3')).toBe(false);
+  });
+
   it('모르는 jobId 취소는 false를 돌려주고 아무것도 하지 않는다', () => {
     const manager = new PullManager({
       streamFactory: async () => fromChunks([SUCCESS]),

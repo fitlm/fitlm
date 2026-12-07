@@ -107,6 +107,9 @@ export type OllamaClient = {
   listRunning: () => Promise<OllamaRunningModel[]>;
   // 메모리에서 내린다(F6-2). 올라가 있지 않거나 없는 모델이어도 성공이다.
   unload: (model: string) => Promise<void>;
+  // 모델을 지운다(F4-5). 지웠으면 true, Ollama에 없는 모델(404)이면 false.
+  // Ollama는 메모리에 올라간 모델도 지우므로 사용 중인지는 호출자가 먼저 확인한다.
+  deleteModel: (model: string) => Promise<boolean>;
   // 생성 없이 메모리에 올린다. 제한 시간은 loadTimeoutMs. 측정 전에 로딩 시간을 빼려고 쓴다(F1-6).
   loadModel: (request: OllamaLoadRequest) => Promise<void>;
   // 전체 응답이 timeoutMs 안에 와야 한다. 모델이 올라가 있지 않으면 loadModel을 먼저 부른다.
@@ -430,6 +433,38 @@ export function createOllamaClient(
           `${pathname} HTTP ${res.status}`,
         );
       }
+    },
+
+    async deleteModel(model) {
+      const pathname = '/api/delete';
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}${pathname}`, {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        if (e instanceof Error && e.name === 'TimeoutError') {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      }
+      // 없는 태그는 404 {"error":"model '<tag>' not found"}다. 호출자가 목록을 확인한 뒤
+      // 지우는 사이에 사라진 경우라 연결 오류와 나눠 돌려준다.
+      if (res.status === 404) return false;
+      if (!res.ok) {
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
+      return true;
     },
 
     async generateStream({ model, prompt, signal, onChunk }) {

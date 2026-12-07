@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
   registerSettingsIpc(userDb);
   const gemini = registerGeminiIpc(userDb);
   // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장).
-  // 생성 중인 모델은 메모리에서 내리지 않는다(F6-2)
+  // 생성 중인 모델은 메모리에서 내리거나(F6-2) 지우지 않는다(F4-5)
   const localModelLock = new LocalModelLock();
   registerModelsIpc();
   registerOllamaIpc(localModelLock);
@@ -123,7 +123,7 @@ app.whenReady().then(async () => {
     streamFactory: (tag, signal) => ollama.pullStream({ model: tag, signal }),
   });
   registerChatIpc(userDb, gemini, localModelLock, testRunner, pullManager);
-  const installed = registerInstalledIpc(userDb, pullManager);
+  const installed = registerInstalledIpc(userDb, pullManager, localModelLock);
   // 창을 닫아도 받기를 이어 가고, 끝나면 OS 알림을 띄운다(명세 F4-4).
   pullBackground = createPullBackground({
     platform: process.platform,

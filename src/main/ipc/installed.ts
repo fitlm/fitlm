@@ -11,11 +11,13 @@ import {
   createPullCompletedHook,
 } from '../services/installed-pull';
 import { createManualInstalled } from '../services/installed-manual';
+import { createInstalledRemove } from '../services/installed-remove';
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
   toCatalogVariants,
 } from '../services/installed-scan';
+import type { LocalModelLock } from '../services/local-model-lock';
 import type { PullManager } from '../services/pull-manager';
 import { IPC, type InstalledPullProgress } from '../../shared/ipc';
 import { createInstalledHandlers } from './installed-handlers';
@@ -31,9 +33,11 @@ function broadcastPull(progress: InstalledPullProgress) {
 // pullManager는 챗봇 비교(F5-3)와 함께 쓰는 하나다(받기는 앱 전체에서 순서대로 한다).
 // 받기가 끝나면 스캔하고 세션 표시를 남기는 후처리를 여기서 걸어 두므로, F5-3 경로도 같은 처리를 받는다.
 // scanInBackground는 main.ts가 창을 만든 뒤 부른다.
+// localModelLock은 테스트·해결 대화와 같이 쓰는 잠금이다. 생성 중인 모델은 지우지 않는다(F4-5).
 export function registerInstalledIpc(
   db: DatabaseSync | null,
   pullManager: PullManager,
+  localModelLock: LocalModelLock,
 ) {
   const client = createOllamaClient();
   const repository = db ? createInstalledRepository(db) : null;
@@ -84,6 +88,17 @@ export function registerInstalledIpc(
           }),
         }
       : null,
+    repository && sessions
+      ? createInstalledRemove({
+          lock: localModelLock,
+          isPulling: (tag) => pullManager.isPulling(tag),
+          listModels: client.listModels,
+          deleteModel: client.deleteModel,
+          getSession: (id) => sessions.getSession(id),
+          getActiveByTag: repository.getActiveByTag,
+          markRemoved: (id) => repository.markRemoved(id),
+        })
+      : null,
   );
   if (repository) {
     pullManager.setCompletedHook(
@@ -116,6 +131,9 @@ export function registerInstalledIpc(
   );
   ipcMain.handle(IPC.installed.pullCancel, (_event, raw: unknown) =>
     handlers.cancel(raw),
+  );
+  ipcMain.handle(IPC.installed.remove, (_event, raw: unknown) =>
+    handlers.remove(raw),
   );
   return {
     scan: () => handlers.scan(),
