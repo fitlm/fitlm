@@ -403,6 +403,72 @@ describe('createOllamaClient.unload', () => {
   });
 });
 
+describe('createOllamaClient.deleteModel', () => {
+  it('DELETE /api/delete에 model을 보내고 지웠으면 true', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return new Response(null, { status: 200 });
+      },
+    });
+
+    await expect(client.deleteModel('Qwen3:8b')).resolves.toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('http://ollama.test/api/delete');
+    expect(requests[0]?.init?.method).toBe('DELETE');
+    // 받은 원문 그대로 보낸다(대소문자는 Ollama가 무시한다)
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'Qwen3:8b',
+    });
+  });
+
+  it('없는 모델(404)이면 오류가 아니라 false', async () => {
+    const client = createOllamaClient({
+      fetch: async () =>
+        jsonResponse({ error: "model 'nothere:1b' not found" }, 404),
+    });
+
+    await expect(client.deleteModel('nothere:1b')).resolves.toBe(false);
+  });
+
+  it('연결 실패·404 밖의 HTTP 오류는 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({
+        fetch: async () => jsonResponse({ error: 'x' }, 500),
+      }),
+      createOllamaClient({
+        fetch: async () => jsonResponse({ error: 'invalid model name' }, 400),
+      }),
+    ]) {
+      await expectOllamaError(
+        client.deleteModel('qwen3:8b'),
+        'OLLAMA_UNAVAILABLE',
+      );
+    }
+  });
+
+  it('timeoutMs 안에 응답이 없으면 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    await expectOllamaError(client.deleteModel('qwen3:8b'), 'OLLAMA_TIMEOUT');
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];

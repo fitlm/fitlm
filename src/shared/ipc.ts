@@ -77,6 +77,7 @@ export const IPC = {
     pull: 'installed:pull',
     pullProgress: 'installed:pull:progress',
     pullCancel: 'installed:pull:cancel',
+    remove: 'installed:remove',
   },
 } as const;
 
@@ -576,6 +577,19 @@ export type InstalledPullRequest = {
   sessionId?: ChatSessionId;
 };
 
+// F4-5. installed:remove 요청. sessionId는 비교 뒤 정리(F1-8 "결정 뒤 정리")에서만 보낸다
+export type InstalledRemoveRequest = {
+  ollamaTag: string;
+  sessionId?: ChatSessionId;
+};
+
+// F4-5. ollamaTag는 요청한 태그(앞뒤 공백 제거)다.
+// freedBytes는 삭제 전 /api/tags 크기로 어림한 값이다. 같은 digest의 다른 이름이 남아 있으면 0이다.
+export type InstalledRemoveResponse = {
+  ollamaTag: string;
+  freedBytes: number;
+};
+
 // F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다.
 // status의 끝 값: 'success'(성공, Ollama의 마지막 줄), 'cancelled'(취소), 'failed'(실패, code 포함).
 // 그 밖의 값은 Ollama가 보낸 진행 단계 문구('pulling manifest' 등)라 화면 판단에 쓰지 않는다.
@@ -779,6 +793,14 @@ export type FitlmApi = {
     ) => Promise<IpcResult<{ jobId: string }>>;
     // 줄 서 있거나 받는 중인 받기를 멈춘다. 모르는 jobId여도 성공(null)이다.
     cancel: (input: { jobId: string }) => Promise<IpcResult<null>>;
+    // Ollama 모델을 지우고 설치 기록에 removedAt을 찍는다(F4-5). model_settings는 남긴다.
+    // sessionId를 보내면 그 세션이 새로 받은 모델만 지우고, 세션의 최종 선택 모델은 지우지 않는다.
+    // 오류: VALIDATION_ERROR, SESSION_NOT_FOUND, INSTALLED_NOT_FOUND(Ollama에 없음, 기록도 정리함),
+    // MODEL_NOT_REMOVABLE(세션 정리 대상이 아님), LOCAL_MODEL_BUSY(이 모델로 생성 중),
+    // MODEL_PULL_IN_PROGRESS(이 모델을 받는 중), OLLAMA_UNAVAILABLE, OLLAMA_TIMEOUT, INTERNAL_ERROR.
+    remove: (
+      input: InstalledRemoveRequest,
+    ) => Promise<IpcResult<InstalledRemoveResponse>>;
     // 받기 진행률·끝 상태(F4-4). 챗봇 비교(F5-3)가 받을 때도 보낸다.
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,

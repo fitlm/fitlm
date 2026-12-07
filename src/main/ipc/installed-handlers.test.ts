@@ -14,6 +14,13 @@ import {
   ManualModelNotFoundError,
 } from '../services/installed-manual';
 import {
+  InstalledNotFoundError,
+  ModelNotRemovableError,
+  ModelPullInProgressError,
+  type InstalledRemoveService,
+} from '../services/installed-remove';
+import { LocalModelBusyError } from '../services/local-model-lock';
+import {
   createInstalledHandlers,
   toInstalledModel,
   type ManualInstalledDeps,
@@ -500,5 +507,128 @@ describe('installed:list · installed:selectFile · installed:create', () => {
     expect(JSON.stringify(vi.mocked(log.error).mock.calls)).not.toContain(
       ABSOLUTE_PATH,
     );
+  });
+});
+
+describe('installed:remove', () => {
+  beforeEach(() => {
+    vi.spyOn(log, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function fakeRemove(
+    remove: InstalledRemoveService['remove'] = async (input) => ({
+      ollamaTag: input.ollamaTag,
+      freedBytes: 5_200_000_000,
+    }),
+  ) {
+    const service: InstalledRemoveService = { remove: vi.fn(remove) };
+    return service;
+  }
+
+  it('태그(앞뒤 공백 제거)와 sessionId를 서비스에 넘기고 결과를 돌려준다', async () => {
+    const service = fakeRemove();
+    const handlers = createInstalledHandlers(null, null, null, service);
+
+    const result = await handlers.remove({
+      ollamaTag: ' qwen3:8b ',
+      sessionId: 3,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: { ollamaTag: 'qwen3:8b', freedBytes: 5_200_000_000 },
+    });
+    expect(service.remove).toHaveBeenCalledWith({
+      ollamaTag: 'qwen3:8b',
+      sessionId: 3,
+    });
+  });
+
+  it('sessionId를 생략하면 서비스에도 생략해서 넘긴다', async () => {
+    const service = fakeRemove();
+    const handlers = createInstalledHandlers(null, null, null, service);
+
+    await handlers.remove({ ollamaTag: 'qwen3:8b' });
+
+    expect(service.remove).toHaveBeenCalledWith({ ollamaTag: 'qwen3:8b' });
+  });
+
+  it('잘못된 요청 값은 서비스를 부르지 않고 VALIDATION_ERROR를 돌려준다', async () => {
+    const service = fakeRemove();
+    const handlers = createInstalledHandlers(null, null, null, service);
+
+    for (const raw of [
+      null,
+      {},
+      { ollamaTag: '' },
+      { ollamaTag: '   ' },
+      { ollamaTag: 'qwen3 8b' },
+      { ollamaTag: 'qwen3:' },
+      { ollamaTag: 'a'.repeat(201) },
+      { ollamaTag: 'qwen3:8b', sessionId: 0 },
+      { ollamaTag: 'qwen3:8b', sessionId: 1.5 },
+      { ollamaTag: 'qwen3:8b', installedId: 1 },
+    ]) {
+      const result = await handlers.remove(raw);
+      expect(result.ok === false && result.code).toBe('VALIDATION_ERROR');
+    }
+    expect(service.remove).not.toHaveBeenCalled();
+  });
+
+  it('서비스 오류를 명세 코드로 바꾼다', async () => {
+    const cases: [Error, string][] = [
+      [new ChatSessionNotFoundError(9), 'SESSION_NOT_FOUND'],
+      [new InstalledNotFoundError('qwen3:8b'), 'INSTALLED_NOT_FOUND'],
+      [new ModelNotRemovableError('chosen'), 'MODEL_NOT_REMOVABLE'],
+      [new ModelNotRemovableError('notAddedBySession'), 'MODEL_NOT_REMOVABLE'],
+      [new LocalModelBusyError('test'), 'LOCAL_MODEL_BUSY'],
+      [new ModelPullInProgressError(), 'MODEL_PULL_IN_PROGRESS'],
+      [new OllamaError('OLLAMA_UNAVAILABLE', '꺼짐'), 'OLLAMA_UNAVAILABLE'],
+      [new OllamaError('OLLAMA_TIMEOUT', '응답 없음'), 'OLLAMA_TIMEOUT'],
+    ];
+    for (const [error, code] of cases) {
+      const handlers = createInstalledHandlers(
+        null,
+        null,
+        null,
+        fakeRemove(async () => {
+          throw error;
+        }),
+      );
+
+      const result = await handlers.remove({ ollamaTag: 'qwen3:8b' });
+
+      expect(result).toEqual({ ok: false, code, message: error.message });
+    }
+  });
+
+  it('알 수 없는 오류는 내부 메시지를 숨기고 INTERNAL_ERROR로 감싼다', async () => {
+    const handlers = createInstalledHandlers(
+      null,
+      null,
+      null,
+      fakeRemove(async () => {
+        throw new Error('/home/user/secret');
+      }),
+    );
+
+    const result = await handlers.remove({ ollamaTag: 'qwen3:8b' });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('INTERNAL_ERROR');
+      expect(result.message).not.toContain('secret');
+    }
+  });
+
+  it('DB를 열지 못했으면 INTERNAL_ERROR를 돌려준다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    const result = await handlers.remove({ ollamaTag: 'qwen3:8b' });
+
+    expect(result.ok === false && result.code).toBe('INTERNAL_ERROR');
   });
 });

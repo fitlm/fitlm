@@ -747,6 +747,61 @@ describe('createInstalledRepository', () => {
     });
   });
 
+  describe('getActiveByTag', () => {
+    it('대소문자와 :latest를 무시하고 활성 ollama 행을 원문 태그 그대로 돌려준다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag: 'Qwen3:Latest' })],
+        removals: [],
+      });
+
+      const found = repo.getActiveByTag('qwen3');
+
+      expect(found?.ollamaTag).toBe('Qwen3:Latest');
+      expect(repo.getActiveByTag(' QWEN3:latest ')?.id).toBe(found?.id);
+    });
+
+    it('삭제된 행·hf 행·다른 태그는 찾지 않고 null을 돌려준다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag: 'qwen3:8b' })],
+        removals: [],
+      });
+      const removed = repo.getActiveByTag('qwen3:8b');
+      if (!removed) throw new Error('시드 실패');
+      repo.markRemoved(removed.id, T1);
+      repo.createManualHf({
+        modelId: 'm-1',
+        model: 'qwen3',
+        filePath: '/models/qwen3.gguf',
+        quantization: null,
+        revisionSha: null,
+        sizeBytes: 100,
+      });
+
+      expect(repo.getActiveByTag('qwen3:8b')).toBeNull();
+      expect(repo.getActiveByTag('qwen3')).toBeNull();
+      expect(repo.getActiveByTag('qwen3:8b-q4_K_M')).toBeNull();
+    });
+
+    it('삭제한 뒤 다시 받은 태그는 새 활성 행을 돌려준다', () => {
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag: 'qwen3:8b' })],
+        removals: [],
+      });
+      const first = repo.getActiveByTag('qwen3:8b');
+      if (!first) throw new Error('시드 실패');
+      repo.markRemoved(first.id, T1);
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag: 'qwen3:8b', installedAt: T2 })],
+        removals: [],
+      });
+
+      const again = repo.getActiveByTag('qwen3:8b');
+
+      expect(again?.id).not.toBe(first.id);
+      expect(again?.installedAt).toBe(T2);
+    });
+  });
+
   describe('markAddedBySession', () => {
     function insertSession(): number {
       const result = db

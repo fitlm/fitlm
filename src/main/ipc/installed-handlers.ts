@@ -14,11 +14,41 @@ import {
   type ManualInstalledService,
 } from '../services/installed-manual';
 import type { InstalledScanResult } from '../services/installed-scan';
-import type { InstalledModel, IpcResult } from '../../shared/ipc';
+import {
+  InstalledNotFoundError,
+  ModelNotRemovableError,
+  ModelPullInProgressError,
+  type InstalledRemoveService,
+} from '../services/installed-remove';
+import { normalizeOllamaTag } from '../services/installed-sync';
+import { LocalModelBusyError } from '../services/local-model-lock';
+import type {
+  InstalledModel,
+  InstalledRemoveResponse,
+  IpcResult,
+} from '../../shared/ipc';
 import { fail, ok } from './result';
 
 const PullInputSchema = z.strictObject({
   ollamaTag: z.string().trim().min(1).max(200),
+  sessionId: z.number().int().positive().optional(),
+});
+
+// 비교할 때 쓰는 정규화가 실패하는 태그(내부 공백, 콜론 뒤가 빔 등)는 Ollama 태그가 아니다.
+const RemoveInputSchema = z.strictObject({
+  ollamaTag: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((tag) => {
+      try {
+        normalizeOllamaTag(tag);
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Ollama 태그 형식이 아닙니다'),
   sessionId: z.number().int().positive().optional(),
 });
 
@@ -70,11 +100,12 @@ export function toInstalledModel(record: InstalledModelRecord): InstalledModel {
   };
 }
 
-// user.db를 열지 못했으면 scanner·pullService가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
+// user.db를 열지 못했으면 scanner·pullService·removeService가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 export function createInstalledHandlers(
   scanner: InstalledScanner | null,
   pullService: InstalledPullService | null = null,
   manual: ManualInstalledDeps | null = null,
+  removeService: InstalledRemoveService | null = null,
 ) {
   // 앱 시작 스캔과 탭 진입 스캔이 겹치면 새로 시작하지 않고 진행 중인 결과를 함께 쓴다.
   let inFlight: Promise<InstalledScanResult> | null = null;
@@ -141,6 +172,34 @@ export function createInstalledHandlers(
     return ok(null);
   }
 
+  async function remove(
+    raw: unknown,
+  ): Promise<IpcResult<InstalledRemoveResponse>> {
+    const input = RemoveInputSchema.safeParse(raw);
+    if (!input.success) {
+      return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+    }
+    if (removeService === null) {
+      return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+    }
+    try {
+      return ok(await removeService.remove(input.data));
+    } catch (e) {
+      if (
+        e instanceof InstalledNotFoundError ||
+        e instanceof ModelNotRemovableError ||
+        e instanceof ModelPullInProgressError ||
+        e instanceof LocalModelBusyError ||
+        e instanceof ChatSessionNotFoundError ||
+        e instanceof OllamaError
+      ) {
+        return fail(e.code, e.message);
+      }
+      log.error('모델 삭제 실패', e);
+      return fail('INTERNAL_ERROR', '모델을 삭제하지 못했습니다');
+    }
+  }
+
   // user.db만 읽는다. Ollama는 부르지 않는다(명세 F4-2).
   async function list(): Promise<IpcResult<{ items: InstalledModel[] }>> {
     if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
@@ -195,6 +254,7 @@ export function createInstalledHandlers(
     create,
     pull,
     cancel,
+    remove,
 
     /** 앱 시작 때 부른다. 기다리지 않고 시작하며 실패는 로그만 남긴다. */
     scanInBackground(): void {

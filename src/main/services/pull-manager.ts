@@ -533,6 +533,14 @@ export class PullManager {
     return job.abortReason === 'cancelled';
   }
 
+  /**
+   * 이 태그(대소문자·`:latest` 무시)가 줄 서 있거나 받는 중이거나 받은 뒤 후처리 중이면 `true`.
+   * 모델 삭제(F4-5)가 받는 중인 모델을 지우지 않으려고 확인한다.
+   */
+  isPulling(ollamaTag: string): boolean {
+    return this.handlesByTag.has(tagKey(ollamaTag));
+  }
+
   /** 현재 활성 상태인 pull 작업이 하나라도 있는지 반환한다. */
   hasActiveJobs(): boolean {
     return this.activeJobs.size > 0;

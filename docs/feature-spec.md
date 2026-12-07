@@ -477,7 +477,7 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 - **입력**: `ollamaTag`, `sessionId`(선택)
 - **처리**: Ollama `DELETE /api/delete`(`{ model: ollamaTag }`)를 호출하고 `installed_models`의 해당 행에 `removedAt`을 찍는다. 디스크에서 돌려받은 용량을 응답에 담는다. 모델 실행 설정(F4-6 `model_settings`)은 지우지 않는다. 같은 태그를 다시 받으면(예: F1-12 리더보드 제안) 예전 설정이 그대로 쓰인다(2026-12-03 결정).
 - **안전장치**: `sessionId`를 보낸 경우, 그 세션이 새로 설치한 모델(`addedBySessionId`가 같음)이 아니면 지우지 않고 `MODEL_NOT_REMOVABLE`. 세션에서 최종 선택된 모델(`chosenOllamaTag`)도 `MODEL_NOT_REMOVABLE`. 설치 모델 탭에서 사용자가 직접 지울 때는 `sessionId` 없이 부르며 확인 창을 거친다.
-- 지금 생성 중인 모델이면 `LOCAL_MODEL_BUSY`. Ollama에 없는 태그면 `INSTALLED_NOT_FOUND`. Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`.
+- 지금 생성 중인 모델이면 `LOCAL_MODEL_BUSY`. 받는 중(줄 서 있거나 받은 뒤 정리 중 포함)인 모델이면 `MODEL_PULL_IN_PROGRESS`. 다른 기능이 건 받기일 수 있어 몰래 취소하지 않는다. Ollama에 없는 태그면 `INSTALLED_NOT_FOUND`(설치 기록도 정리한다). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`, 응답이 없으면 `OLLAMA_TIMEOUT`.
 - **출력**: `{ ollamaTag, freedBytes }`
 
 **화면**: 설치 모델 탭. 모델별 크기·설치일·업데이트 배지, "업데이트 확인" 버튼, "삭제" 버튼, 받는 중인 모델의 진행률 막대
@@ -799,7 +799,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `GEMINI_KEY_INVALID`         | Gemini가 입력한 키를 거부                                    | 키 다시 입력 안내                                    |
 | `SECURE_STORAGE_UNAVAILABLE` | OS 보안 저장소를 쓸 수 없어 키를 저장하지 못함               | 키 저장 불가 안내(규칙 기반 추천은 계속 사용)        |
 | `SNAPSHOT_NOT_FOUND`         | 없는 스냅샷 id                                               | 스냅샷 다시 선택                                     |
-| `INSTALLED_NOT_FOUND`        | 없거나 삭제된 `installedId`                                  | 목록 새로고침                                        |
+| `INSTALLED_NOT_FOUND`        | 없거나 삭제된 `installedId`, Ollama에 없는 삭제할 태그(F4-5) | 목록 새로고침                                        |
 | `FILE_NOT_FOUND`             | 없는 파일 경로·접근 불가                                     | 파일 경로 다시 선택 안내                             |
 | `HARDWARE_DETECT_FAILED`     | 사양 조회 실패                                               | GPU 직접 선택 화면                                   |
 | `OLLAMA_UNAVAILABLE`         | Ollama 미실행·미설치                                         | 설치·실행 안내                                       |
@@ -812,6 +812,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `CHAT_BUSY`                  | 같은 세션에서 답을 생성 중                                   | 생성이 끝나거나 멈춘 뒤 다시 보내기                  |
 | `CHAT_STAGE_INVALID`         | 지금 단계에서 할 수 없는 요청(상담 정보 부족 등)             | 필요한 단계 안내                                     |
 | `LOCAL_MODEL_BUSY`           | 다른 기능이 로컬 모델로 생성 중                              | 진행 중인 작업 표시, 끝난 뒤 다시 시도               |
+| `MODEL_PULL_IN_PROGRESS`     | 삭제하려는 모델을 받는 중(F4-5)                              | 받기 진행률 표시, 끝나거나 취소한 뒤 다시 시도       |
 | `MODEL_NOT_REMOVABLE`        | 비교 전부터 있던 모델·최종 선택 모델을 세션 정리로 지우려 함 | 삭제 목록에서 제외                                   |
 | `TEST_SET_NOT_FOUND`         | 없는 `testSetId`                                             | 세트 목록 새로고침                                   |
 | `LOG_UNAVAILABLE`            | Ollama 로그 파일·저널을 찾지 못하거나 읽을 권한이 없음       | 로그 위치 안내                                       |
