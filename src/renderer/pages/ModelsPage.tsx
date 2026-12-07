@@ -1,15 +1,19 @@
 import { useState } from 'react';
 import type { ModelDetail } from '../../shared/ipc';
 import { CompatTable } from '../components/CompatTable';
+import { ExplainPanel } from '../components/chat/ExplainPanel';
+import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { Card, PageHeader } from '../components/Page';
 import { formatContext, formatGiB } from '../format';
 import { useModels } from '../hooks/use-models';
+import { useRecommend } from '../hooks/use-recommend';
 
 export function ModelsPage() {
   const { items, listError, selectedId, selected, detailError, select } =
     useModels();
   const [purpose, setPurpose] = useState('');
   const [language, setLanguage] = useState('');
+  const rec = useRecommend();
 
   // 선택지는 받은 목록에 실제로 있는 값만 쓴다
   const purposes = [...new Set(items?.flatMap((m) => m.purposes))].sort();
@@ -61,8 +65,39 @@ export function ModelsPage() {
               {visible.length}개 / 전체 {items.length}개
             </span>
           )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!purpose || rec.busy}
+            onClick={() => void rec.create(purpose, language || undefined)}
+          >
+            {rec.busy ? '추천받는 중…' : '이 조건으로 내 PC에 맞게 추천받기'}
+          </button>
         </div>
+        {!purpose && (
+          <p className="nav-desc">
+            용도를 고르면 상담 없이 바로 추천받을 수 있어요.
+          </p>
+        )}
+        {rec.error && (
+          <p className="form-error" role="alert">
+            {rec.error}
+          </p>
+        )}
       </Card>
+
+      {rec.result && (
+        <Card title="바로 추천">
+          <RecommendationCard recommendation={rec.result} />
+          {/* Gemini 추천은 이유가 카드에 있다. 규칙 추천일 때만 로컬 모델 설명을 붙인다(F1-4) */}
+          {rec.result.source === 'rule' && (
+            <ExplainPanel
+              key={rec.result.recommendationId}
+              recommendationId={rec.result.recommendationId}
+            />
+          )}
+        </Card>
+      )}
 
       <div className="grid-2">
         <Card title="모델 목록">
