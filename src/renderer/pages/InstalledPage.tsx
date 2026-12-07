@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Card, PageHeader } from '../components/Page';
 import { fileName, guessQuantization } from '../components/quant';
+import { TestCard } from '../components/TestCard';
 import { formatGiB } from '../format';
 import { useInstalled } from '../hooks/use-installed';
 import { useModels } from '../hooks/use-models';
@@ -116,6 +117,7 @@ export function InstalledPage() {
       </Card>
 
       <ManualRegisterCard installed={installed} />
+      <TestCard installed={installed.items ?? []} />
     </div>
   );
 }
