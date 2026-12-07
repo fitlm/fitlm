@@ -1,6 +1,10 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { Card, PageHeader } from '../components/Page';
+import { fileName, guessQuantization } from '../components/quant';
 import { formatGiB } from '../format';
 import { useInstalled } from '../hooks/use-installed';
+import { useModels } from '../hooks/use-models';
 
 export function InstalledPage() {
   const installed = useInstalled();
@@ -110,6 +114,97 @@ export function InstalledPage() {
           </table>
         )}
       </Card>
+
+      <ManualRegisterCard installed={installed} />
     </div>
+  );
+}
+
+// Ollama 밖(Hugging Face 등)에서 직접 받은 GGUF 파일을 설치 목록에 올린다(F4-2)
+function ManualRegisterCard({
+  installed,
+}: {
+  installed: ReturnType<typeof useInstalled>;
+}) {
+  const { items: models } = useModels();
+  const [filePath, setFilePath] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [quantization, setQuantization] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+
+  async function pick() {
+    const path = await installed.selectFile();
+    if (!path) return;
+    setFilePath(path);
+    setQuantization(guessQuantization(path));
+    setDone(null);
+  }
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    const ok = await installed.register({
+      modelId,
+      quantization: quantization.trim(),
+      filePath,
+    });
+    setSaving(false);
+    if (!ok) return;
+    setDone(fileName(filePath));
+    setFilePath('');
+    setQuantization('');
+  }
+
+  return (
+    <Card title="직접 받은 GGUF 등록">
+      <p className="nav-desc">
+        Hugging Face 등에서 받은 .gguf 파일을 어떤 모델인지 알려 주면 설치
+        목록에 올려요. 파일은 옮기거나 복사하지 않아요.
+      </p>
+      <form className="filter-row" onSubmit={onSubmit}>
+        <button type="button" className="btn" onClick={() => void pick()}>
+          파일 고르기
+        </button>
+        <span className="muted">{filePath || '고른 파일 없음'}</span>
+        <label>
+          모델
+          <select
+            value={modelId}
+            onChange={(e) => setModelId(e.target.value)}
+            disabled={models === null}
+          >
+            <option value="">골라 주세요</option>
+            {models?.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          양자화
+          <span className="key-row">
+            <input
+              value={quantization}
+              placeholder="예: Q4_K_M"
+              onChange={(e) => setQuantization(e.target.value)}
+            />
+          </span>
+        </label>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={saving || !filePath || !modelId || !quantization.trim()}
+        >
+          {saving ? '등록하는 중…' : '등록'}
+        </button>
+      </form>
+      {done && (
+        <p className="nav-desc" role="status">
+          {done}을(를) 설치 목록에 올렸어요.
+        </p>
+      )}
+    </Card>
   );
 }

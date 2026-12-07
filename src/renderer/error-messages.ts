@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   OLLAMA_TIMEOUT: '로컬 모델이 제때 답하지 않았어요. 다시 시도해 주세요.',
   VALIDATION_ERROR: '입력값을 다시 확인해 주세요.',
   MODEL_NOT_FOUND: '이 모델을 기준 데이터에서 찾지 못했어요.',
+  FILE_NOT_FOUND: '파일을 찾지 못했거나 읽을 수 없어요. 다시 골라 주세요.',
   SNAPSHOT_NOT_FOUND:
     '스냅샷을 찾지 못했어요. 비교할 스냅샷을 다시 골라 주세요.',
   GEMINI_NOT_CONFIGURED:
