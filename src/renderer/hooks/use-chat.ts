@@ -3,6 +3,7 @@ import type {
   ChatSessionDetail,
   ChatSessionId,
   ChatSessionSummary,
+  TestRunId,
 } from '../../shared/ipc';
 import { errorMessage } from '../error-messages';
 
@@ -126,6 +127,22 @@ export function useChat() {
     setPending(false);
   }
 
+  // 테스트 결과로 최종 모델을 정한다(F1-8). 결정 카드는 Main이 대화에 남긴다
+  async function decide(runId: TestRunId) {
+    if (!selected || selected.recommendationId === null) return;
+    const { id: sessionId, recommendationId } = selected;
+    setError(null);
+    setPending(true);
+    const res = await window.fitlm.recommend.decide({
+      recommendationId,
+      runId,
+      sessionId,
+    });
+    if (res.ok) await reloadSession(sessionId);
+    else setError(errorMessage(res.code));
+    setPending(false);
+  }
+
   async function startSolve(ollamaTag: string) {
     if (!selected) return;
     setError(null);
@@ -148,6 +165,8 @@ export function useChat() {
     deleteSession,
     send,
     requestRecommendation,
+    decide,
     startSolve,
+    reloadSession,
   };
 }

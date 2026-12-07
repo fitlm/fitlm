@@ -1,15 +1,35 @@
+import { useState } from 'react';
 import type { RecommendationResponse } from '../../../shared/ipc';
 
 const GIB = 1024 ** 3;
+// 비교는 메모리 때문에 두 모델까지만 (F5-3)
+const COMPARE_MAX = 2;
 
-// 비교 단계에서 대화 안에 끼워 넣는 추천 후보 카드 (F1-3 · F5-3)
+// 비교 단계에서 대화 안에 끼워 넣는 추천 후보 카드 (F1-3 · F5-3).
+// onCompare가 있으면 후보를 1~2개 골라(기본 1·2순위) 받기·테스트를 시작한다
 export function RecommendationCard({
   recommendation,
+  onCompare,
   onChoose,
+  comparing = false,
 }: {
   recommendation: RecommendationResponse;
+  onCompare?: (ollamaTags: string[]) => void;
   onChoose?: (ollamaTag: string) => void;
+  comparing?: boolean;
 }) {
+  const [picked, setPicked] = useState<string[]>(() =>
+    recommendation.candidates
+      .flatMap((c) => (c.ollamaTag ? [c.ollamaTag] : []))
+      .slice(0, COMPARE_MAX),
+  );
+
+  function toggle(tag: string) {
+    setPicked((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+    );
+  }
+
   return (
     <div className="rec-card">
       {recommendation.source === 'rule' && (
@@ -24,6 +44,7 @@ export function RecommendationCard({
       <div className="rec-grid">
         {recommendation.candidates.map((c, i) => {
           const tag = c.ollamaTag;
+          const checked = tag !== null && picked.includes(tag);
           return (
             <article key={c.modelId} className="rec-item">
               <header className="rec-head">
@@ -53,20 +74,52 @@ export function RecommendationCard({
               </div>
               <div className="nav-desc">사용률 {c.usagePct}%</div>
               {c.reason && <p className="rec-reason">{c.reason}</p>}
-              {/* 임시: 설치·테스트·결정(F5-3) 화면이 생기기 전까지 바로 해결 단계로 넘긴다 */}
+              {onCompare && tag && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={
+                      comparing || (!checked && picked.length >= COMPARE_MAX)
+                    }
+                    onChange={() => toggle(tag)}
+                  />{' '}
+                  비교에 넣기
+                </label>
+              )}
+              {onCompare && !tag && (
+                <span className="nav-desc">
+                  Ollama 태그가 없어 받을 수 없어요
+                </span>
+              )}
+              {/* 테스트 없이 바로 고르는 길. Ollama가 꺼져 비교를 못 할 때도 대화를 이어 가게 둔다 */}
               {onChoose && tag && (
                 <button
                   type="button"
-                  className="btn"
+                  className="link-btn"
+                  disabled={comparing}
                   onClick={() => onChoose(tag)}
                 >
-                  이 모델로 해결하기
+                  테스트 없이 이 모델로 해결하기
                 </button>
               )}
             </article>
           );
         })}
       </div>
+
+      {onCompare && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={comparing || picked.length === 0}
+          onClick={() => onCompare(picked)}
+        >
+          {comparing
+            ? '비교하는 중…'
+            : `고른 모델 ${picked.length}개 받고 테스트하기`}
+        </button>
+      )}
     </div>
   );
 }

@@ -1,20 +1,34 @@
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { CompareCard } from '../components/chat/CompareCard';
+import { DecisionCard } from '../components/chat/DecisionCard';
 import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { SessionList } from '../components/chat/SessionList';
 import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
-import { Placeholder } from '../components/Page';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
-import type { ChatMessage } from '../../shared/ipc';
+import { useCompare } from '../hooks/use-compare';
+import type {
+  ChatCompareStep,
+  ChatMessage,
+  InstalledPullProgress,
+  TestRunId,
+} from '../../shared/ipc';
 
 // 기능명세서 8장 화면: 왼쪽 세션 목록, 위 단계 표시줄, 가운데 대화, 아래 입력창
 export function ChatPage() {
   const chat = useChat();
+  const compare = useCompare(chat.reloadSession);
   const [draft, setDraft] = useState('');
   const [traceId, setTraceId] = useState<number | null>(null);
   const session = chat.selected;
   const traceMessage = session?.messages.find((m) => m.id === traceId) ?? null;
+  const inCompare = session?.stage === 'compare';
+  const job = compare.job?.sessionId === session?.id ? compare.job : null;
+  // 다시 추천받으면 카드가 여러 장일 수 있다. Main은 마지막 추천 후보만 비교하게 한다
+  const lastRecId = session?.messages.findLast(
+    (m) => m.kind === 'recommendation',
+  )?.id;
 
   // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
   async function submit() {
@@ -77,8 +91,20 @@ export function ChatPage() {
                 problemSummary={session.problemSummary}
                 selected={m.id === traceId}
                 onTrace={() => setTraceId(m.id)}
-                onChoose={
-                  session.stage === 'compare' ? chat.startSolve : undefined
+                onChoose={inCompare ? chat.startSolve : undefined}
+                onCompare={
+                  inCompare && m.id === lastRecId
+                    ? (tags) => void compare.start(session.id, tags)
+                    : undefined
+                }
+                comparing={job !== null}
+                onDecide={
+                  inCompare &&
+                  session.decisionId === null &&
+                  job === null &&
+                  !chat.busy
+                    ? chat.decide
+                    : undefined
                 }
               />
             ))}
@@ -98,11 +124,17 @@ export function ChatPage() {
                   이 내용으로 모델 추천 받기
                 </button>
               )}
-            {session.stage === 'compare' && (
-              <Placeholder>
-                설치 진행률(F4-4) · 테스트 진행률(F1-6) · A/B 비교(F1-7) · 최종
-                결정(F1-8) 카드가 들어올 자리
-              </Placeholder>
+            {job && (
+              <CompareStatus
+                step={job.step}
+                pulls={job.tags.flatMap((t) => compare.pulls[t] ?? [])}
+                onCancel={compare.cancel}
+              />
+            )}
+            {inCompare && compare.notice && (
+              <p className="form-error" role="alert">
+                {compare.notice}
+              </p>
             )}
           </div>
 
@@ -155,18 +187,79 @@ export function ChatPage() {
   );
 }
 
+// 비교 작업 진행 상황 (F4-4 받기 진행률). 테스트 진행률은 비교 카드가 보여 준다
+function CompareStatus({
+  step,
+  pulls,
+  onCancel,
+}: {
+  step: ChatCompareStep | null;
+  pulls: InstalledPullProgress[];
+  onCancel: () => void;
+}) {
+  return (
+    <div className="rec-item" role="status">
+      <div className="rec-head">
+        <strong>
+          {step === 'pull'
+            ? '모델 받는 중'
+            : step === 'test'
+              ? '테스트하는 중'
+              : '비교를 준비하는 중'}
+        </strong>
+        <button type="button" className="btn" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+      {step === 'pull' &&
+        pulls.map((p) => {
+          const pct =
+            p.totalBytes && p.completedBytes !== undefined
+              ? Math.round((p.completedBytes / p.totalBytes) * 100)
+              : 0;
+          return (
+            <div key={p.ollamaTag}>
+              <div className="nav-desc">
+                {p.ollamaTag} · {p.totalBytes ? `${pct}%` : p.status}
+              </div>
+              <div
+                className="usage-bar"
+                role="progressbar"
+                aria-label={`${p.ollamaTag} 받기 진행률`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={pct}
+              >
+                <span
+                  className="usage-fill status-ok"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
 function MessageItem({
   message,
   problemSummary,
   selected,
   onTrace,
   onChoose,
+  onCompare,
+  comparing,
+  onDecide,
 }: {
   message: ChatMessage;
   problemSummary: string | null;
   selected: boolean;
   onTrace: () => void;
   onChoose?: (ollamaTag: string) => void;
+  onCompare?: (ollamaTags: string[]) => void;
+  comparing: boolean;
+  onDecide?: (runId: TestRunId) => void;
 }) {
   // 단계가 바뀌는 자리의 구분선 (F5-4)
   if (message.kind === 'handoff') {
@@ -187,6 +280,7 @@ function MessageItem({
     return <div className="msg msg-user">{message.content}</div>;
   }
 
+  const runId = message.kind === 'compare' ? parseRunId(message.content) : null;
   const who =
     message.provider === 'ollama'
       ? `${message.model ?? '로컬 모델'} · 내 PC`
@@ -209,8 +303,14 @@ function MessageItem({
       {message.kind === 'recommendation' && message.recommendation && (
         <RecommendationCard
           recommendation={message.recommendation}
-          onChoose={onChoose}
+          onCompare={onCompare}
+          onChoose={onCompare ? onChoose : undefined}
+          comparing={comparing}
         />
+      )}
+      {runId !== null && <CompareCard runId={runId} onDecide={onDecide} />}
+      {message.kind === 'decision' && message.decision && (
+        <DecisionCard decision={message.decision} onChoose={onChoose} />
       )}
       {message.error && (
         <p className="msg-error" role="alert">
@@ -219,4 +319,19 @@ function MessageItem({
       )}
     </div>
   );
+}
+
+// 비교 카드의 content는 { runId } JSON이다(db-schema 6.8). 형식이 다르면 카드를 그리지 않는다
+function parseRunId(content: string): TestRunId | null {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return typeof parsed === 'object' &&
+      parsed !== null &&
+      'runId' in parsed &&
+      typeof parsed.runId === 'number'
+      ? parsed.runId
+      : null;
+  } catch {
+    return null;
+  }
 }
