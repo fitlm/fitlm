@@ -142,7 +142,7 @@ export function HardwareCard() {
   );
 }
 
-export function ProfileView({ profile: p }: { profile: HardwareProfile }) {
+function ProfileView({ profile: p }: { profile: HardwareProfile }) {
   return (
     <dl className="trace-list">
       <div className="trace-row">

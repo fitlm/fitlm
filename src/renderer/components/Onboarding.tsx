@@ -1,75 +1,100 @@
 import { useState } from 'react';
-import { useHardware } from '../hooks/use-hardware';
-import { ProfileView } from './HardwareCard';
-import { Card } from './Page';
+import { useAppStatus } from '../hooks/app-status';
+import { GeminiKeyCard, OllamaCard } from '../pages/SettingsPage';
+import { HardwareCard } from './HardwareCard';
 
-// shortcut: 확인 여부를 settings 채널이 아니라 렌더러 localStorage에 둔다(허용 키에 없음), 다른 기기와 맞춰야 하면 settings 키로 옮기기
+// shortcut: 끝냈는지를 settings 채널이 아니라 렌더러 localStorage에 둔다(허용 키에 없음), 다른 기기와 맞춰야 하면 settings 키로 옮기기
 const DONE_KEY = 'fitlm.onboardingDone';
 
-// 첫 실행 온보딩 (F3-1 화면): 감지 결과를 보여 주고 "맞아요 / 고칠게요"를 묻는다
-export function Onboarding({ onFix }: { onFix: () => void }) {
-  const [done, setDone] = useState(
-    () => localStorage.getItem(DONE_KEY) === '1',
-  );
-
-  function close() {
-    localStorage.setItem(DONE_KEY, '1');
-    setDone(true);
-  }
-
-  if (done) return null;
-  return <OnboardingCard onClose={close} onFix={onFix} />;
+export function isOnboarded(): boolean {
+  return localStorage.getItem(DONE_KEY) === '1';
 }
 
-// 확인을 마친 뒤에는 사양을 다시 읽지 않도록 감지 훅을 이 안에서만 쓴다
-function OnboardingCard({
-  onClose,
-  onFix,
-}: {
-  onClose: () => void;
-  onFix: () => void;
-}) {
-  const hw = useHardware();
-  // 이미 직접 보정했으면 물을 필요가 없다
-  if (hw.profile?.confidence === 'manual') return null;
+export function markOnboarded() {
+  localStorage.setItem(DONE_KEY, '1');
+}
 
-  function fix() {
-    onClose();
-    onFix();
-  }
+// 단계마다 설정 화면의 카드를 그대로 쓴다. 여기서 고친 값은 설정 화면과 같은 곳에 저장된다
+const STEPS = [
+  {
+    title: '내 PC 사양 확인',
+    desc: '이 사양으로 실행할 수 있는 모델을 골라 드려요. 감지 결과가 다르면 아래에서 고쳐 주세요.',
+    Body: HardwareCard,
+  },
+  {
+    title: 'Ollama 연결',
+    desc: '로컬 모델을 받고 실행하려면 Ollama가 필요해요. 지금 없으면 나중에 설치해도 돼요.',
+    Body: OllamaCard,
+  },
+  {
+    title: 'Gemini 키 (선택)',
+    desc: '키를 넣으면 Gemini와 상담하고 더 정확한 추천을 받을 수 있어요. 건너뛰면 앱 규칙으로 추천해요.',
+    Body: GeminiKeyCard,
+  },
+] as const;
+
+// 첫 실행 화면 (F3-1 온보딩): 사양 확인 → Ollama → Gemini 키 3단계를 마치면 본 화면으로 간다
+export function Onboarding({ onDone }: { onDone: () => void }) {
+  const [step, setStep] = useState(0);
+  const { gemini } = useAppStatus();
+  const { title, desc, Body } = STEPS[step];
+  const last = step === STEPS.length - 1;
 
   return (
-    <Card title="내 PC 사양을 확인해 주세요">
-      {!hw.profile && !hw.detectFailed && (
-        <p className="muted">PC 사양을 확인하는 중…</p>
-      )}
-      {hw.detectFailed && (
-        <p className="form-error" role="alert">
-          {hw.error}
-        </p>
-      )}
-      {hw.profile && (
-        <>
-          <p className="nav-desc">
-            이 사양으로 실행할 수 있는 모델을 골라 드려요. 다르면 고쳐 주세요.
-          </p>
-          <ProfileView profile={hw.profile} />
-        </>
-      )}
-      <div className="ollama-actions">
-        {hw.profile && (
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            맞아요
+    <div className="onboarding">
+      <div className="onboarding-body">
+        <header className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            FL
+          </span>
+          <div>
+            <h1>FitLM에 오신 걸 환영해요</h1>
+            <p className="nav-desc">
+              내 PC에 맞는 로컬 LLM을 추천하고 직접 비교해 골라 드려요. 시작
+              전에 세 가지만 확인할게요.
+            </p>
+          </div>
+        </header>
+
+        <ol className="stage-bar" aria-label="첫 실행 단계">
+          {STEPS.map((s, i) => (
+            <li key={s.title} aria-current={i === step ? 'step' : undefined}>
+              <span className="chip">
+                {i + 1}. {s.title}
+              </span>
+            </li>
+          ))}
+        </ol>
+
+        <h2>
+          {step + 1}/{STEPS.length} · {title}
+        </h2>
+        <p className="nav-desc">{desc}</p>
+        <Body />
+
+        <div className="onboarding-actions">
+          {step > 0 && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setStep(step - 1)}
+            >
+              이전
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={last ? onDone : () => setStep(step + 1)}
+          >
+            {!last
+              ? '다음'
+              : gemini?.configured
+                ? '시작하기'
+                : '키 없이 시작하기'}
           </button>
-        )}
-        <button
-          type="button"
-          className={hw.profile ? 'btn' : 'btn btn-primary'}
-          onClick={fix}
-        >
-          {hw.profile ? '고칠게요' : 'GPU 직접 고르기'}
-        </button>
+        </div>
       </div>
-    </Card>
+    </div>
   );
 }

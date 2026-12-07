@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { Onboarding } from './components/Onboarding';
+import {
+  Onboarding,
+  isOnboarded,
+  markOnboarded,
+} from './components/Onboarding';
 import { AppStatusProvider, useAppStatus } from './hooks/app-status';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -50,7 +54,20 @@ export function App() {
 
 function Shell() {
   const [current, setCurrent] = useState<NavId>('chat');
+  const [onboarded, setOnboarded] = useState(isOnboarded);
   const active = NAV_ITEMS.find((item) => item.id === current) ?? NAV_ITEMS[0];
+
+  // 첫 실행이면 본 화면 대신 온보딩을 보여 주고, 끝내면 챗봇 화면으로 간다
+  if (!onboarded)
+    return (
+      <Onboarding
+        onDone={() => {
+          markOnboarded();
+          setOnboarded(true);
+          setCurrent('chat');
+        }}
+      />
+    );
 
   return (
     <div className="app">
@@ -88,7 +105,6 @@ function Shell() {
       </nav>
 
       <main className="main">
-        <Onboarding onFix={() => setCurrent('settings')} />
         <active.Page />
       </main>
     </div>
