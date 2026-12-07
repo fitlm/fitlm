@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { log } from '../logger';
 import {
   HardwareDetectError,
+  HardwareOverrideError,
   type HardwareDetector,
 } from '../services/hardware-detect';
 import type { HardwareProfile, IpcResult } from '../../shared/ipc';
@@ -14,6 +15,19 @@ export const HardwareDetectInputSchema = z
   .strictObject({ force: z.boolean().optional() })
   .optional()
   .transform((input) => input ?? {});
+
+// null은 "자동 감지로 되돌리기"다. gpuId·availableBytes 중 하나 이상은 필수다.
+// 통합 메모리 GPU의 availableBytes 필수와 없는 gpuId는 기준 데이터가 필요해 서비스가 판정한다.
+export const HardwareOverrideInputSchema = z
+  .strictObject({
+    gpuId: z.string().min(1).optional(),
+    availableBytes: z.number().int().positive().optional(),
+  })
+  .refine(
+    (input) => input.gpuId !== undefined || input.availableBytes !== undefined,
+    { message: 'gpuId와 availableBytes 중 하나는 필요합니다' },
+  )
+  .nullable();
 
 // user.db를 열지 못했으면 detector가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 export function createHardwareHandlers(detector: HardwareDetector | null) {
@@ -48,6 +62,29 @@ export function createHardwareHandlers(detector: HardwareDetector | null) {
         // 감지는 끝났는데 저장·읽기에서 난 오류 등
         log.error('사양 감지 결과를 처리하지 못했습니다', e);
         return fail('INTERNAL_ERROR', '사양 정보를 처리하지 못했습니다');
+      }
+    },
+
+    async saveOverride(raw: unknown): Promise<IpcResult<HardwareProfile>> {
+      const input = HardwareOverrideInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (detector === null) {
+        return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      }
+      try {
+        return ok(await detector.saveOverride(input.data));
+      } catch (e) {
+        if (e instanceof HardwareOverrideError) {
+          return fail(e.code, e.message);
+        }
+        if (e instanceof HardwareDetectError) {
+          log.error('수동 보정에 필요한 사양 조회 실패', e);
+          return fail('HARDWARE_DETECT_FAILED', e.message);
+        }
+        log.error('수동 보정을 저장하지 못했습니다', e);
+        return fail('INTERNAL_ERROR', '수동 보정을 저장하지 못했습니다');
       }
     },
 

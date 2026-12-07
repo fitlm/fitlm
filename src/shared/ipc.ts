@@ -31,6 +31,7 @@ export const IPC = {
   },
   hardware: {
     detect: 'hardware:detect',
+    saveOverride: 'hardware:saveOverride',
   },
   compat: {
     estimate: 'compat:estimate',
@@ -167,6 +168,13 @@ export type HardwareProfile = {
 // F3-1. force가 true면 저장된 프로필이 있어도 다시 감지한다. 생략하면 저장본을 먼저 돌려준다.
 export type HardwareDetectInput = {
   force?: boolean;
+};
+
+// F3-3. gpuId와 availableBytes 중 하나 이상은 필수다(빈 객체는 VALIDATION_ERROR). 둘 다 보내면 availableBytes가 우선이다.
+// availableBytes는 양의 정수 바이트다(화면에서 GiB × 1024³로 변환해 보낸다).
+export type HardwareOverrideInput = {
+  gpuId?: string;
+  availableBytes?: number;
 };
 
 // F3-2. q를 생략하거나 공백뿐이면 전체 목록이다.
@@ -617,6 +625,13 @@ export type FitlmApi = {
     // 감지 중 오류가 나면 HARDWARE_DETECT_FAILED이고, 화면은 GPU 직접 선택(gpus.list)으로 보낸다.
     detect: (
       input?: HardwareDetectInput,
+    ) => Promise<IpcResult<HardwareProfile>>;
+    // F3-3. 수동 보정을 저장하고 보정이 반영된 프로필(confidence: 'manual')을 돌려준다.
+    // null이면 보정을 지우고 다시 감지한 프로필을 돌려준다.
+    // 빈 객체, 통합 메모리 GPU인데 availableBytes가 없으면 VALIDATION_ERROR, 없는 gpuId는 GPU_NOT_FOUND,
+    // 저장된 프로필이 없는 상태에서 OS·CPU·RAM 조회까지 실패하면 HARDWARE_DETECT_FAILED.
+    saveOverride: (
+      input: HardwareOverrideInput | null,
     ) => Promise<IpcResult<HardwareProfile>>;
   };
   compat: {

@@ -1,5 +1,5 @@
 // hardware_profile 읽기·쓰기·수동 보정 저장소(F1-3·F3-1·F3-3).
-// createHardwareProfileReader는 F1-3 추천 경로의 읽기 전용 호환을 위해 유지한다.
+// createHardwareProfileReader는 감지 값만 읽는다. 보정 반영은 services/hardware-resolve가 맡는다.
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { NativeHardwareProfile } from '../adapters/hardware-native';
 import type {
@@ -244,17 +244,16 @@ function toStoredProfile(row: Row): StoredHardwareProfile {
 export function createHardwareProfileReader(db: DatabaseSync) {
   const select = db.prepare(
     `SELECT gpus_json, memory_type, available_bytes, bandwidth_bytes_per_sec,
-            ram_bytes, os, override_available_bytes
+            ram_bytes, os
        FROM hardware_profile WHERE id = 1`,
   );
   return {
     getStoredHardware(): HardwareInput | null {
       const row = select.get();
       if (!row) return null;
-      // 수동 보정(F3-3)이 있으면 자동 감지 값보다 우선한다.
-      const override = readNullableNumber(row, 'override_available_bytes');
+      // 감지 값만 돌려준다. 수동 보정은 services/hardware-resolve가 읽을 때 한 곳에서 반영한다(이중 적용 방지).
       return {
-        availableBytes: override ?? readNumber(row, 'available_bytes'),
+        availableBytes: readNumber(row, 'available_bytes'),
         bandwidthBytesPerSec: readNullableNumber(
           row,
           'bandwidth_bytes_per_sec',

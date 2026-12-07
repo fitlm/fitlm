@@ -17,7 +17,12 @@ import type {
   StoredHardwareProfile,
 } from '../db/hardware-profile-repository';
 import { log } from '../logger';
-import type { HardwareDetectInput, HardwareProfile } from '../../shared/ipc';
+import type {
+  HardwareDetectInput,
+  HardwareOverrideInput,
+  HardwareProfile,
+} from '../../shared/ipc';
+import { toHardwareProfile } from './hardware-resolve';
 
 /**
  * 감지 전체(시스템 조회 + 네이티브 보조 조회 + 프로필 계산)에 주는 상한(ms).
@@ -34,11 +39,34 @@ export class HardwareDetectError extends Error {
   }
 }
 
+/** 수동 보정 입력이 잘못됐을 때 던진다. IPC 핸들러가 code 그대로 응답 코드로 쓴다. */
+export class HardwareOverrideError extends Error {
+  readonly code: 'VALIDATION_ERROR' | 'GPU_NOT_FOUND';
+
+  constructor(
+    code: 'VALIDATION_ERROR' | 'GPU_NOT_FOUND',
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'HardwareOverrideError';
+    this.code = code;
+  }
+}
+
 export interface HardwareDetectDeps {
   readSystem: () => Promise<SystemHardwareInput>;
   probeNative: () => Promise<NativeProbeResult>;
   loadCatalog: () => readonly GpuCatalogEntry<string>[];
-  repository: Pick<HardwareProfileRepository, 'get' | 'saveDetected'>;
+  repository: Pick<
+    HardwareProfileRepository,
+    'get' | 'saveDetected' | 'saveOverride' | 'clearOverride'
+  >;
+  /**
+   * 저장된 프로필이 없고 자동 감지도 실패했을 때 보정 저장에 쓸 OS·CPU·RAM(GPU 없음) 조회. 없으면 감지 오류를 그대로 낸다.
+   * 감지가 실패한 직후에도 사용자가 GPU를 직접 고를 수 있어야 한다(F3-3).
+   */
+  readFallbackSystem?: () => SystemHardwareInput;
   platform?: NodeJS.Platform;
   arch?: string;
   /** 테스트용. 기본값은 `HARDWARE_DETECT_TIMEOUT_MS`. */
@@ -47,22 +75,10 @@ export interface HardwareDetectDeps {
 
 export interface HardwareDetector {
   detect: (input?: HardwareDetectInput) => Promise<HardwareProfile>;
-}
-
-// 저장 형식(StoredHardwareProfile)에서 화면에 줄 필드만 고른다.
-// 수동 보정(override)은 F3-3이 이 함수에서 반영한다. 지금은 보정을 저장하는 경로가 없어 항상 null이다.
-function toHardwareProfile(stored: StoredHardwareProfile): HardwareProfile {
-  return {
-    gpus: stored.gpus,
-    memoryType: stored.memoryType,
-    availableBytes: stored.availableBytes,
-    bandwidthBytesPerSec: stored.bandwidthBytesPerSec,
-    ramBytes: stored.ramBytes,
-    cpuCores: stored.cpuCores,
-    cpuModel: stored.cpuModel,
-    os: stored.os,
-    confidence: stored.confidence,
-  };
+  /** F3-3. null이면 보정을 지우고 다시 감지한다. */
+  saveOverride: (
+    input: HardwareOverrideInput | null,
+  ) => Promise<HardwareProfile>;
 }
 
 // 원인 메시지에는 어떤 값이 들어올지 알 수 없어(명령 출력, 경로 등) 우리가 만든 SystemInfoError만 그대로 쓴다.
@@ -124,7 +140,75 @@ export function createHardwareDetector(
   async function runDetection(): Promise<HardwareProfile> {
     // 시간 초과로 포기한 조회가 나중에 끝나도 그 결과는 저장하지 않는다(저장은 여기서만 한다).
     const profile = await withTimeout(detectProfile(), timeoutMs);
-    return toHardwareProfile(deps.repository.saveDetected(profile));
+    return toHardwareProfile(
+      deps.repository.saveDetected(profile),
+      deps.loadCatalog(),
+    );
+  }
+
+  // 저장된 프로필이 없을 때 보정 행을 만들 기본값. 감지가 실패해도 가능한 범위(OS·CPU·RAM)로 채운다.
+  async function detectFallback(): Promise<NativeHardwareProfile<string>> {
+    try {
+      return await withTimeout(detectProfile(), timeoutMs);
+    } catch (error: unknown) {
+      if (!deps.readFallbackSystem) {
+        throw error;
+      }
+      log.warn('사양 감지에 실패해 기본 조회값으로 보정을 저장합니다', error);
+      try {
+        return buildHardwareProfile({
+          system: deps.readFallbackSystem(),
+          nativeProbe: {
+            nvidiaGpus: [],
+            linuxAmdGpus: [],
+            wiredLimitBytes: null,
+          },
+          catalog: deps.loadCatalog(),
+          platform: deps.platform,
+          arch: deps.arch,
+        });
+      } catch (fallbackError: unknown) {
+        throw new HardwareDetectError(
+          `PC 사양을 조회하지 못했습니다 (${describeFailure(fallbackError)})`,
+          { cause: fallbackError },
+        );
+      }
+    }
+  }
+
+  function validateOverride(input: HardwareOverrideInput): {
+    gpuId: string | null;
+    availableBytes: number | null;
+  } {
+    if (input.gpuId === undefined && input.availableBytes === undefined) {
+      throw new HardwareOverrideError(
+        'VALIDATION_ERROR',
+        'gpuId와 availableBytes 중 하나는 필요합니다',
+      );
+    }
+    if (input.gpuId !== undefined) {
+      const gpu = deps.loadCatalog().find((entry) => entry.id === input.gpuId);
+      if (!gpu) {
+        throw new HardwareOverrideError(
+          'GPU_NOT_FOUND',
+          `gpuId=${input.gpuId}`,
+        );
+      }
+      // 통합 메모리 GPU는 VRAM이 없어 사용할 메모리를 직접 받아야 한다.
+      if (
+        (gpu.vramBytes ?? null) === null &&
+        input.availableBytes === undefined
+      ) {
+        throw new HardwareOverrideError(
+          'VALIDATION_ERROR',
+          '통합 메모리 GPU는 availableBytes를 함께 보내야 합니다',
+        );
+      }
+    }
+    return {
+      gpuId: input.gpuId ?? null,
+      availableBytes: input.availableBytes ?? null,
+    };
   }
 
   function readStored(): StoredHardwareProfile | null {
@@ -137,28 +221,45 @@ export function createHardwareDetector(
     }
   }
 
-  return {
-    async detect(input) {
-      if (input?.force !== true) {
-        const stored = readStored();
-        if (stored !== null) {
-          return toHardwareProfile(stored);
-        }
+  async function detect(input?: HardwareDetectInput): Promise<HardwareProfile> {
+    if (input?.force !== true) {
+      const stored = readStored();
+      if (stored !== null) {
+        return toHardwareProfile(stored, deps.loadCatalog());
       }
+    }
 
-      // force 여부와 관계없이 진행 중인 감지가 있으면 그 결과를 함께 받는다.
-      if (inFlight !== null) {
-        return inFlight;
+    // force 여부와 관계없이 진행 중인 감지가 있으면 그 결과를 함께 받는다.
+    if (inFlight !== null) {
+      return inFlight;
+    }
+    const current = runDetection();
+    inFlight = current;
+    try {
+      return await current;
+    } finally {
+      if (inFlight === current) {
+        inFlight = null;
       }
-      const current = runDetection();
-      inFlight = current;
-      try {
-        return await current;
-      } finally {
-        if (inFlight === current) {
-          inFlight = null;
-        }
-      }
-    },
-  };
+    }
+  }
+
+  async function saveOverride(
+    input: HardwareOverrideInput | null,
+  ): Promise<HardwareProfile> {
+    if (input === null) {
+      // saveDetected는 clearOverride 옵션이 없으면 보정 컬럼을 보존하므로, 먼저 지운 뒤 다시 감지한다.
+      deps.repository.clearOverride();
+      return detect({ force: true });
+    }
+
+    const override = validateOverride(input);
+    // 행이 있으면 보정 컬럼만 갱신하므로 기본값은 행이 없을 때만 만든다.
+    const hasStored = readStored() !== null;
+    const fallback = hasStored ? undefined : await detectFallback();
+    const saved = deps.repository.saveOverride(override, fallback);
+    return toHardwareProfile(saved, deps.loadCatalog());
+  }
+
+  return { detect, saveOverride };
 }

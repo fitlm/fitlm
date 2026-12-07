@@ -5,7 +5,7 @@ import { createOllamaClient } from '../adapters/ollama';
 import { checkDiskSpaceForPull } from '../adapters/disk';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createDecisionRepository } from '../db/decision-repository';
-import { createHardwareProfileReader } from '../db/hardware-profile-repository';
+import { createHardwareProfileRepository } from '../db/hardware-profile-repository';
 import { createRecommendationRepository } from '../db/recommendation-repository';
 import { ChatCompareService } from '../services/chat-compare';
 import type { TestRunner } from '../services/model-test-runner';
@@ -13,10 +13,12 @@ import { normalizeOllamaTag } from '../services/model-test-runner';
 import { PullManager } from '../services/pull-manager';
 import { createChatCompareHandlers } from './chat-compare-handlers';
 import { createRecommendationCreator } from './recommend';
+import { loadGpus } from '../seed/gpus';
 import { loadModels } from '../seed/models';
 import { collectChoices } from '../services/chat-consult';
 import { ChatService } from '../services/chat-service';
 import type { GeminiKeyService } from '../services/gemini-key';
+import { createStoredHardwareReader } from '../services/hardware-resolve';
 import type { LocalModelLock } from '../services/local-model-lock';
 import {
   IPC,
@@ -98,7 +100,10 @@ export function registerChatIpc(
       compare = new ChatCompareService({
         repo,
         createRecommendation: createRecommendationCreator(db, gemini),
-        getStoredHardware: createHardwareProfileReader(db).getStoredHardware,
+        getStoredHardware: createStoredHardwareReader({
+          getStored: createHardwareProfileRepository(db).get,
+          loadCatalog: loadGpus,
+        }),
         getRecommendation,
         listInstalledModels,
         getFileSizeBytes: (tag) =>

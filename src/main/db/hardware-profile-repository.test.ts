@@ -132,7 +132,8 @@ describe('createHardwareProfileRepository (F3-1·F3-3)', () => {
         updatedAt: T2,
       },
     });
-    expect(repo.getStoredHardware()?.availableBytes).toBe(12_884_901_888);
+    // reader는 보정이 있어도 감지 값을 돌려준다.
+    expect(repo.getStoredHardware()?.availableBytes).toBe(17_179_869_184);
 
     now = new Date(T4);
     const stillPreserved = repo.saveDetected(updatedDetected, {
@@ -156,7 +157,7 @@ describe('createHardwareProfileRepository (F3-1·F3-3)', () => {
     expect(repo.getStoredHardware()?.availableBytes).toBe(17_179_869_184);
   });
 
-  it('saveOverride는 기존 행의 보정만 갱신하고 getStoredHardware()에서 override_available_bytes를 우선 반영한다', () => {
+  it('saveOverride는 기존 행의 보정만 갱신하고 getStoredHardware()는 보정과 무관하게 감지 값을 돌려준다', () => {
     const repo = createRepo();
     const detected = createMultiGpuProfile();
     repo.saveDetected(detected);
@@ -193,7 +194,10 @@ describe('createHardwareProfileRepository (F3-1·F3-3)', () => {
         updatedAt: T3,
       },
     });
-    expect(repo.getStoredHardware()?.availableBytes).toBe(17_179_869_184);
+    // 보정 반영은 services/hardware-resolve가 한다. reader가 또 반영하면 이중 적용이 된다.
+    expect(repo.getStoredHardware()?.availableBytes).toBe(
+      detected.availableBytes,
+    );
   });
 
   it('행이 없을 때 saveOverride는 fallbackDetected가 있으면 생성하고 없으면 에러를 던진다', () => {
@@ -226,7 +230,7 @@ describe('createHardwareProfileRepository (F3-1·F3-3)', () => {
       },
     });
     expect(repo.getStoredHardware()).toEqual({
-      availableBytes: 12_884_901_888,
+      availableBytes: fallback.availableBytes,
       bandwidthBytesPerSec: null,
       memoryType: 'cpu_only',
       ramBytes: fallback.ramBytes,
@@ -324,7 +328,7 @@ describe('createHardwareProfileRepository (F3-1·F3-3)', () => {
 });
 
 describe('createHardwareProfileReader 호환성 (F1-3)', () => {
-  it('기존 reader가 저장된 프로필과 수동 보정 우선순위를 그대로 읽는다', async () => {
+  it('reader는 저장된 감지 값만 읽고 수동 보정은 반영하지 않는다', async () => {
     const db = await openUserDb(IN_MEMORY);
     const reader = createHardwareProfileReader(db);
     const repo = createHardwareProfileRepository(db, () => new Date(T1));
@@ -351,7 +355,7 @@ describe('createHardwareProfileReader 호환성 (F1-3)', () => {
     });
 
     repo.saveOverride({ gpuId: null, availableBytes: 18_000_000_000 });
-    expect(reader.getStoredHardware()?.availableBytes).toBe(18_000_000_000);
+    expect(reader.getStoredHardware()?.availableBytes).toBe(24_000_000_000);
 
     repo.clearOverride();
     expect(reader.getStoredHardware()?.availableBytes).toBe(24_000_000_000);

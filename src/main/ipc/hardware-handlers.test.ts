@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '../logger';
 import {
   HardwareDetectError,
+  HardwareOverrideError,
   type HardwareDetector,
 } from '../services/hardware-detect';
 import type { HardwareProfile } from '../../shared/ipc';
@@ -30,10 +31,21 @@ const PROFILE: HardwareProfile = {
   confidence: 'detected',
 };
 
+const MANUAL_PROFILE: HardwareProfile = {
+  ...PROFILE,
+  availableBytes: 12 * GIB,
+  confidence: 'manual',
+};
+
 function createDetector(
   impl: HardwareDetector['detect'] = async () => PROFILE,
 ) {
-  return { detect: vi.fn<HardwareDetector['detect']>(impl) };
+  return {
+    detect: vi.fn<HardwareDetector['detect']>(impl),
+    saveOverride: vi.fn<HardwareDetector['saveOverride']>(
+      async () => MANUAL_PROFILE,
+    ),
+  };
 }
 
 describe('hardware:detect', () => {
@@ -179,6 +191,112 @@ describe('hardware:detect', () => {
 
       expect(() => handlers.detectInBackground()).not.toThrow();
       expect(errorLog).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('hardware:saveOverride', () => {
+  beforeEach(() => {
+    vi.spyOn(log, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['빈 객체', {}],
+    ['undefined', undefined],
+    ['문자열', 'rtx'],
+    ['빈 gpuId', { gpuId: '' }],
+    ['0 바이트', { availableBytes: 0 }],
+    ['음수 바이트', { availableBytes: -1 }],
+    ['소수 바이트', { availableBytes: 1.5 }],
+    ['문자열 바이트', { availableBytes: '12' }],
+    ['알 수 없는 키', { gpuId: 'nvidia-rtx-4090', extra: 1 }],
+  ])(
+    '%s는 VALIDATION_ERROR이고 서비스를 부르지 않는다',
+    async (_label, raw) => {
+      const detector = createDetector();
+      const handlers = createHardwareHandlers(detector);
+
+      const result = await handlers.saveOverride(raw);
+
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+      expect(detector.saveOverride).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [{ gpuId: 'nvidia-rtx-4090' }],
+    [{ availableBytes: 12 * GIB }],
+    [{ gpuId: 'nvidia-rtx-4090', availableBytes: 12 * GIB }],
+    [null],
+  ])('%j 입력을 서비스에 넘기고 프로필을 돌려준다', async (raw) => {
+    const detector = createDetector();
+    const handlers = createHardwareHandlers(detector);
+
+    const result = await handlers.saveOverride(raw);
+
+    expect(result).toEqual({ ok: true, data: MANUAL_PROFILE });
+    expect(detector.saveOverride).toHaveBeenCalledExactlyOnceWith(raw);
+  });
+
+  it('서비스의 보정 오류 코드(GPU_NOT_FOUND, VALIDATION_ERROR)를 그대로 돌려준다', async () => {
+    const detector = createDetector();
+    const handlers = createHardwareHandlers(detector);
+    detector.saveOverride.mockRejectedValueOnce(
+      new HardwareOverrideError('GPU_NOT_FOUND', 'gpuId=x'),
+    );
+    detector.saveOverride.mockRejectedValueOnce(
+      new HardwareOverrideError('VALIDATION_ERROR', 'availableBytes 필요'),
+    );
+
+    const notFound = await handlers.saveOverride({ gpuId: 'x' });
+    const invalid = await handlers.saveOverride({ gpuId: 'apple-m4-pro' });
+
+    expect(notFound).toMatchObject({ ok: false, code: 'GPU_NOT_FOUND' });
+    expect(invalid).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+  });
+
+  it('기본 조회까지 실패하면 HARDWARE_DETECT_FAILED다', async () => {
+    const detector = createDetector();
+    detector.saveOverride.mockRejectedValueOnce(
+      new HardwareDetectError('PC 사양을 조회하지 못했습니다'),
+    );
+    const handlers = createHardwareHandlers(detector);
+
+    const result = await handlers.saveOverride(null);
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'HARDWARE_DETECT_FAILED',
+    });
+  });
+
+  it('저장 오류는 INTERNAL_ERROR이고 원인 문구를 돌려주지 않는다', async () => {
+    const detector = createDetector();
+    detector.saveOverride.mockRejectedValueOnce(
+      new Error('SQLITE_FULL: /home/someone/user.db'),
+    );
+    const handlers = createHardwareHandlers(detector);
+
+    const result = await handlers.saveOverride({ gpuId: 'nvidia-rtx-4090' });
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+    expect(JSON.stringify(result)).not.toContain('someone');
+  });
+
+  it('user.db를 열지 못했으면 INTERNAL_ERROR이고, 잘못된 입력은 먼저 VALIDATION_ERROR다', async () => {
+    const handlers = createHardwareHandlers(null);
+
+    expect(await handlers.saveOverride(null)).toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+    expect(await handlers.saveOverride({})).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
     });
   });
 });
