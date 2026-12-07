@@ -114,6 +114,19 @@ export function useChat() {
     return res.ok;
   }
 
+  // 마지막 답이 실패했을 때 직전 사용자 메시지를 다시 보낸다(F5-2). 재시도 채널이 없어 메시지가 한 번 더 저장된다
+  async function retry() {
+    const text = selected?.messages.findLast((m) => m.role === 'user')?.content;
+    if (text) await send(text);
+  }
+
+  // 생성 중인 답을 멈춘다. Main이 메시지를 cancelled로 끝내고 done 조각을 보낸다
+  async function cancel() {
+    if (!selected) return;
+    const res = await window.fitlm.chat.cancelSend({ sessionId: selected.id });
+    if (!res.ok) setError(errorMessage(res.code));
+  }
+
   async function requestRecommendation() {
     if (!selected) return;
     const sessionId = selected.id;
@@ -123,7 +136,13 @@ export function useChat() {
     if (res.ok) {
       await reloadSession(sessionId);
       await refreshList();
-    } else setError(errorMessage(res.code));
+    } else
+      setError(
+        // 저장된 PC 사양이 없을 때도 VALIDATION_ERROR가 온다(shared/ipc.ts chat.recommend)
+        res.code === 'VALIDATION_ERROR'
+          ? 'PC 사양을 아직 확인하지 못했어요. 설정 > 내 PC에서 "다시 감지"를 눌러 주세요.'
+          : errorMessage(res.code),
+      );
     setPending(false);
   }
 
@@ -159,11 +178,14 @@ export function useChat() {
     sessions,
     selected,
     busy,
+    generating,
     error,
     select,
     createSession,
     deleteSession,
     send,
+    cancel,
+    retry,
     requestRecommendation,
     decide,
     startSolve,

@@ -1,3 +1,4 @@
+import { reasonText } from '../components/chat/fallback';
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { CompareCard } from '../components/chat/CompareCard';
@@ -30,6 +31,8 @@ export function ChatPage() {
   const lastRecId = session?.messages.findLast(
     (m) => m.kind === 'recommendation',
   )?.id;
+  // 다시 시도는 대화의 마지막 답이 실패했을 때만 띄운다
+  const lastId = session?.messages.at(-1)?.id;
 
   // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
   async function submit() {
@@ -107,6 +110,11 @@ export function ChatPage() {
                     ? chat.decide
                     : undefined
                 }
+                onRetry={
+                  m.id === lastId && m.error && !inCompare && !chat.busy
+                    ? chat.retry
+                    : undefined
+                }
               />
             ))}
             {chat.busy && (
@@ -155,16 +163,22 @@ export function ChatPage() {
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
             />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={
-                chat.busy || !draft.trim() || session.stage === 'compare'
-              }
-              onClick={submit}
-            >
-              보내기
-            </button>
+            {chat.generating ? (
+              <button type="button" className="btn" onClick={chat.cancel}>
+                멈추기
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={
+                  chat.busy || !draft.trim() || session.stage === 'compare'
+                }
+                onClick={submit}
+              >
+                보내기
+              </button>
+            )}
           </div>
         </section>
       ) : (
@@ -252,6 +266,7 @@ function MessageItem({
   onCompare,
   comparing,
   onDecide,
+  onRetry,
 }: {
   message: ChatMessage;
   problemSummary: string | null;
@@ -261,6 +276,7 @@ function MessageItem({
   onCompare?: (ollamaTags: string[]) => void;
   comparing: boolean;
   onDecide?: (runId: TestRunId) => void;
+  onRetry?: () => void;
 }) {
   // 단계가 바뀌는 자리의 구분선 (F5-4)
   if (message.kind === 'handoff') {
@@ -282,23 +298,36 @@ function MessageItem({
   }
 
   const runId = message.kind === 'compare' ? parseRunId(message.content) : null;
+  // 문맥 길이를 넘어 오래된 해결 메시지를 빼고 보냈으면 Main이 뺀 개수를 options에 남긴다(F5-4)
+  const dropped = message.options?.droppedMessages;
+  // 앱 카드(추천·비교·결정)는 provider가 null이고 추론 기록도 없다(shared/ipc.ts ChatMessage)
   const who =
     message.provider === 'ollama'
       ? `${message.model ?? '로컬 모델'} · 내 PC`
-      : 'Gemini';
+      : message.provider === 'gemini'
+        ? 'Gemini'
+        : 'FitLM';
 
   return (
     <div className={`msg msg-assistant ${selected ? 'is-selected' : ''}`}>
       <div className="msg-head">
         <span
-          className={`chip ${message.provider === 'ollama' ? 'chip-local' : 'chip-primary'}`}
+          className={`chip ${message.provider === 'gemini' ? 'chip-primary' : 'chip-local'}`}
         >
           {who}
         </span>
-        <button type="button" className="link-btn" onClick={onTrace}>
-          추론 기록
-        </button>
+        {message.provider && (
+          <button type="button" className="link-btn" onClick={onTrace}>
+            추론 기록
+          </button>
+        )}
       </div>
+      {typeof dropped === 'number' && dropped > 0 && (
+        <p className="nav-desc" role="note">
+          앞 대화 일부({dropped}개)를 모델이 보지 못합니다. 문맥 길이를 넘어
+          오래된 메시지부터 빼고 보냈어요.
+        </p>
+      )}
       {/* 카드 메시지의 content는 가리키는 id의 JSON이라 보여 주지 않는다(db-schema 6.8) */}
       {message.kind === 'text' && <p className="msg-text">{message.content}</p>}
       {message.kind === 'recommendation' && message.recommendation && (
@@ -315,7 +344,15 @@ function MessageItem({
       )}
       {message.error && (
         <p className="msg-error" role="alert">
-          답을 받지 못했어요 ({message.error})
+          답을 받지 못했어요. {reasonText(message.error)}
+          {onRetry && (
+            <>
+              {' '}
+              <button type="button" className="link-btn" onClick={onRetry}>
+                다시 시도
+              </button>
+            </>
+          )}
         </p>
       )}
       {/* Gemini 추천은 이유가 카드에 이미 있다. 규칙 추천일 때만 로컬 모델에 설명을 맡긴다(F1-4) */}
