@@ -1,4 +1,4 @@
-import type { ChatSessionSummary } from '../../hooks/use-chat';
+import type { ChatSessionSummary } from '../../../shared/ipc';
 import { STAGE_LABEL } from './stage';
 
 export function SessionList({
@@ -32,7 +32,7 @@ export function SessionList({
                 aria-current={s.id === selectedId ? 'true' : undefined}
                 onClick={() => onSelect(s.id)}
               >
-                <span className="session-title">{s.title}</span>
+                <span className="session-title">{s.title || '새 대화'}</span>
                 <span className="session-meta">
                   <span className={`chip stage-${s.stage}`}>
                     {STAGE_LABEL[s.stage]}
@@ -51,7 +51,7 @@ export function SessionList({
               <button
                 type="button"
                 className="icon-btn"
-                aria-label={`${s.title} 대화 삭제`}
+                aria-label={`${s.title || '새 대화'} 대화 삭제`}
                 onClick={() => {
                   if (
                     window.confirm(

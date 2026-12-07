@@ -1,4 +1,4 @@
-import type { ChatStage } from '../../hooks/use-chat';
+import type { ChatStage } from '../../../shared/ipc';
 
 export const STAGES: ChatStage[] = ['consult', 'compare', 'solve'];
 
