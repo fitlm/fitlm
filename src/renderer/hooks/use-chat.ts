@@ -114,6 +114,12 @@ export function useChat() {
     return res.ok;
   }
 
+  // 마지막 답이 실패했을 때 직전 사용자 메시지를 다시 보낸다(F5-2). 재시도 채널이 없어 메시지가 한 번 더 저장된다
+  async function retry() {
+    const text = selected?.messages.findLast((m) => m.role === 'user')?.content;
+    if (text) await send(text);
+  }
+
   // 생성 중인 답을 멈춘다. Main이 메시지를 cancelled로 끝내고 done 조각을 보낸다
   async function cancel() {
     if (!selected) return;
@@ -173,6 +179,7 @@ export function useChat() {
     deleteSession,
     send,
     cancel,
+    retry,
     requestRecommendation,
     decide,
     startSolve,

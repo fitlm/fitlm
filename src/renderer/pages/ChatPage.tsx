@@ -30,6 +30,8 @@ export function ChatPage() {
   const lastRecId = session?.messages.findLast(
     (m) => m.kind === 'recommendation',
   )?.id;
+  // 다시 시도는 대화의 마지막 답이 실패했을 때만 띄운다
+  const lastId = session?.messages.at(-1)?.id;
 
   // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
   async function submit() {
@@ -105,6 +107,11 @@ export function ChatPage() {
                   job === null &&
                   !chat.busy
                     ? chat.decide
+                    : undefined
+                }
+                onRetry={
+                  m.id === lastId && m.error && !inCompare && !chat.busy
+                    ? chat.retry
                     : undefined
                 }
               />
@@ -258,6 +265,7 @@ function MessageItem({
   onCompare,
   comparing,
   onDecide,
+  onRetry,
 }: {
   message: ChatMessage;
   problemSummary: string | null;
@@ -267,6 +275,7 @@ function MessageItem({
   onCompare?: (ollamaTags: string[]) => void;
   comparing: boolean;
   onDecide?: (runId: TestRunId) => void;
+  onRetry?: () => void;
 }) {
   // 단계가 바뀌는 자리의 구분선 (F5-4)
   if (message.kind === 'handoff') {
@@ -322,6 +331,14 @@ function MessageItem({
       {message.error && (
         <p className="msg-error" role="alert">
           답을 받지 못했어요 ({message.error})
+          {onRetry && (
+            <>
+              {' '}
+              <button type="button" className="link-btn" onClick={onRetry}>
+                다시 시도
+              </button>
+            </>
+          )}
         </p>
       )}
       {/* Gemini 추천은 이유가 카드에 이미 있다. 규칙 추천일 때만 로컬 모델에 설명을 맡긴다(F1-4) */}
