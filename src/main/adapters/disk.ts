@@ -2,6 +2,9 @@ import { access, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+/** Linux systemd 서비스가 쓰는 `ollama` 사용자의 홈. 서비스 설치 여부를 이 경로로 판단한다. */
+const LINUX_SYSTEM_OLLAMA_HOME_DIR = '/usr/share/ollama';
+
 /** Linux 환경에서 시스템 전역 Ollama 모델이 저장되는 기본 경로 */
 const LINUX_SYSTEM_OLLAMA_MODELS_DIR = '/usr/share/ollama/.ollama/models';
 
@@ -87,8 +90,35 @@ function getErrnoCode(error: unknown): string | undefined {
   return undefined;
 }
 
+async function pathExists(
+  access: (targetPath: string) => Promise<void>,
+  targetPath: string,
+): Promise<boolean> {
+  try {
+    await access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function availableOrNull(
+  targetPath: string,
+  deps: Partial<DiskAdapterDeps>,
+): Promise<bigint | null> {
+  try {
+    return (await getAvailableDiskSpace(targetPath, deps)).availableBigInt;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * OS 환경변수와 플랫폼별 기본 규칙에 따라 Ollama 모델 저장 디렉터리를 결정합니다.
+ *
+ * 앱은 systemd 서비스의 `OLLAMA_MODELS` 설정을 볼 수 없으므로, Linux에서는 서비스 홈
+ * (`/usr/share/ollama`)과 사용자 홈 중 실제로 있는 쪽을 쓴다. 둘 다 있으면 어느 쪽을
+ * 쓰는지 알 수 없어 여유 공간이 적은 쪽을 돌려준다(부족 판정이 느슨해지지 않게).
  */
 export async function resolveOllamaModelsDir(
   deps?: Partial<DiskAdapterDeps>,
@@ -102,22 +132,41 @@ export async function resolveOllamaModelsDir(
     }
   }
 
-  if (resolved.platform === 'linux') {
-    try {
-      await resolved.access(LINUX_SYSTEM_OLLAMA_MODELS_DIR);
-      return LINUX_SYSTEM_OLLAMA_MODELS_DIR;
-    } catch {
-      // 시스템 전역 Ollama 디렉터리에 접근할 수 없으면 사용자 홈 경로로 폴백한다.
-    }
+  const pathApi = getPathApi(resolved.platform);
+  const userModelsDir = pathApi.join(resolved.homedir(), '.ollama', 'models');
+
+  if (resolved.platform !== 'linux') {
+    // win32·darwin은 사용자 홈 하나뿐이다(환경변수는 위에서 처리했다).
+    return userModelsDir;
   }
 
-  const pathApi = getPathApi(resolved.platform);
-  return pathApi.join(resolved.homedir(), '.ollama', 'models');
+  // 모델 폴더 자체가 아니라 서비스 홈의 존재만 본다. 모델 폴더가 ollama 사용자 전용(0700)이어도
+  // 서비스 홈은 보이므로, 권한 때문에 엉뚱한 홈 파티션으로 대체되지 않는다.
+  if (!(await pathExists(resolved.access, LINUX_SYSTEM_OLLAMA_HOME_DIR))) {
+    return userModelsDir;
+  }
+  if (!(await pathExists(resolved.access, userModelsDir))) {
+    return LINUX_SYSTEM_OLLAMA_MODELS_DIR;
+  }
+
+  const [systemAvailable, userAvailable] = await Promise.all([
+    availableOrNull(LINUX_SYSTEM_OLLAMA_MODELS_DIR, deps ?? {}),
+    availableOrNull(userModelsDir, deps ?? {}),
+  ]);
+  if (systemAvailable === null) {
+    return userModelsDir;
+  }
+  if (userAvailable === null || systemAvailable <= userAvailable) {
+    return LINUX_SYSTEM_OLLAMA_MODELS_DIR;
+  }
+  return userModelsDir;
 }
 
 /**
  * 대상 경로의 사용 가능한 디스크 여유 공간을 조회합니다.
  * 경로가 아직 생성되지 않아 `ENOENT`/`ENOTDIR`이 발생하면 존재하는 상위 디렉터리까지 거슬러 올라가 조회합니다.
+ * `EACCES`도 같게 다룬다. `statfs`는 대상 폴더의 읽기 권한이 아니라 경로의 탐색 권한만 요구하므로,
+ * ollama 사용자 전용 폴더는 접근할 수 있는 가장 가까운 상위 폴더(같은 파티션)로 잰다.
  */
 export async function getAvailableDiskSpace(
   targetPath: string,
@@ -155,7 +204,7 @@ export async function getAvailableDiskSpace(
       };
     } catch (error: unknown) {
       const code = getErrnoCode(error);
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
         throw error;
       }
 
