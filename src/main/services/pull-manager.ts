@@ -129,6 +129,18 @@ export type PullCompletedHook = (info: {
   sessionId?: number;
 }) => Promise<void>;
 
+/** 작업 하나가 끝난 결과. 창이 없을 때 받기 결과를 OS 알림으로 알리는 데 쓴다(명세 F4-4). */
+export interface PullSettledInfo {
+  jobId: string;
+  ollamaTag: string;
+  status: 'completed' | 'failed' | 'cancelled';
+  /** `status`가 `failed`일 때만 있다. */
+  code?: PullErrorCode;
+}
+
+/** 작업이 끝날 때마다(성공은 후처리 뒤) 부른다. 오류를 던져도 받기 결과는 바뀌지 않는다. */
+export type PullSettledListener = (info: PullSettledInfo) => void;
+
 /** `startPull` 옵션. */
 export interface StartPullOptions {
   /** 비교 세션에서 받는 경우. 후처리가 받은 모델에 세션 표시를 남긴다. */
@@ -400,6 +412,9 @@ export class PullManager {
   // 줄 서 있거나 받는 중이거나 후처리 중인 작업 수. 0이면 새 작업은 기다리지 않고 바로 시작한다.
   private pendingJobs = 0;
   private completedHook: PullCompletedHook | null = null;
+  private settledListener: PullSettledListener | null = null;
+  // whenIdle()을 기다리는 쪽. 활성 작업이 0이 되는 순간 모두 깨운다.
+  private idleWaiters: (() => void)[] = [];
 
   constructor(options: PullManagerOptions) {
     this.idleTimeoutMs = requirePositiveFinite(
@@ -423,6 +438,11 @@ export class PullManager {
   /** 받기가 성공한 뒤 부를 후처리를 정한다(설치 목록 스캔, 세션 표시). */
   setCompletedHook(hook: PullCompletedHook | null): void {
     this.completedHook = hook;
+  }
+
+  /** 작업이 끝날 때마다 부를 함수를 정한다(받기 완료 OS 알림). */
+  setSettledListener(listener: PullSettledListener | null): void {
+    this.settledListener = listener;
   }
 
   /**
@@ -524,6 +544,33 @@ export class PullManager {
   }
 
   /**
+   * 줄 서 있거나 받는 중인 작업을 모두 취소하고, 취소한 개수를 돌려준다.
+   * 사용자가 앱을 직접 종료하면 받기를 멈춘다(명세 F4-4).
+   */
+  cancelAll(): number {
+    let cancelled = 0;
+    for (const jobId of this.getActiveJobIds()) {
+      if (this.cancel(jobId)) {
+        cancelled += 1;
+      }
+    }
+    return cancelled;
+  }
+
+  /**
+   * 활성 작업(줄 서 있음, 받는 중, 후처리 중)이 하나도 없을 때 resolve된다.
+   * 창을 닫은 뒤 받기가 다 끝나면 앱을 끝내는 데 쓴다(명세 F4-4).
+   */
+  whenIdle(): Promise<void> {
+    if (this.activeJobs.size === 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.idleWaiters.push(resolve);
+    });
+  }
+
+  /**
    * 순서를 기다린 뒤 받고, 끝 상태 이벤트(`cancelled`·`failed`)와 성공 뒤 후처리를 맡는다.
    * 호출한 쪽(F4-4, F5-3)에 상관없이 같은 규칙이 적용된다.
    */
@@ -556,14 +603,17 @@ export class PullManager {
       } else {
         await this.runCompletedHook(ollamaTag, sessionId);
       }
+      this.notifySettled({ jobId, ollamaTag, status: outcome.status });
       return outcome;
     } catch (error) {
+      const code = error instanceof PullError ? error.code : 'INTERNAL_ERROR';
       this.emitTerminal(onProgress, {
         jobId,
         ollamaTag,
         status: 'failed',
-        code: error instanceof PullError ? error.code : 'INTERNAL_ERROR',
+        code,
       });
+      this.notifySettled({ jobId, ollamaTag, status: 'failed', code });
       throw error;
     } finally {
       this.pendingJobs -= 1;
@@ -571,6 +621,20 @@ export class PullManager {
       if (this.handlesByTag.get(key)?.jobId === jobId) {
         this.handlesByTag.delete(key);
       }
+      if (this.activeJobs.size === 0) {
+        for (const wake of this.idleWaiters.splice(0)) {
+          wake();
+        }
+      }
+    }
+  }
+
+  // 알림을 못 띄워도 받기 결과는 그대로여야 하므로 오류는 삼킨다.
+  private notifySettled(info: PullSettledInfo): void {
+    try {
+      this.settledListener?.(info);
+    } catch {
+      // 위 설명 참고
     }
   }
 

@@ -11,6 +11,7 @@ import {
   stripUrlQueries,
   type PullNdjsonChunk,
   type PullProgressEvent,
+  type PullSettledInfo,
   type PullStreamFactory,
 } from './pull-manager';
 
@@ -1362,5 +1363,136 @@ describe('PullManager 줄 세우기·끝 이벤트·URL 쿼리 제거', () => {
 
     await capturePullError(manager.startPull('bad:1').completion);
     expect(hookCalls).toBe(1);
+  });
+});
+
+describe('PullManager 백그라운드 받기 지원(명세 F4-4)', () => {
+  // 태그마다 따로 끝낼 수 있는 스트림을 준다.
+  function createManager() {
+    const streams = new Map<string, ControlledStream>();
+    let nextId = 0;
+    const manager = new PullManager({
+      streamFactory: async (tag) => {
+        const stream = createControlledStream();
+        streams.set(tag, stream);
+        return stream.iterable;
+      },
+      generateJobId: () => `job-${++nextId}`,
+    });
+    const finish = async (tag: string): Promise<void> => {
+      await vi.waitFor(() => expect(streams.has(tag)).toBe(true));
+      const stream = streams.get(tag);
+      stream?.push('{"status":"success"}\n');
+      stream?.end();
+    };
+    return { manager, streams, finish };
+  }
+
+  it('활성 작업이 없으면 whenIdle은 바로 resolve된다', async () => {
+    const { manager } = createManager();
+    await expect(manager.whenIdle()).resolves.toBeUndefined();
+  });
+
+  it('whenIdle은 줄 서 있던 작업까지 모두 끝난 뒤에 resolve된다', async () => {
+    const { manager, finish } = createManager();
+    const first = manager.startPull('a:1b');
+    const second = manager.startPull('b:1b');
+    let idle = false;
+    const idlePromise = manager.whenIdle().then(() => {
+      idle = true;
+    });
+
+    await finish('a:1b');
+    await first.completion;
+    await Promise.resolve();
+    expect(idle).toBe(false);
+
+    await finish('b:1b');
+    await second.completion;
+    await idlePromise;
+    expect(idle).toBe(true);
+    expect(manager.hasActiveJobs()).toBe(false);
+  });
+
+  it('cancelAll은 받는 중인 작업과 줄 선 작업을 모두 취소하고 개수를 돌려준다', async () => {
+    const { manager, streams } = createManager();
+    const first = manager.startPull('a:1b');
+    const second = manager.startPull('b:1b');
+    await vi.waitFor(() => expect(streams.has('a:1b')).toBe(true));
+
+    expect(manager.cancelAll()).toBe(2);
+
+    await expect(first.completion).resolves.toMatchObject({
+      status: 'cancelled',
+    });
+    await expect(second.completion).resolves.toMatchObject({
+      status: 'cancelled',
+    });
+    // 줄 서 있던 작업은 스트림을 열지 않고 끝난다
+    expect(streams.has('b:1b')).toBe(false);
+    await manager.whenIdle();
+    expect(manager.cancelAll()).toBe(0);
+  });
+
+  it('끝난 작업마다 성공·취소·실패를 settled 리스너로 알린다', async () => {
+    const { manager, streams, finish } = createManager();
+    const settled: PullSettledInfo[] = [];
+    manager.setSettledListener((info) => settled.push(info));
+
+    const ok = manager.startPull('a:1b');
+    await finish('a:1b');
+    await ok.completion;
+
+    const cancelled = manager.startPull('b:1b');
+    manager.cancel(cancelled.jobId);
+    await cancelled.completion;
+
+    const failed = manager.startPull('c:1b');
+    await vi.waitFor(() => expect(streams.has('c:1b')).toBe(true));
+    streams
+      .get('c:1b')
+      ?.push('{"error":"pull model manifest: file does not exist"}\n');
+    await expect(failed.completion).rejects.toBeInstanceOf(PullError);
+
+    expect(settled).toEqual([
+      { jobId: 'job-1', ollamaTag: 'a:1b', status: 'completed' },
+      { jobId: 'job-2', ollamaTag: 'b:1b', status: 'cancelled' },
+      {
+        jobId: 'job-3',
+        ollamaTag: 'c:1b',
+        status: 'failed',
+        code: 'INTERNAL_ERROR',
+      },
+    ]);
+  });
+
+  it('성공 알림은 후처리(스캔)가 끝난 뒤에 보낸다', async () => {
+    const { manager, finish } = createManager();
+    const order: string[] = [];
+    manager.setCompletedHook(async () => {
+      order.push('hook');
+    });
+    manager.setSettledListener(() => order.push('settled'));
+
+    const handle = manager.startPull('a:1b');
+    await finish('a:1b');
+    await handle.completion;
+
+    expect(order).toEqual(['hook', 'settled']);
+  });
+
+  it('settled 리스너가 오류를 던져도 받기 결과와 whenIdle은 그대로다', async () => {
+    const { manager, finish } = createManager();
+    manager.setSettledListener(() => {
+      throw new Error('알림 실패');
+    });
+
+    const handle = manager.startPull('a:1b');
+    await finish('a:1b');
+
+    await expect(handle.completion).resolves.toMatchObject({
+      status: 'completed',
+    });
+    await expect(manager.whenIdle()).resolves.toBeUndefined();
   });
 });
