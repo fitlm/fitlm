@@ -96,8 +96,10 @@ export interface LinuxAmdSysfsGpu {
 /** 시스템 조회 계층(`systeminformation` 등)에서 전달되는 단일 GPU 입력. */
 export interface SystemGpuInput {
   name: string;
+  // gpus.json의 vendor enum(`nvidia`·`amd`·`intel`·`apple`). 판정할 수 없으면 원문(`system-info.ts` normalizeGpuVendor).
   vendor: string;
   vramBytes: number | null;
+  // Windows에서는 WMI VideoMemoryType 2(Unknown)라 nvidia·amd·intel GPU에는 쓰지 않는다(buildHardwareProfile).
   vramDynamic?: boolean;
   pciBusId?: string | null;
 }
@@ -1064,6 +1066,28 @@ function isBetterDedicatedGpu<TId extends string | number>(
   return candidateBandwidth > currentBandwidth;
 }
 
+// Windows systeminformation은 WMI VideoMemoryType이 2면 vramDynamic을 true로 주는데, 2는 Unknown이라
+// 외장·내장 GPU 모두 2가 나온다. NVIDIA만 systeminformation의 nvidia-smi 병합이 false로 바꿔서 AMD·Intel 외장 GPU가 내장으로 빠진다.
+// 이 세 제조사는 이름 규칙(isIntegratedGpu)과 기준 데이터로 내장을 가르므로 이 값을 버린다.
+// 원격 디스플레이·가상 머신·서버 관리용·Adreno 같은 그 밖의 어댑터는 이름 규칙이 없어서,
+// 이 값을 그대로 두어 지금처럼 외장 후보에서 빠지게 한다(작은 VRAM의 외장 GPU로 잡히지 않게).
+// macOS(Intel Mac)는 systeminformation이 내장(Built-In) 여부로 채우고, Linux는 Raspberry Pi GPU 말고는 false라 손대지 않는다.
+const WINDOWS_NAME_CLASSIFIED_VENDORS: ReadonlySet<string> = new Set([
+  'nvidia',
+  'amd',
+  'intel',
+]);
+
+function dropWindowsUnknownVramDynamic(
+  gpus: readonly SystemGpuInput[],
+): SystemGpuInput[] {
+  return gpus.map((gpu) =>
+    WINDOWS_NAME_CLASSIFIED_VENDORS.has(gpu.vendor.trim().toLowerCase())
+      ? { ...gpu, vramDynamic: false }
+      : gpu,
+  );
+}
+
 /** 시스템 조회 정보, 네이티브 보조 조회 결과, GPU 카탈로그를 종합해 하드웨어 프로필을 생성한다. */
 export function buildHardwareProfile<
   TId extends string | number = string,
@@ -1122,8 +1146,12 @@ export function buildHardwareProfile<
     };
   }
 
+  const systemGpus =
+    platform === 'win32'
+      ? dropWindowsUnknownVramDynamic(input.system.gpus)
+      : input.system.gpus;
   const mergedGpus = mergeGpuDetections(
-    input.system.gpus,
+    systemGpus,
     input.nativeProbe.nvidiaGpus,
     input.nativeProbe.linuxAmdGpus,
   );
