@@ -10,6 +10,8 @@ const MESSAGES: Record<string, string> = {
   OLLAMA_UNAVAILABLE: 'Ollama가 꺼져 있거나 설치되어 있지 않아요.',
   VALIDATION_ERROR: '입력값을 다시 확인해 주세요.',
   MODEL_NOT_FOUND: '이 모델을 기준 데이터에서 찾지 못했어요.',
+  SNAPSHOT_NOT_FOUND:
+    '스냅샷을 찾지 못했어요. 비교할 스냅샷을 다시 골라 주세요.',
   GEMINI_NOT_CONFIGURED:
     '상담을 시작하려면 설정에서 Gemini API 키를 먼저 입력해 주세요.',
   SESSION_NOT_FOUND: '대화를 찾지 못했어요. 목록을 새로 불러왔어요.',
