@@ -10,8 +10,13 @@ import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';
 import type { InstalledScanResult } from '../services/installed-scan';
 import {
+  ManualFileNotFoundError,
+  ManualModelNotFoundError,
+} from '../services/installed-manual';
+import {
   createInstalledHandlers,
   toInstalledModel,
+  type ManualInstalledDeps,
 } from './installed-handlers';
 
 const RECORD: InstalledModelRecord = {
@@ -292,5 +297,208 @@ describe('installed:pull · installed:pull:cancel', () => {
     });
     const invalid = await handlers.cancel({ jobId: '' });
     expect(invalid.ok === false && invalid.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('installed:list · installed:selectFile · installed:create', () => {
+  const HF_RECORD: InstalledModelRecord = {
+    ...RECORD,
+    id: 2,
+    ollamaTag: null,
+    source: 'hf',
+    filePath: '/models/qwen3-0.6b-q4_k_m.gguf',
+    revisionSha: 'abc123',
+  };
+  const ABSOLUTE_PATH = '/models/qwen3-0.6b-q4_k_m.gguf';
+  const VALID_INPUT = {
+    modelId: 'qwen3-0-6b',
+    quantization: 'Q4_K_M',
+    filePath: ABSOLUTE_PATH,
+  };
+
+  beforeEach(() => {
+    vi.spyOn(log, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function manualDeps(overrides: Partial<ManualInstalledDeps> = {}) {
+    const deps: ManualInstalledDeps = {
+      list: vi.fn(() => [RECORD, HF_RECORD]),
+      service: { create: vi.fn(async () => HF_RECORD) },
+      ...overrides,
+    };
+    return deps;
+  }
+
+  it('목록은 저장소 항목을 InstalledModel로 바꿔 돌려주고 digest는 뺀다', async () => {
+    const handlers = createInstalledHandlers(null, null, manualDeps());
+
+    const result = await handlers.list();
+
+    expect(result.ok && result.data.items.map((i) => i.id)).toEqual([1, 2]);
+    expect(result.ok && result.data.items.some((i) => 'digest' in i)).toBe(
+      false,
+    );
+  });
+
+  it('목록은 저장소의 삭제되지 않은 항목 조회(listActive)만 쓴다', async () => {
+    const list = vi.fn(() => []);
+    const handlers = createInstalledHandlers(null, null, manualDeps({ list }));
+
+    expect(await handlers.list()).toEqual({ ok: true, data: { items: [] } });
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it('user.db가 없으면 목록·등록은 INTERNAL_ERROR다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    expect(await handlers.list()).toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+    expect(await handlers.create(VALID_INPUT)).toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+  });
+
+  it('파일 선택을 취소하면 data가 null이다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    expect(await handlers.selectFile(async () => null)).toEqual({
+      ok: true,
+      data: null,
+    });
+  });
+
+  it('파일을 고르면 filePath를 돌려준다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    expect(await handlers.selectFile(async () => ABSOLUTE_PATH)).toEqual({
+      ok: true,
+      data: { filePath: ABSOLUTE_PATH },
+    });
+  });
+
+  it('대화상자가 실패하면 INTERNAL_ERROR다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    const result = await handlers.selectFile(async () => {
+      throw new Error('boom');
+    });
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+  });
+
+  it('정상 요청은 서비스에 넘기고 만든 항목을 돌려준다', async () => {
+    const deps = manualDeps();
+    const handlers = createInstalledHandlers(null, null, deps);
+
+    const result = await handlers.create({
+      ...VALID_INPUT,
+      quantization: ' Q4_K_M ',
+      revisionSha: 'abc123',
+    });
+
+    expect(result.ok && result.data.source).toBe('hf');
+    expect(result.ok && result.data.filePath).toBe(HF_RECORD.filePath);
+    expect(deps.service.create).toHaveBeenCalledWith({
+      modelId: 'qwen3-0-6b',
+      quantization: 'Q4_K_M',
+      revisionSha: 'abc123',
+      filePath: ABSOLUTE_PATH,
+    });
+  });
+
+  it('revisionSha를 생략하면 서비스에도 생략해서 넘긴다', async () => {
+    const deps = manualDeps();
+    const handlers = createInstalledHandlers(null, null, deps);
+
+    await handlers.create(VALID_INPUT);
+
+    expect(deps.service.create).toHaveBeenCalledWith(
+      expect.not.objectContaining({ revisionSha: expect.anything() }),
+    );
+  });
+
+  it('잘못된 요청은 서비스를 부르지 않고 VALIDATION_ERROR다', async () => {
+    const deps = manualDeps();
+    const handlers = createInstalledHandlers(null, null, deps);
+
+    for (const raw of [
+      null,
+      {},
+      { ...VALID_INPUT, modelId: '' },
+      { ...VALID_INPUT, quantization: '  ' },
+      { ...VALID_INPUT, filePath: 'models/a.gguf' },
+      { ...VALID_INPUT, filePath: '../a.gguf' },
+      { ...VALID_INPUT, filePath: '/models/a.bin' },
+      { ...VALID_INPUT, filePath: '/models/a.gguf\0' },
+      { ...VALID_INPUT, sizeBytes: 1 },
+    ]) {
+      expect(await handlers.create(raw)).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    expect(deps.service.create).not.toHaveBeenCalled();
+  });
+
+  it('.gguf 확장자는 대소문자를 구분하지 않는다', async () => {
+    const handlers = createInstalledHandlers(null, null, manualDeps());
+
+    const result = await handlers.create({
+      ...VALID_INPUT,
+      filePath: '/models/A.GGUF',
+    });
+
+    expect(result.ok).toBe(true);
+  });
+
+  it('없는 모델·없는 파일은 서비스가 던진 코드로 돌려준다', async () => {
+    for (const [error, code] of [
+      [new ManualModelNotFoundError('x'), 'MODEL_NOT_FOUND'],
+      [new ManualFileNotFoundError(), 'FILE_NOT_FOUND'],
+    ] as const) {
+      const handlers = createInstalledHandlers(
+        null,
+        null,
+        manualDeps({
+          service: {
+            create: vi.fn(async () => {
+              throw error;
+            }),
+          },
+        }),
+      );
+
+      expect(await handlers.create(VALID_INPUT)).toMatchObject({
+        ok: false,
+        code,
+      });
+    }
+  });
+
+  it('예상하지 못한 오류는 INTERNAL_ERROR이고 로그에 경로를 남기지 않는다', async () => {
+    const handlers = createInstalledHandlers(
+      null,
+      null,
+      manualDeps({
+        service: {
+          create: vi.fn(async () => {
+            throw new Error(`disk failure ${ABSOLUTE_PATH}`);
+          }),
+        },
+      }),
+    );
+
+    const result = await handlers.create(VALID_INPUT);
+
+    expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+    expect(JSON.stringify(vi.mocked(log.error).mock.calls)).not.toContain(
+      ABSOLUTE_PATH,
+    );
   });
 });
