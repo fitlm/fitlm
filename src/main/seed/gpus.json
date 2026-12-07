@@ -1,0 +1,558 @@
+[
+  {
+    "id": "nvidia-rtx-5090",
+    "name": "NVIDIA GeForce RTX 5090",
+    "vendor": "nvidia",
+    "vramBytes": 34359738368,
+    "bandwidthBytesPerSec": 1792000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 5090", "RTX 5090 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-5080",
+    "name": "NVIDIA GeForce RTX 5080",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 960000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 5080", "RTX 5080 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-5070-ti",
+    "name": "NVIDIA GeForce RTX 5070 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 896000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 5070 Ti"]
+  },
+  {
+    "id": "nvidia-rtx-5070",
+    "name": "NVIDIA GeForce RTX 5070",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 672000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 5070", "RTX 5070 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-4090",
+    "name": "NVIDIA GeForce RTX 4090",
+    "vendor": "nvidia",
+    "vramBytes": 25769803776,
+    "bandwidthBytesPerSec": 1008000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4090", "RTX 4090 Founders Edition", "RTX 4090 FE"]
+  },
+  {
+    "id": "nvidia-rtx-4080-super",
+    "name": "NVIDIA GeForce RTX 4080 SUPER",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 736000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4080 SUPER", "RTX 4080 SUPER Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-4080",
+    "name": "NVIDIA GeForce RTX 4080",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 716800000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4080", "RTX 4080 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-4070-ti-super",
+    "name": "NVIDIA GeForce RTX 4070 Ti SUPER",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 672000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4070 Ti SUPER"]
+  },
+  {
+    "id": "nvidia-rtx-4070-ti",
+    "name": "NVIDIA GeForce RTX 4070 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 504000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4070 Ti"]
+  },
+  {
+    "id": "nvidia-rtx-4070-super",
+    "name": "NVIDIA GeForce RTX 4070 SUPER",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 504000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4070 SUPER", "RTX 4070 SUPER Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-4070",
+    "name": "NVIDIA GeForce RTX 4070",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 504000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4070", "RTX 4070 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-4060-ti-16gb",
+    "name": "NVIDIA GeForce RTX 4060 Ti 16GB",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 288000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4060 Ti 16GB", "RTX 4060 Ti 16G"]
+  },
+  {
+    "id": "nvidia-rtx-4060-ti-8gb",
+    "name": "NVIDIA GeForce RTX 4060 Ti 8GB",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 288000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4060 Ti 8GB", "RTX 4060 Ti 8G"]
+  },
+  {
+    "id": "nvidia-rtx-4060",
+    "name": "NVIDIA GeForce RTX 4060",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 272000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4060"]
+  },
+  {
+    "id": "nvidia-rtx-3090-ti",
+    "name": "NVIDIA GeForce RTX 3090 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 25769803776,
+    "bandwidthBytesPerSec": 1008000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3090 Ti", "RTX 3090 Ti Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3090",
+    "name": "NVIDIA GeForce RTX 3090",
+    "vendor": "nvidia",
+    "vramBytes": 25769803776,
+    "bandwidthBytesPerSec": 936000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3090", "RTX 3090 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3080-ti",
+    "name": "NVIDIA GeForce RTX 3080 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 912000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3080 Ti", "RTX 3080 Ti Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3080-12gb",
+    "name": "NVIDIA GeForce RTX 3080 12GB",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 912000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3080 12GB", "RTX 3080 12G"]
+  },
+  {
+    "id": "nvidia-rtx-3080-10gb",
+    "name": "NVIDIA GeForce RTX 3080 10GB",
+    "vendor": "nvidia",
+    "vramBytes": 10737418240,
+    "bandwidthBytesPerSec": 760000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3080 10GB", "RTX 3080 10G"]
+  },
+  {
+    "id": "nvidia-rtx-3070-ti",
+    "name": "NVIDIA GeForce RTX 3070 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 608000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3070 Ti", "RTX 3070 Ti Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3070",
+    "name": "NVIDIA GeForce RTX 3070",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 448000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3070", "RTX 3070 Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3060-ti",
+    "name": "NVIDIA GeForce RTX 3060 Ti",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 448000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3060 Ti", "RTX 3060 Ti Founders Edition"]
+  },
+  {
+    "id": "nvidia-rtx-3060-12gb",
+    "name": "NVIDIA GeForce RTX 3060 12GB",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 360000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 3060 12GB", "RTX 3060 12G"]
+  },
+  {
+    "id": "nvidia-rtx-4090-laptop",
+    "name": "NVIDIA GeForce RTX 4090 Laptop GPU",
+    "vendor": "nvidia",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 576000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4090 Laptop GPU", "NVIDIA GeForce RTX 4090 Mobile"]
+  },
+  {
+    "id": "nvidia-rtx-4080-laptop",
+    "name": "NVIDIA GeForce RTX 4080 Laptop GPU",
+    "vendor": "nvidia",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 432000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4080 Laptop GPU", "NVIDIA GeForce RTX 4080 Mobile"]
+  },
+  {
+    "id": "nvidia-rtx-4070-laptop",
+    "name": "NVIDIA GeForce RTX 4070 Laptop GPU",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 256000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4070 Laptop GPU", "NVIDIA GeForce RTX 4070 Mobile"]
+  },
+  {
+    "id": "nvidia-rtx-4060-laptop",
+    "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "vendor": "nvidia",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 256000000000,
+    "memoryType": "dedicated",
+    "aliases": ["GeForce RTX 4060 Laptop GPU", "NVIDIA GeForce RTX 4060 Mobile"]
+  },
+  {
+    "id": "amd-rx-9070-xt",
+    "name": "AMD Radeon RX 9070 XT",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 640000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 9070 XT"]
+  },
+  {
+    "id": "amd-rx-9070",
+    "name": "AMD Radeon RX 9070",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 640000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 9070"]
+  },
+  {
+    "id": "amd-rx-7900-xtx",
+    "name": "AMD Radeon RX 7900 XTX",
+    "vendor": "amd",
+    "vramBytes": 25769803776,
+    "bandwidthBytesPerSec": 960000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7900 XTX"]
+  },
+  {
+    "id": "amd-rx-7900-xt",
+    "name": "AMD Radeon RX 7900 XT",
+    "vendor": "amd",
+    "vramBytes": 21474836480,
+    "bandwidthBytesPerSec": 800000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7900 XT"]
+  },
+  {
+    "id": "amd-rx-7900-gre",
+    "name": "AMD Radeon RX 7900 GRE",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 576000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7900 GRE"]
+  },
+  {
+    "id": "amd-rx-7800-xt",
+    "name": "AMD Radeon RX 7800 XT",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 624000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7800 XT"]
+  },
+  {
+    "id": "amd-rx-7700-xt",
+    "name": "AMD Radeon RX 7700 XT",
+    "vendor": "amd",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 432000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7700 XT"]
+  },
+  {
+    "id": "amd-rx-7600-xt",
+    "name": "AMD Radeon RX 7600 XT",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 288000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 7600 XT"]
+  },
+  {
+    "id": "amd-rx-6900-xt",
+    "name": "AMD Radeon RX 6900 XT",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 512000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 6900 XT"]
+  },
+  {
+    "id": "amd-rx-6800-xt",
+    "name": "AMD Radeon RX 6800 XT",
+    "vendor": "amd",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 512000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Radeon RX 6800 XT"]
+  },
+  {
+    "id": "amd-radeon-780m",
+    "name": "AMD Radeon 780M",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
+  },
+  {
+    "id": "amd-radeon-890m",
+    "name": "AMD Radeon 890M",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
+  },
+  {
+    "id": "amd-radeon-8060s",
+    "name": "AMD Radeon 8060S",
+    "vendor": "amd",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 256000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "intel-arc-b580",
+    "name": "Intel Arc B580",
+    "vendor": "intel",
+    "vramBytes": 12884901888,
+    "bandwidthBytesPerSec": 456000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Intel(R) Arc(TM) B580 Graphics"]
+  },
+  {
+    "id": "intel-arc-a770-16gb",
+    "name": "Intel Arc A770 16GB",
+    "vendor": "intel",
+    "vramBytes": 17179869184,
+    "bandwidthBytesPerSec": 560000000000,
+    "memoryType": "dedicated",
+    "aliases": [
+      "Intel(R) Arc(TM) A770 Graphics 16GB",
+      "Intel Arc A770 Limited Edition"
+    ]
+  },
+  {
+    "id": "intel-arc-a750",
+    "name": "Intel Arc A750",
+    "vendor": "intel",
+    "vramBytes": 8589934592,
+    "bandwidthBytesPerSec": 512000000000,
+    "memoryType": "dedicated",
+    "aliases": ["Intel(R) Arc(TM) A750 Graphics"]
+  },
+  {
+    "id": "intel-arc-140v",
+    "name": "Intel Arc 140V",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 136500000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "intel-arc-130v",
+    "name": "Intel Arc 130V",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 136500000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "intel-arc-graphics-xe-lpg",
+    "name": "Intel Arc Graphics (Meteor Lake / Arrow Lake-H)",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified",
+    "aliases": ["Intel(R) Arc(TM) Graphics"]
+  },
+  {
+    "id": "intel-iris-xe",
+    "name": "Intel Iris Xe Graphics",
+    "vendor": "intel",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": null,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m1",
+    "name": "Apple M1",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 68250000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m1-pro",
+    "name": "Apple M1 Pro",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 200000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m1-max",
+    "name": "Apple M1 Max",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 400000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m1-ultra",
+    "name": "Apple M1 Ultra",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 800000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m2",
+    "name": "Apple M2",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 100000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m2-pro",
+    "name": "Apple M2 Pro",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 200000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m2-max",
+    "name": "Apple M2 Max",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 400000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m2-ultra",
+    "name": "Apple M2 Ultra",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 800000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m3",
+    "name": "Apple M3",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 100000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m3-pro",
+    "name": "Apple M3 Pro",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 150000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m3-max-30-core",
+    "name": "Apple M3 Max (30-Core GPU)",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 300000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m3-max-40-core",
+    "name": "Apple M3 Max (40-Core GPU)",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 400000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m3-ultra",
+    "name": "Apple M3 Ultra",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 819000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m4",
+    "name": "Apple M4",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 120000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m4-pro",
+    "name": "Apple M4 Pro",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 273000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m4-max-32-core",
+    "name": "Apple M4 Max (32-Core GPU)",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 410000000000,
+    "memoryType": "unified"
+  },
+  {
+    "id": "apple-m4-max-40-core",
+    "name": "Apple M4 Max (40-Core GPU)",
+    "vendor": "apple",
+    "vramBytes": null,
+    "bandwidthBytesPerSec": 546000000000,
+    "memoryType": "unified"
+  }
+]
