@@ -155,16 +155,22 @@ export function ChatPage() {
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}
             />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={
-                chat.busy || !draft.trim() || session.stage === 'compare'
-              }
-              onClick={submit}
-            >
-              보내기
-            </button>
+            {chat.generating ? (
+              <button type="button" className="btn" onClick={chat.cancel}>
+                멈추기
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={
+                  chat.busy || !draft.trim() || session.stage === 'compare'
+                }
+                onClick={submit}
+              >
+                보내기
+              </button>
+            )}
           </div>
         </section>
       ) : (

@@ -114,6 +114,13 @@ export function useChat() {
     return res.ok;
   }
 
+  // 생성 중인 답을 멈춘다. Main이 메시지를 cancelled로 끝내고 done 조각을 보낸다
+  async function cancel() {
+    if (!selected) return;
+    const res = await window.fitlm.chat.cancelSend({ sessionId: selected.id });
+    if (!res.ok) setError(errorMessage(res.code));
+  }
+
   async function requestRecommendation() {
     if (!selected) return;
     const sessionId = selected.id;
@@ -159,11 +166,13 @@ export function useChat() {
     sessions,
     selected,
     busy,
+    generating,
     error,
     select,
     createSession,
     deleteSession,
     send,
+    cancel,
     requestRecommendation,
     decide,
     startSolve,
