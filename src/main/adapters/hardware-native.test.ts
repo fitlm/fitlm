@@ -2370,3 +2370,235 @@ describe('같은 이름 변형 GPU를 VRAM으로 고른다', () => {
     expect(profile.availableBytes).toBe(12288 * MIB);
   });
 });
+
+describe('Windows WMI vramDynamic(VideoMemoryType 2 = Unknown) 처리', () => {
+  const INTEL_IGPU: SystemGpuInput = {
+    name: 'Intel(R) UHD Graphics 770',
+    vendor: 'intel',
+    vramBytes: 128 * BYTES_PER_MIB,
+    vramDynamic: true,
+  };
+
+  it.each<[string, string]>([
+    ['Intel(R) Iris(R) Xe Graphics', 'intel'],
+    ['Intel(R) Arc(TM) Graphics', 'intel'],
+    ['Intel(R) Arc(TM) 140V GPU', 'intel'],
+    ['AMD Radeon(TM) Graphics', 'amd'],
+    ['AMD Radeon(TM) 780M Graphics', 'amd'],
+  ])(
+    '내장 GPU "%s"는 vramDynamic 없이도 이름 규칙으로 통합 처리한다',
+    (name, vendor) => {
+      const profile = buildProfileFromGpus({
+        platform: 'win32',
+        ramBytes: 16 * GIB,
+        gpus: [{ name, vendor, vramBytes: 2 * GIB, vramDynamic: true }],
+      });
+
+      expect(profile.memoryType).toBe('cpu_only');
+      expect(profile.confidence).toBe('detected');
+      expect(profile.gpus[0]?.memoryType).toBe('unified');
+    },
+  );
+
+  it('WMI가 vramDynamic으로 표시한 AMD 외장 GPU를 외장으로 고르고 내장 GPU는 이름으로 통합 처리한다', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 32 * GIB,
+      gpus: [
+        INTEL_IGPU,
+        {
+          name: 'AMD Radeon RX 7900 XT',
+          vendor: 'amd',
+          vramBytes: 20 * GIB,
+          vramDynamic: true,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('dedicated');
+    expect(profile.confidence).toBe('detected');
+    expect(profile.availableBytes).toBe(20 * GIB);
+    expect(profile.bandwidthBytesPerSec).toBe(800_000_000_000);
+    expect(profile.gpus.map((gpu) => gpu.memoryType)).toEqual([
+      'unified',
+      'dedicated',
+    ]);
+    expect(profile.gpus[0]?.vramBytes).toBeNull();
+    expect(profile.gpus[1]?.id).toBe(7);
+  });
+
+  it('기준 데이터에 없는 Intel Arc 외장 GPU도 이름 규칙으로 외장으로 고른다(제조사 대소문자 무시)', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 32 * GIB,
+      gpus: [
+        { ...INTEL_IGPU, vendor: 'Intel' },
+        {
+          name: 'Intel(R) Arc(TM) A770 Graphics',
+          vendor: 'Intel',
+          vramBytes: 16 * GIB,
+          vramDynamic: true,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('dedicated');
+    expect(profile.confidence).toBe('detected');
+    expect(profile.availableBytes).toBe(16 * GIB);
+    expect(profile.bandwidthBytesPerSec).toBeNull();
+    expect(profile.gpus[0]?.memoryType).toBe('unified');
+    expect(profile.gpus[1]?.memoryType).toBe('dedicated');
+  });
+
+  it('systeminformation의 nvidia-smi 병합이 빠진 NVIDIA GPU도 이름으로 합쳐 두 번 나오지 않는다', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 64 * GIB,
+      gpus: [
+        {
+          // AdapterRAM uint32 상한에 걸린 값
+          name: 'NVIDIA GeForce RTX 4090',
+          vendor: 'nvidia',
+          vramBytes: 4 * GIB,
+          vramDynamic: true,
+        },
+      ],
+      nvidiaGpus: [
+        {
+          index: 0,
+          name: 'NVIDIA GeForce RTX 4090',
+          vramBytes: 24 * GIB,
+          pciBusId: '00000000:01:00.0',
+        },
+      ],
+    });
+
+    expect(profile.gpus).toHaveLength(1);
+    expect(profile.gpus[0]?.vramBytes).toBe(24 * GIB);
+    expect(profile.memoryType).toBe('dedicated');
+    expect(profile.availableBytes).toBe(24 * GIB);
+  });
+
+  it('VRAM을 알 수 없는 가상 GPU(호스트 GPU 이름만 보임)는 외장 후보로 남아 partial로 보정을 유도한다', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 8 * GIB,
+      gpus: [
+        {
+          // 제조사가 "Microsoft"여도 system-info가 GPU 이름으로 nvidia로 정규화해 넘긴다.
+          name: 'NVIDIA GeForce RTX 4060',
+          vendor: 'nvidia',
+          vramBytes: null,
+          vramDynamic: true,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('cpu_only');
+    expect(profile.confidence).toBe('partial');
+    expect(profile.gpus[0]?.memoryType).toBe('dedicated');
+    expect(profile.gpus[0]?.vramBytes).toBeNull();
+  });
+
+  it.each<[string, SystemGpuInput]>([
+    [
+      '원격 디스플레이',
+      {
+        name: 'Microsoft Remote Display Adapter',
+        vendor: 'Microsoft Corporation',
+        vramBytes: null,
+        vramDynamic: true,
+      },
+    ],
+    [
+      'Hyper-V',
+      {
+        name: 'Microsoft Hyper-V Video',
+        vendor: 'Microsoft Corporation',
+        vramBytes: 8 * BYTES_PER_MIB,
+        vramDynamic: true,
+      },
+    ],
+    [
+      'VMware',
+      {
+        name: 'VMware SVGA 3D',
+        vendor: 'VMware, Inc.',
+        vramBytes: 128 * BYTES_PER_MIB,
+        vramDynamic: true,
+      },
+    ],
+    [
+      '서버 관리용',
+      {
+        name: 'ASPEED Graphics Family(WDDM)',
+        vendor: 'ASPEED Technology, Inc.',
+        vramBytes: 64 * BYTES_PER_MIB,
+        vramDynamic: true,
+      },
+    ],
+    [
+      'Adreno',
+      {
+        name: 'Qualcomm(R) Adreno(TM) X1-85 GPU',
+        vendor: 'Qualcomm Technologies Inc',
+        vramBytes: 2 * GIB,
+        vramDynamic: true,
+      },
+    ],
+  ])(
+    '%s 어댑터는 WMI 값대로 외장 후보에서 빠져 작은 VRAM의 dedicated가 되지 않는다',
+    (_label, adapter) => {
+      const profile = buildProfileFromGpus({
+        platform: 'win32',
+        ramBytes: 16 * GIB,
+        gpus: [adapter],
+      });
+
+      expect(profile.memoryType).toBe('cpu_only');
+      expect(profile.confidence).toBe('detected');
+      expect(profile.gpus[0]?.memoryType).toBe('unified');
+      expect(profile.gpus[0]?.vramBytes).toBeNull();
+    },
+  );
+
+  it('내장 GPU만 있는 PC에 원격 접속해도 partial이 되지 않는다', () => {
+    const profile = buildProfileFromGpus({
+      platform: 'win32',
+      ramBytes: 16 * GIB,
+      gpus: [
+        INTEL_IGPU,
+        {
+          name: 'Microsoft Remote Display Adapter',
+          vendor: 'Microsoft Corporation',
+          vramBytes: null,
+          vramDynamic: true,
+        },
+      ],
+    });
+
+    expect(profile.memoryType).toBe('cpu_only');
+    expect(profile.confidence).toBe('detected');
+  });
+
+  it.each<NodeJS.Platform>(['darwin', 'linux'])(
+    '%s에서는 vramDynamic을 바꾸지 않는다',
+    (platform) => {
+      const profile = buildProfileFromGpus({
+        platform,
+        ramBytes: 32 * GIB,
+        gpus: [
+          {
+            name: 'AMD Radeon RX 7900 XT',
+            vendor: 'amd',
+            vramBytes: 20 * GIB,
+            vramDynamic: true,
+          },
+        ],
+      });
+
+      expect(profile.memoryType).toBe('cpu_only');
+      expect(profile.gpus[0]?.memoryType).toBe('unified');
+    },
+  );
+});
