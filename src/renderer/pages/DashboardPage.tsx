@@ -1,37 +1,46 @@
 import { Card, PageHeader, Placeholder } from '../components/Page';
+import { Gauge } from '../components/dashboard/Gauge';
+import { percent } from '../components/dashboard/spark';
+import { useDashboard } from '../hooks/use-dashboard';
+import { formatGiB } from '../format';
+import type { ResourceSample } from '../../shared/ipc';
 
 // 기능명세서 9장 화면: 요약 카드 4개, 왼쪽 자원 게이지, 오른쪽 사용량, 아래 실행 중인 모델
-const SUMMARY = [
-  '설치 모델',
-  '메모리에 올라간 모델',
-  '진행 중 세션',
-  '완료된 테스트',
-] as const;
-
 export function DashboardPage() {
+  const { samples, latest, error } = useDashboard();
+  const summary = [
+    { label: '설치 모델', value: '–' },
+    {
+      label: '메모리에 올라간 모델',
+      value: latest ? String(latest.loadedModels.length) : '–',
+    },
+    { label: '진행 중 세션', value: '–' },
+    { label: '완료된 테스트', value: '–' },
+  ];
+
   return (
     <div className="page">
       <PageHeader
         title="대시보드"
         description="로컬 모델이 내 PC 자원을 얼마나 쓰는지 한 화면에서 봅니다."
       />
-
       <div className="grid-4">
-        {SUMMARY.map((label) => (
+        {summary.map(({ label, value }) => (
           <div key={label} className="card">
             <div className="nav-desc">{label}</div>
-            <div className="card-title">–</div>
+            <div className="card-title">{value}</div>
           </div>
         ))}
       </div>
-
       <div className="dashboard-body">
         <Card title="자원 사용률">
-          <Placeholder minHeight={240}>
-            게이지: CPU · RAM · GPU · VRAM (F6-1)
-            <br />
-            최근 30분 꺾은선 그래프
-          </Placeholder>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          {!latest && !error && <p className="muted">측정하는 중…</p>}
+          {latest && <Gauges samples={samples} latest={latest} />}
         </Card>
         <Card title="추론 사용량">
           <Placeholder minHeight={240}>
@@ -39,10 +48,69 @@ export function DashboardPage() {
           </Placeholder>
         </Card>
       </div>
-
       <Card title="실행 중인 모델">
         <Placeholder>모델 · GPU/CPU 분배 · 내리기 버튼 (F6-2)</Placeholder>
       </Card>
+    </div>
+  );
+}
+
+// CPU·RAM, 그리고 GPU마다 사용률·VRAM (F6-1)
+function Gauges({
+  samples,
+  latest,
+}: {
+  samples: ResourceSample[];
+  latest: ResourceSample;
+}) {
+  const series = (pick: (s: ResourceSample) => number | null) =>
+    samples.map((s) => ({ at: s.at, pct: pick(s) }));
+  const bytes = (used: number | null, total: number | null) =>
+    used !== null && total ? `${formatGiB(used)} / ${formatGiB(total)}` : null;
+
+  return (
+    <div className="gauge-list">
+      <Gauge label="CPU" detail={null} history={series((s) => s.cpuLoadPct)} />
+      <Gauge
+        label="RAM"
+        detail={bytes(latest.ramUsedBytes, latest.ramTotalBytes)}
+        history={series((s) => percent(s.ramUsedBytes, s.ramTotalBytes))}
+      />
+      {latest.gpus.length === 0 && (
+        <p className="muted">GPU 사용률은 이 PC에서는 측정할 수 없음</p>
+      )}
+      {latest.gpus.map((gpu, i) => {
+        const name = gpu.name ?? `GPU ${i + 1}`;
+        return (
+          <div key={`${name}-${i}`} className="gauge-list">
+            <Gauge
+              label={`${name} 사용률`}
+              detail={
+                gpu.temperatureC === null ? null : `${gpu.temperatureC}°C`
+              }
+              history={series((s) => s.gpus[i]?.utilPct ?? null)}
+            />
+            <Gauge
+              label={`${name} VRAM`}
+              detail={bytes(gpu.vramUsedBytes, gpu.vramTotalBytes)}
+              history={series((s) =>
+                percent(
+                  s.gpus[i]?.vramUsedBytes ?? null,
+                  s.gpus[i]?.vramTotalBytes ?? null,
+                ),
+              )}
+            />
+          </div>
+        );
+      })}
+      <p className="nav-desc">
+        Ollama{' '}
+        {latest.ollama === null
+          ? '꺼짐'
+          : `CPU ${latest.ollama.cpuPct === null ? '–' : `${Math.round(latest.ollama.cpuPct)}%`} · 메모리 ${latest.ollama.memBytes === null ? '–' : formatGiB(latest.ollama.memBytes)}`}
+        {latest.diskFreeBytes !== null &&
+          ` · 모델 디스크 여유 ${formatGiB(latest.diskFreeBytes)}`}
+      </p>
     </div>
   );
 }
