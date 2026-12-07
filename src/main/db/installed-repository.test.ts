@@ -76,6 +76,7 @@ describe('createInstalledRepository', () => {
         sizeBytes: 4_683_073_536,
         filePath: '/models/qwen2.5-7b-instruct-q4_k_m.gguf',
         removedAt: null,
+        addedBySessionId: null,
       });
 
       const raw = db
@@ -111,6 +112,7 @@ describe('createInstalledRepository', () => {
         sizeBytes: 1_234_567,
         filePath: '/models/custom.gguf',
         removedAt: null,
+        addedBySessionId: null,
       });
     });
   });
@@ -272,6 +274,7 @@ describe('createInstalledRepository', () => {
           sizeBytes: 1_000,
           filePath: null,
           removedAt: null,
+          addedBySessionId: null,
         },
       ]);
 
@@ -305,6 +308,7 @@ describe('createInstalledRepository', () => {
           sizeBytes: 2_500,
           filePath: null,
           removedAt: null,
+          addedBySessionId: null,
         },
       ]);
     });
@@ -469,6 +473,7 @@ describe('createInstalledRepository', () => {
         sizeBytes: 4_500,
         filePath: null,
         removedAt: null,
+        addedBySessionId: null,
       });
 
       // 과거 이력 행도 보존된다.
@@ -485,6 +490,7 @@ describe('createInstalledRepository', () => {
         sizeBytes: 4_000,
         filePath: null,
         removedAt: T1,
+        addedBySessionId: null,
       });
     });
 
@@ -738,6 +744,95 @@ describe('createInstalledRepository', () => {
 
       // 존재하지 않는 id도 false를 반환한다.
       expect(repo.markRemoved(999, T2)).toBe(false);
+    });
+  });
+
+  describe('markAddedBySession', () => {
+    function insertSession(): number {
+      const result = db
+        .prepare(
+          `INSERT INTO chat_sessions (stage, chosen_ollama_tag, created_at, updated_at)
+           VALUES ('compare', NULL, ?, ?)`,
+        )
+        .run(T0, T0);
+      return Number(result.lastInsertRowid);
+    }
+
+    function seedTag(ollamaTag: string): number {
+      repo.applyOllamaSyncDiff({
+        upserts: [makeOllamaUpsert({ ollamaTag })],
+        removals: [],
+      });
+      const found = repo.listActive().find((r) => r.ollamaTag === ollamaTag);
+      if (!found) throw new Error('시드 실패');
+      return found.id;
+    }
+
+    it('대소문자와 :latest를 무시하고 태그가 같은 활성 행에 세션 id를 남긴다', () => {
+      const sessionId = insertSession();
+      const id = seedTag('Qwen3:Latest');
+
+      expect(repo.markAddedBySession('qwen3', sessionId)).toBe(true);
+
+      expect(repo.getById(id)?.addedBySessionId).toBe(sessionId);
+    });
+
+    it('맞는 행이 없거나 삭제된 행이면 false를 돌려준다', () => {
+      const sessionId = insertSession();
+      const id = seedTag('qwen3:8b');
+      repo.markRemoved(id, T1);
+
+      expect(repo.markAddedBySession('qwen3:8b', sessionId)).toBe(false);
+      expect(repo.markAddedBySession('없는:태그', sessionId)).toBe(false);
+    });
+
+    it('이미 다른 세션이 표시한 행은 덮어쓰지 않는다', () => {
+      const first = insertSession();
+      const second = insertSession();
+      const id = seedTag('qwen3:8b');
+
+      expect(repo.markAddedBySession('qwen3:8b', first)).toBe(true);
+      expect(repo.markAddedBySession('qwen3:8b', second)).toBe(false);
+
+      expect(repo.getById(id)?.addedBySessionId).toBe(first);
+    });
+
+    it('이후 스캔 동기화의 upsert가 표시를 지우지 않는다(db-schema 6.8)', () => {
+      const sessionId = insertSession();
+      const id = seedTag('qwen3:8b');
+      repo.markAddedBySession('qwen3:8b', sessionId);
+
+      // 같은 행을 갱신하는 경로(id로 UPDATE)와 ON CONFLICT 경로를 모두 지난다.
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({
+            ollamaTag: 'qwen3:8b',
+            digest: 'sha256:새것',
+            existingId: id,
+          }),
+        ],
+        removals: [],
+      });
+      repo.applyOllamaSyncDiff({
+        upserts: [
+          makeOllamaUpsert({ ollamaTag: 'qwen3:8b', digest: 'sha256:또새것' }),
+        ],
+        removals: [],
+      });
+
+      const row = repo.getById(id);
+      expect(row?.digest).toBe('sha256:또새것');
+      expect(row?.addedBySessionId).toBe(sessionId);
+    });
+
+    it('세션을 지우면 표시가 null이 되고 설치 기록은 남는다', () => {
+      const sessionId = insertSession();
+      const id = seedTag('qwen3:8b');
+      repo.markAddedBySession('qwen3:8b', sessionId);
+
+      db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(sessionId);
+
+      expect(repo.getById(id)?.addedBySessionId).toBeNull();
     });
   });
 });

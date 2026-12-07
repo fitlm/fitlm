@@ -303,7 +303,9 @@ export class ChatCompareService {
         return;
       }
       this.emit(job, 'pull');
-      const handle = this.deps.pull.startPull(tag, this.deps.onPullProgress);
+      const handle = this.deps.pull.startPull(tag, this.deps.onPullProgress, {
+        sessionId: job.sessionId,
+      });
       job.pullJobId = handle.jobId;
       // 받기 실패(OLLAMA_UNAVAILABLE 등)는 reject되어 failed로 끝난다
       const outcome = await handle.completion;

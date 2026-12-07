@@ -684,7 +684,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                                             | InstalledModel                                                                   |
 | `installed:checkUpdate`     | invoke | `{ installedId }`                                                                               | UpdateCheckResponse                                                              |
 | `installed:pull`            | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ jobId }`                                                                      |
-| `installed:pull:progress`   | event  | —                                                                                               | `{ jobId, ollamaTag, completedBytes?, totalBytes?, status }`                     |
+| `installed:pull:progress`   | event  | —                                                                                               | `{ jobId, ollamaTag, completedBytes?, totalBytes?, status, code? }`              |
 | `installed:pull:cancel`     | invoke | `{ jobId }`                                                                                     | `null`                                                                           |
 | `installed:remove`          | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ ollamaTag, freedBytes }`                                                      |
 | `compare:send`              | invoke | `{ modelTags, prompt, system?, sessionId? }`                                                    | `{ compareId }`                                                                  |
@@ -715,6 +715,12 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `modelSettings:get`         | invoke | `{ ollamaTag }`                                                                                 | ModelSettings                                                                    |
 | `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                                       | ModelSettings                                                                    |
 | `ollama:logs`               | invoke | `{ fromOffset? }`                                                                               | `{ source, path, text, nextOffset }`                                             |
+
+**받기 진행 이벤트** (`installed:pull:progress`)
+
+- `status`는 문자열이다. 끝 값은 `success`(성공, Ollama가 보낸 마지막 줄), `cancelled`(취소), `failed`(실패) 셋이고, 취소·실패는 Main이 같은 모양의 이벤트를 한 번 더 보낸다. 실패에는 `code`(9장 에러 코드)가 따라온다.
+- 그 밖의 값(`pulling manifest` 등)은 Ollama가 보낸 진행 단계 문구라 화면 판단에 쓰지 않는다.
+- 설치 모델 탭(`installed:pull`)과 챗봇 비교(F5-3)가 같은 이벤트를 쓴다.
 
 **설정 채널** (`settings:get`·`settings:set`)
 

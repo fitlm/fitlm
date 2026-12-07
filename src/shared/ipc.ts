@@ -69,10 +69,11 @@ export const IPC = {
     startCompareCancel: 'chat:startCompare:cancel',
     compareProgress: 'chat:compare:progress',
   },
-  // F4-4. 받기 채널(installed:pull 등)은 F4 담당이 추가한다. 챗봇 비교(F5-3)가 먼저 쓰는 진행률 이벤트만 둔다.
   installed: {
     scan: 'installed:scan',
+    pull: 'installed:pull',
     pullProgress: 'installed:pull:progress',
+    pullCancel: 'installed:pull:cancel',
   },
 } as const;
 
@@ -557,13 +558,23 @@ export type InstalledModel = {
   removedAt: string | null;
 };
 
-// F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다
+// F4-4. installed:pull 요청. sessionId는 챗봇 비교 단계에서 받을 때만 보낸다
+export type InstalledPullRequest = {
+  ollamaTag: string;
+  sessionId?: ChatSessionId;
+};
+
+// F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다.
+// status의 끝 값: 'success'(성공, Ollama의 마지막 줄), 'cancelled'(취소), 'failed'(실패, code 포함).
+// 그 밖의 값은 Ollama가 보낸 진행 단계 문구('pulling manifest' 등)라 화면 판단에 쓰지 않는다.
 export type InstalledPullProgress = {
   jobId: string;
   ollamaTag: string;
   completedBytes?: number;
   totalBytes?: number;
   status: string;
+  // status가 'failed'일 때만 있다(명세 9장 에러 코드)
+  code?: string;
 };
 
 // 상담(Gemini)은 완성된 답을 done 조각 하나로, 해결(Ollama)은 토큰 조각들로 보낸다.
@@ -734,7 +745,17 @@ export type FitlmApi = {
     // Ollama 설치 모델을 읽어 user.db와 맞추고 현재 설치된 항목을 돌려준다(F4-1).
     // Ollama가 꺼져 있으면 OLLAMA_UNAVAILABLE. 이미 스캔 중이면 그 결과를 함께 받는다.
     scan: () => Promise<IpcResult<{ items: InstalledModel[] }>>;
-    // 모델 받기 진행률(F4-4). 지금은 챗봇 비교(F5-3)가 받을 때 보낸다.
+    // 모델 받기를 시작하고 jobId를 바로 돌려준다(F4-4). 진행은 onPullProgress로 온다.
+    // 받기 전에 compat:estimate로 판정하는 것은 화면 몫이다. 줄 서서 하나씩 받는다.
+    // 같은 태그를 다시 부르면 진행 중인 jobId를 돌려준다.
+    // 오류: VALIDATION_ERROR(models.json·hf.co 태그가 아님), SESSION_NOT_FOUND,
+    // OLLAMA_UNAVAILABLE, DISK_SPACE_INSUFFICIENT.
+    pull: (
+      input: InstalledPullRequest,
+    ) => Promise<IpcResult<{ jobId: string }>>;
+    // 줄 서 있거나 받는 중인 받기를 멈춘다. 모르는 jobId여도 성공(null)이다.
+    cancel: (input: { jobId: string }) => Promise<IpcResult<null>>;
+    // 받기 진행률·끝 상태(F4-4). 챗봇 비교(F5-3)가 받을 때도 보낸다.
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,
     ) => () => void;

@@ -120,6 +120,8 @@ const api: FitlmApi = {
   },
   installed: {
     scan: () => ipcRenderer.invoke(IPC.installed.scan),
+    pull: (input) => ipcRenderer.invoke(IPC.installed.pull, input),
+    cancel: (input) => ipcRenderer.invoke(IPC.installed.pullCancel, input),
     onPullProgress: (callback) => {
       const listener = (
         _event: IpcRendererEvent,

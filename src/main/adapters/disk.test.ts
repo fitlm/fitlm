@@ -90,7 +90,88 @@ describe('disk 어댑터', () => {
       const resolved = await resolveOllamaModelsDir(deps);
 
       expect(resolved).toBe('/usr/share/ollama/.ollama/models');
-      expect(access).toHaveBeenCalledWith('/usr/share/ollama/.ollama/models');
+      expect(access).toHaveBeenCalledWith('/usr/share/ollama');
+    });
+
+    it('linux에서 서비스 홈만 있고 사용자 모델 폴더가 없으면 시스템 경로를 반환한다', async () => {
+      const access = vi.fn<AccessFn>(async (targetPath) => {
+        if (targetPath === '/usr/share/ollama') return;
+        throw createErrnoError('ENOENT', 'no such file or directory');
+      });
+      const deps = createDeps({
+        platform: 'linux',
+        homedir: () => '/home/alice',
+        access,
+      });
+
+      expect(await resolveOllamaModelsDir(deps)).toBe(
+        '/usr/share/ollama/.ollama/models',
+      );
+    });
+
+    it('linux에서 모델 폴더 안쪽 권한이 없어도 서비스 홈이 보이면 시스템 경로를 고른다', async () => {
+      // 모델 폴더는 EACCES여도 서비스 홈은 보인다. 예전에는 이때 사용자 홈으로 대체했다.
+      const access = vi.fn<AccessFn>(async (targetPath) => {
+        if (targetPath === '/usr/share/ollama') return;
+        throw createErrnoError('EACCES', 'permission denied');
+      });
+      const deps = createDeps({
+        platform: 'linux',
+        homedir: () => '/home/alice',
+        access,
+      });
+
+      expect(await resolveOllamaModelsDir(deps)).toBe(
+        '/usr/share/ollama/.ollama/models',
+      );
+    });
+
+    it('linux에서 두 경로가 모두 있으면 여유 공간이 적은 쪽을 고른다', async () => {
+      const statfs = vi.fn<StatfsFn>(async (targetPath) =>
+        targetPath === '/home/alice/.ollama/models'
+          ? { bavail: 10n, bsize: 1024n }
+          : { bavail: 1_000n, bsize: 1024n },
+      );
+      const deps = createDeps({
+        platform: 'linux',
+        homedir: () => '/home/alice',
+        statfs,
+      });
+
+      expect(await resolveOllamaModelsDir(deps)).toBe(
+        '/home/alice/.ollama/models',
+      );
+    });
+
+    it('linux에서 시스템 경로의 여유 공간을 잴 수 없으면 사용자 경로를 반환한다', async () => {
+      const statfs = vi.fn<StatfsFn>(async (targetPath) => {
+        if (targetPath.startsWith('/usr/share/')) {
+          throw createErrnoError('EIO', 'io error');
+        }
+        return { bavail: 10n, bsize: 1024n };
+      });
+      const deps = createDeps({
+        platform: 'linux',
+        homedir: () => '/home/alice',
+        statfs,
+      });
+
+      expect(await resolveOllamaModelsDir(deps)).toBe(
+        '/home/alice/.ollama/models',
+      );
+    });
+
+    it('win32에서도 모델 폴더만 쓰고 access를 부르지 않는다', async () => {
+      const access = vi.fn<AccessFn>(async () => {});
+      const deps = createDeps({
+        platform: 'win32',
+        homedir: () => 'C:\\Users\\alice',
+        access,
+      });
+
+      await resolveOllamaModelsDir(deps);
+
+      expect(access).not.toHaveBeenCalled();
     });
 
     it('linux 환경에서 시스템 경로에 접근할 수 없으면 홈 디렉터리 하위 경로로 폴백한다', async () => {
@@ -254,16 +335,39 @@ describe('disk 어댑터', () => {
       }
     });
 
-    it('EACCES 등 권한·기타 오류는 상위 디렉터리로 폴백하지 않고 즉시 전파한다', async () => {
-      const accessError = createErrnoError('EACCES', 'permission denied');
+    it('EACCES는 접근할 수 있는 상위 디렉터리까지 폴백해 같은 파티션을 잰다', async () => {
+      const queriedPaths: string[] = [];
+      const statfs = vi.fn<StatfsFn>(async (targetPath) => {
+        queriedPaths.push(targetPath);
+        if (targetPath === '/usr/share/ollama/.ollama') {
+          return { bavail: 100n, bsize: 1024n };
+        }
+        throw createErrnoError('EACCES', 'permission denied');
+      });
+      const deps = createDeps({ platform: 'linux', statfs });
+
+      const info = await getAvailableDiskSpace(
+        '/usr/share/ollama/.ollama/models',
+        deps,
+      );
+
+      expect(queriedPaths).toEqual([
+        '/usr/share/ollama/.ollama/models',
+        '/usr/share/ollama/.ollama',
+      ]);
+      expect(info.checkedPath).toBe('/usr/share/ollama/.ollama');
+    });
+
+    it('ENOENT·ENOTDIR·EACCES 밖의 오류는 상위 디렉터리로 폴백하지 않고 즉시 전파한다', async () => {
+      const ioError = createErrnoError('EIO', 'input/output error');
       const statfs = vi.fn<StatfsFn>(async () => {
-        throw accessError;
+        throw ioError;
       });
       const deps = createDeps({ statfs });
 
       await expect(
         getAvailableDiskSpace('/private/protected/models', deps),
-      ).rejects.toBe(accessError);
+      ).rejects.toBe(ioError);
       expect(statfs).toHaveBeenCalledTimes(1);
     });
 
