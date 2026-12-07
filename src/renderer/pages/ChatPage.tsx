@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { SessionList } from '../components/chat/SessionList';
+import { ExplainPanel } from '../components/chat/ExplainPanel';
 import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { Placeholder } from '../components/Page';
@@ -216,6 +217,12 @@ function MessageItem({
         <p className="msg-error" role="alert">
           답을 받지 못했어요 ({message.error})
         </p>
+      )}
+      {/* Gemini 추천은 이유가 카드에 이미 있다. 규칙 추천일 때만 로컬 모델에 설명을 맡긴다(F1-4) */}
+      {message.recommendation?.source === 'rule' && (
+        <ExplainPanel
+          recommendationId={message.recommendation.recommendationId}
+        />
       )}
     </div>
   );
