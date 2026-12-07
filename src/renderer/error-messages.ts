@@ -19,6 +19,12 @@ const MESSAGES: Record<string, string> = {
   LOCAL_MODEL_BUSY:
     '다른 작업이 로컬 모델을 쓰고 있어요. 끝난 뒤 다시 시도해 주세요.',
   TEST_MODEL_NOT_INSTALLED: '이 모델이 아직 설치되지 않았어요.',
+  TEST_RUN_IN_PROGRESS:
+    '다른 테스트가 이미 실행 중이에요. 끝나거나 취소한 뒤 다시 시도해 주세요.',
+  TEST_RUN_NOT_FOUND: '테스트 결과를 찾지 못했어요.',
+  RECOMMENDATION_NOT_FOUND: '추천 기록을 찾지 못했어요. 다시 추천받아 주세요.',
+  DISK_SPACE_INSUFFICIENT:
+    '디스크 공간이 부족해 모델을 받을 수 없어요. 공간을 비운 뒤 다시 시도해 주세요.',
 };
 
 const FALLBACK = '문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
