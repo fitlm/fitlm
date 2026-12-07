@@ -7,7 +7,8 @@ import type { ResourceSample } from '../../shared/ipc';
 
 // 기능명세서 9장 화면: 요약 카드 4개, 왼쪽 자원 게이지, 오른쪽 사용량, 아래 실행 중인 모델
 export function DashboardPage() {
-  const { samples, latest, error } = useDashboard();
+  const { samples, latest, error, unloading, unloadError, unload } =
+    useDashboard();
   const summary = [
     { label: '설치 모델', value: '–' },
     {
@@ -49,7 +50,61 @@ export function DashboardPage() {
         </Card>
       </div>
       <Card title="실행 중인 모델">
-        <Placeholder>모델 · GPU/CPU 분배 · 내리기 버튼 (F6-2)</Placeholder>
+        {unloadError && (
+          <p className="form-error" role="alert">
+            {unloadError}
+          </p>
+        )}
+        {!latest ? (
+          <p className="muted">측정하는 중…</p>
+        ) : latest.ollama === null ? (
+          <p className="muted">Ollama 꺼짐</p>
+        ) : latest.loadedModels.length === 0 ? (
+          <p className="muted">
+            지금 메모리에 올라간 모델이 없어요. 테스트나 해결 대화를 하면 여기에
+            나타나요.
+          </p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>모델</th>
+                <th>크기</th>
+                <th>GPU / CPU</th>
+                <th>자동으로 내려가는 시각</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {latest.loadedModels.map((m) => (
+                <tr key={m.ollamaTag}>
+                  <td>{m.ollamaTag}</td>
+                  <td>{m.sizeBytes === null ? '–' : formatGiB(m.sizeBytes)}</td>
+                  <td>
+                    {m.gpuPct === null
+                      ? '–'
+                      : `GPU ${Math.round(m.gpuPct)}% / CPU ${100 - Math.round(m.gpuPct)}%`}
+                  </td>
+                  <td>
+                    {m.expiresAt === null
+                      ? '–'
+                      : new Date(m.expiresAt).toLocaleTimeString()}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={unloading !== null}
+                      onClick={() => void unload(m.ollamaTag)}
+                    >
+                      {unloading === m.ollamaTag ? '내리는 중…' : '내리기'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </Card>
     </div>
   );

@@ -9,6 +9,8 @@ const WINDOW_MS = 30 * 60 * 1000;
 export function useDashboard() {
   const [samples, setSamples] = useState<ResourceSample[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [unloading, setUnloading] = useState<string | null>(null);
+  const [unloadError, setUnloadError] = useState<string | null>(null);
 
   useEffect(() => {
     const off = window.fitlm.dashboard.onMetrics((sample) => {
@@ -29,5 +31,20 @@ export function useDashboard() {
     };
   }, []);
 
-  return { samples, latest: samples.at(-1) ?? null, error };
+  // 메모리에서 내리기(F6-2). 목록은 다음 측정(2초 안)에 맞춰진다
+  async function unload(ollamaTag: string) {
+    setUnloading(ollamaTag);
+    const res = await window.fitlm.ollama.unload({ ollamaTag });
+    setUnloadError(res.ok ? null : errorMessage(res.code));
+    setUnloading(null);
+  }
+
+  return {
+    samples,
+    latest: samples.at(-1) ?? null,
+    error,
+    unloading,
+    unloadError,
+    unload,
+  };
 }
