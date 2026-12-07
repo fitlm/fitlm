@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Card, PageHeader, Placeholder } from '../components/Page';
+import { HardwareCard } from '../components/HardwareCard';
+import { Card, PageHeader } from '../components/Page';
 import { useAppStatus } from '../hooks/app-status';
 import { API_KEY_MAX_LENGTH, useGeminiKey } from '../hooks/use-gemini-key';
 
@@ -13,13 +14,7 @@ export function SettingsPage() {
       />
       <GeminiKeyCard />
       <OllamaCard />
-      <Card title="내 PC">
-        <Placeholder>
-          CPU · RAM · GPU/VRAM · 디스크 (F3-1) · 다시 감지 버튼
-          <br />
-          GPU 직접 선택(F3-2) · 수동 보정 저장(F3-3)
-        </Placeholder>
-      </Card>
+      <HardwareCard />
     </div>
   );
 }

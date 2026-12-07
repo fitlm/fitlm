@@ -2,6 +2,10 @@
 const MESSAGES: Record<string, string> = {
   GEMINI_KEY_INVALID:
     'Gemini가 키를 받아들이지 않았어요. 키를 다시 확인해 주세요.',
+  HARDWARE_DETECT_FAILED:
+    'PC 사양을 자동으로 확인하지 못했어요. 아래에서 GPU를 직접 골라 주세요.',
+  GPU_NOT_FOUND:
+    '고른 GPU를 찾지 못했어요. 목록을 새로 불러왔으니 다시 골라 주세요.',
   NETWORK_UNAVAILABLE:
     '인터넷에 연결하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.',
   UPSTREAM_RATE_LIMITED: '요청 한도를 넘었어요. 잠시 후 다시 시도해 주세요.',
