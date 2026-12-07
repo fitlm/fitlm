@@ -71,6 +71,9 @@ export const IPC = {
   },
   installed: {
     scan: 'installed:scan',
+    list: 'installed:list',
+    selectFile: 'installed:selectFile',
+    create: 'installed:create',
     pull: 'installed:pull',
     pullProgress: 'installed:pull:progress',
     pullCancel: 'installed:pull:cancel',
@@ -558,6 +561,15 @@ export type InstalledModel = {
   removedAt: string | null;
 };
 
+// F4-2. installed:create 요청. 파일 크기는 Main이 읽으므로 받지 않는다
+export type InstalledCreateRequest = {
+  modelId: ModelId;
+  quantization: string;
+  revisionSha?: string;
+  // 절대 경로. installed:selectFile이 돌려준 값을 그대로 쓴다
+  filePath: string;
+};
+
 // F4-4. installed:pull 요청. sessionId는 챗봇 비교 단계에서 받을 때만 보낸다
 export type InstalledPullRequest = {
   ollamaTag: string;
@@ -745,6 +757,18 @@ export type FitlmApi = {
     // Ollama 설치 모델을 읽어 user.db와 맞추고 현재 설치된 항목을 돌려준다(F4-1).
     // Ollama가 꺼져 있으면 OLLAMA_UNAVAILABLE. 이미 스캔 중이면 그 결과를 함께 받는다.
     scan: () => Promise<IpcResult<{ items: InstalledModel[] }>>;
+    // 삭제되지 않은 설치 항목만 user.db에서 읽는다. Ollama를 부르지 않는다(F4-2).
+    // 오류: INTERNAL_ERROR(user.db를 열지 못함).
+    list: () => Promise<IpcResult<{ items: InstalledModel[] }>>;
+    // 단일 .gguf 파일 선택 대화상자를 연다(F4-2). 취소하면 data가 null이다.
+    // 오류: INTERNAL_ERROR(대화상자를 열지 못함).
+    selectFile: () => Promise<IpcResult<{ filePath: string } | null>>;
+    // Ollama 밖에서 받은 GGUF 파일을 source 'hf'로 등록한다(F4-2). sizeBytes는 Main이 파일에서 읽는다.
+    // 오류: VALIDATION_ERROR(절대 경로·.gguf가 아니거나 형식 오류), MODEL_NOT_FOUND(없는 modelId),
+    // FILE_NOT_FOUND(없거나 읽을 수 없거나 일반 파일이 아님), INTERNAL_ERROR.
+    create: (
+      input: InstalledCreateRequest,
+    ) => Promise<IpcResult<InstalledModel>>;
     // 모델 받기를 시작하고 jobId를 바로 돌려준다(F4-4). 진행은 onPullProgress로 온다.
     // 받기 전에 compat:estimate로 판정하는 것은 화면 몫이다. 줄 서서 하나씩 받는다.
     // 같은 태그를 다시 부르면 진행 중인 jobId를 돌려준다.

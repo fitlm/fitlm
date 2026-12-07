@@ -1,4 +1,5 @@
 // installed:* 핸들러 본문. electron을 import하지 않아 IPC 없이 테스트한다.
+import path from 'node:path';
 import { z } from 'zod';
 import { OllamaError } from '../adapters/ollama';
 import type { InstalledModelRecord } from '../db/installed-repository';
@@ -7,6 +8,11 @@ import { DiskSpaceInsufficientError } from '../services/chat-compare';
 import { ChatSessionNotFoundError } from '../services/chat-service';
 import type { InstalledPullService } from '../services/installed-pull';
 import { PullTagNotAllowedError } from '../services/installed-pull';
+import {
+  ManualFileNotFoundError,
+  ManualModelNotFoundError,
+  type ManualInstalledService,
+} from '../services/installed-manual';
 import type { InstalledScanResult } from '../services/installed-scan';
 import type { InstalledModel, IpcResult } from '../../shared/ipc';
 import { fail, ok } from './result';
@@ -20,7 +26,30 @@ const PullCancelInputSchema = z.strictObject({
   jobId: z.string().min(1),
 });
 
+// 렌더러 값은 믿지 않는다. 절대 경로와 .gguf 확장자(대소문자 무시)만 받는다.
+// .gguf 검사는 명세 F4-2에 없는 추가 검증이다.
+const CreateInputSchema = z.strictObject({
+  modelId: z.string().trim().min(1).max(200),
+  quantization: z.string().trim().min(1).max(50),
+  revisionSha: z.string().trim().min(1).max(200).optional(),
+  filePath: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((p) => !p.includes('\0'), '경로에 널 문자를 쓸 수 없습니다')
+    .refine((p) => path.isAbsolute(p), '절대 경로여야 합니다')
+    .refine(
+      (p) => p.toLowerCase().endsWith('.gguf'),
+      '.gguf 파일이어야 합니다',
+    ),
+});
+
 const DB_UNAVAILABLE_MESSAGE = '데이터베이스를 열지 못했습니다';
+
+export type ManualInstalledDeps = {
+  list: () => InstalledModelRecord[];
+  service: ManualInstalledService;
+};
 
 export type InstalledScanner = () => Promise<InstalledScanResult>;
 
@@ -45,6 +74,7 @@ export function toInstalledModel(record: InstalledModelRecord): InstalledModel {
 export function createInstalledHandlers(
   scanner: InstalledScanner | null,
   pullService: InstalledPullService | null = null,
+  manual: ManualInstalledDeps | null = null,
 ) {
   // 앱 시작 스캔과 탭 진입 스캔이 겹치면 새로 시작하지 않고 진행 중인 결과를 함께 쓴다.
   let inFlight: Promise<InstalledScanResult> | null = null;
@@ -111,8 +141,58 @@ export function createInstalledHandlers(
     return ok(null);
   }
 
+  // user.db만 읽는다. Ollama는 부르지 않는다(명세 F4-2).
+  async function list(): Promise<IpcResult<{ items: InstalledModel[] }>> {
+    if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+    try {
+      return ok({ items: manual.list().map(toInstalledModel) });
+    } catch (e) {
+      log.error('설치 모델 목록 조회 실패', e);
+      return fail('INTERNAL_ERROR', '설치 모델 목록을 불러오지 못했습니다');
+    }
+  }
+
+  // 대화상자는 부모 창이 필요해 Electron 쪽(ipc/installed.ts)이 pick으로 넘긴다. 취소면 null.
+  async function selectFile(
+    pick: () => Promise<string | null>,
+  ): Promise<IpcResult<{ filePath: string } | null>> {
+    try {
+      const filePath = await pick();
+      return ok(filePath === null ? null : { filePath });
+    } catch (e) {
+      log.error('파일 선택 대화상자 실패', e);
+      return fail('INTERNAL_ERROR', '파일 선택 창을 열지 못했습니다');
+    }
+  }
+
+  async function create(raw: unknown): Promise<IpcResult<InstalledModel>> {
+    const input = CreateInputSchema.safeParse(raw);
+    if (!input.success) {
+      return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+    }
+    if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+    try {
+      return ok(toInstalledModel(await manual.service.create(input.data)));
+    } catch (e) {
+      if (
+        e instanceof ManualModelNotFoundError ||
+        e instanceof ManualFileNotFoundError
+      ) {
+        return fail(e.code, e.message);
+      }
+      // 메시지에 파일 경로가 섞일 수 있어 오류 객체 대신 이름만 남긴다.
+      log.error(
+        `설치 모델 수동 등록 실패: ${e instanceof Error ? e.name : 'unknown'}`,
+      );
+      return fail('INTERNAL_ERROR', '설치 모델을 등록하지 못했습니다');
+    }
+  }
+
   return {
     scan,
+    list,
+    selectFile,
+    create,
     pull,
     cancel,
 

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { checkDiskSpaceForPull } from '../adapters/disk';
+import { statRegularFile } from '../adapters/local-file';
 import { createOllamaClient } from '../adapters/ollama';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
@@ -9,6 +10,7 @@ import {
   createInstalledPull,
   createPullCompletedHook,
 } from '../services/installed-pull';
+import { createManualInstalled } from '../services/installed-manual';
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
@@ -71,6 +73,17 @@ export function registerInstalledIpc(
           onProgress: broadcastPull,
         })
       : null,
+    repository
+      ? {
+          list: repository.listActive,
+          service: createManualInstalled({
+            findModelName: (modelId) =>
+              loadModels().find((m) => m.id === modelId)?.name ?? null,
+            statFile: statRegularFile,
+            createManualHf: repository.createManualHf,
+          }),
+        }
+      : null,
   );
   if (repository) {
     pullManager.setCompletedHook(
@@ -81,6 +94,23 @@ export function registerInstalledIpc(
     );
   }
   ipcMain.handle(IPC.installed.scan, () => handlers.scan());
+  ipcMain.handle(IPC.installed.list, () => handlers.list());
+  ipcMain.handle(IPC.installed.selectFile, (event) =>
+    handlers.selectFile(async () => {
+      const options = {
+        properties: ['openFile' as const],
+        filters: [{ name: 'GGUF', extensions: ['gguf'] }],
+      };
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    }),
+  );
+  ipcMain.handle(IPC.installed.create, (_event, raw: unknown) =>
+    handlers.create(raw),
+  );
   ipcMain.handle(IPC.installed.pull, (_event, raw: unknown) =>
     handlers.pull(raw),
   );
