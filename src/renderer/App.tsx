@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Onboarding } from './components/Onboarding';
 import { AppStatusProvider, useAppStatus } from './hooks/app-status';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -87,6 +88,7 @@ function Shell() {
       </nav>
 
       <main className="main">
+        <Onboarding onFix={() => setCurrent('settings')} />
         <active.Page />
       </main>
     </div>
