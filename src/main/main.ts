@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, Notification } from 'electron';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
@@ -19,16 +19,33 @@ import { registerInstalledIpc } from './ipc/installed';
 import { createOllamaClient } from './adapters/ollama';
 import { initLogger, log } from './logger';
 import { LocalModelLock } from './services/local-model-lock';
+import {
+  createPullBackground,
+  type PullBackground,
+  type PullNotice,
+} from './services/pull-background';
 import { PullManager } from './services/pull-manager';
 import type { ResourceMonitor } from './services/resource-monitor';
 
+// 앱은 하나만 실행한다. 창을 닫고 받는 중에(명세 F4-4) 다시 켜면 user.db와
+// 받기 관리자가 둘이 되므로, 두 번째 실행은 기존 앱의 창을 띄우고 끝낸다.
+const isPrimaryInstance = !started && app.requestSingleInstanceLock();
+
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
-if (started) {
+if (!isPrimaryInstance) {
   app.quit();
 }
 
 let userDb: DatabaseSync | null = null;
 let resourceMonitor: ResourceMonitor | null = null;
+let pullBackground: PullBackground | null = null;
+// IPC 핸들러를 모두 등록한 뒤에만 창을 새로 만든다.
+let ipcReady = false;
+
+function showNotice(notice: PullNotice) {
+  if (!Notification.isSupported()) return;
+  new Notification(notice).show();
+}
 
 async function initUserDb() {
   try {
@@ -78,6 +95,8 @@ const createWindow = () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  // 설치 이벤트 처리 중이거나 두 번째 실행이면 이미 종료 중이다.
+  if (!isPrimaryInstance) return;
   initLogger({
     dir: path.join(app.getPath('userData'), 'logs'),
     echo: !app.isPackaged,
@@ -105,6 +124,17 @@ app.whenReady().then(async () => {
   });
   registerChatIpc(userDb, gemini, localModelLock, testRunner, pullManager);
   const installed = registerInstalledIpc(userDb, pullManager);
+  // 창을 닫아도 받기를 이어 가고, 끝나면 OS 알림을 띄운다(명세 F4-4).
+  pullBackground = createPullBackground({
+    platform: process.platform,
+    pulls: pullManager,
+    windowCount: () => BrowserWindow.getAllWindows().length,
+    hasFocusedWindow: () => BrowserWindow.getFocusedWindow() !== null,
+    quit: () => app.quit(),
+    notify: showNotice,
+  });
+  pullManager.setSettledListener(pullBackground.handleSettled);
+  ipcReady = true;
   createWindow();
   // 기다리지 않고 시작한다. Ollama가 꺼져 있거나 실패해도 로그만 남기고 앱은 계속 동작한다.
   installed.scanInBackground();
@@ -123,10 +153,34 @@ app.whenReady().then(async () => {
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
+// 받는 중이면 다 받을 때까지 종료를 미룬다(pull-background).
 app.on('window-all-closed', () => {
+  if (pullBackground) {
+    void pullBackground.handleAllWindowsClosed();
+    return;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+// 두 번째 실행은 기존 창을 앞으로 가져온다. 받는 중에 창을 닫았다면 새로 연다.
+app.on('second-instance', () => {
+  // IPC 등록 전이면 곧 첫 창이 뜬다.
+  if (!ipcReady) return;
+  const [window] = BrowserWindow.getAllWindows();
+  if (!window) {
+    createWindow();
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
+
+// 사용자가 직접 종료하면 받기를 취소한다(명세 F4-4).
+app.on('before-quit', () => {
+  pullBackground?.handleBeforeQuit();
 });
 
 app.on('will-quit', () => {
