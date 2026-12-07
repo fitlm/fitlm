@@ -300,22 +300,27 @@ function MessageItem({
   const runId = message.kind === 'compare' ? parseRunId(message.content) : null;
   // 문맥 길이를 넘어 오래된 해결 메시지를 빼고 보냈으면 Main이 뺀 개수를 options에 남긴다(F5-4)
   const dropped = message.options?.droppedMessages;
+  // 앱 카드(추천·비교·결정)는 provider가 null이고 추론 기록도 없다(shared/ipc.ts ChatMessage)
   const who =
     message.provider === 'ollama'
       ? `${message.model ?? '로컬 모델'} · 내 PC`
-      : 'Gemini';
+      : message.provider === 'gemini'
+        ? 'Gemini'
+        : 'FitLM';
 
   return (
     <div className={`msg msg-assistant ${selected ? 'is-selected' : ''}`}>
       <div className="msg-head">
         <span
-          className={`chip ${message.provider === 'ollama' ? 'chip-local' : 'chip-primary'}`}
+          className={`chip ${message.provider === 'gemini' ? 'chip-primary' : 'chip-local'}`}
         >
           {who}
         </span>
-        <button type="button" className="link-btn" onClick={onTrace}>
-          추론 기록
-        </button>
+        {message.provider && (
+          <button type="button" className="link-btn" onClick={onTrace}>
+            추론 기록
+          </button>
+        )}
       </div>
       {typeof dropped === 'number' && dropped > 0 && (
         <p className="nav-desc" role="note">
