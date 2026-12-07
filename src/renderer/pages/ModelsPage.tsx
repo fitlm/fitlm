@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ModelDetail } from '../../shared/ipc';
-import { Card, PageHeader, Placeholder } from '../components/Page';
+import { CompatTable } from '../components/CompatTable';
+import { Card, PageHeader } from '../components/Page';
 import { formatContext, formatGiB } from '../format';
 import { useModels } from '../hooks/use-models';
 
@@ -174,10 +175,7 @@ function ModelDetailView({ model }: { model: ModelDetail }) {
         </tbody>
       </table>
 
-      <Placeholder minHeight={56}>
-        양자화×문맥 길이 실행 가능 판정 표 (F3-4, compat:estimate 채널 준비 후)
-        · 설치 버튼 (F4-4)
-      </Placeholder>
+      <CompatTable model={model} />
     </div>
   );
 }

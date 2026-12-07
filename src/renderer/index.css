@@ -804,3 +804,8 @@ button {
   color: var(--color-text-muted);
   font-weight: 600;
 }
+
+/* 판정 표 (F3-4): 좁은 칸에서 버튼 글자가 세로로 꺾이지 않게 */
+.data-table .btn {
+  white-space: nowrap;
+}
