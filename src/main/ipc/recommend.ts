@@ -3,7 +3,7 @@ import { BrowserWindow, ipcMain } from 'electron';
 import { createGeminiClient } from '../adapters/gemini';
 import { createOllamaClient } from '../adapters/ollama';
 import { createDecisionRepository } from '../db/decision-repository';
-import { createHardwareProfileReader } from '../db/hardware-profile-repository';
+import { createHardwareProfileRepository } from '../db/hardware-profile-repository';
 import { createLeaderboardRepository } from '../db/leaderboard-repository';
 import { createRecommendationRepository } from '../db/recommendation-repository';
 import {
@@ -11,8 +11,10 @@ import {
   SETTING_KEYS,
 } from '../db/settings-repository';
 import { createTestRunRepository } from '../db/test-run-repository';
+import { loadGpus } from '../seed/gpus';
 import { loadModels } from '../seed/models';
 import type { GeminiKeyService } from '../services/gemini-key';
+import { createStoredHardwareReader } from '../services/hardware-resolve';
 import { latestScoresByModel } from '../services/leaderboard-service';
 import { findLatestModelSummaries } from '../services/model-test-results';
 import {
@@ -78,7 +80,10 @@ export function registerRecommendIpc(
     const ollama = createOllamaClient();
     const geminiClient = createGeminiClient();
     const decisions = createDecisionRepository(db);
-    const hardwareProfile = createHardwareProfileReader(db);
+    const getStoredHardware = createStoredHardwareReader({
+      getStored: createHardwareProfileRepository(db).get,
+      loadCatalog: loadGpus,
+    });
     const explainer = new RecommendationExplainer({
       getRecommendation: recommendations.getRecommendation,
       findTestEvidence: (tags) => findLatestModelSummaries(testRuns, tags),
@@ -92,7 +97,7 @@ export function registerRecommendIpc(
     const chatSessions = createChatSessionRepository(db);
     handlers = createRecommendHandlers({
       create: createRecommendationCreator(db, gemini),
-      getStoredHardware: hardwareProfile.getStoredHardware,
+      getStoredHardware,
       explainer,
       getRecommendation: recommendations.getRecommendation,
       onChunk: broadcastChunk,

@@ -1,7 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ipcMain } from 'electron';
 import { probeNativeHardware } from '../adapters/hardware-native';
-import { readSystemHardware } from '../adapters/system-info';
+import {
+  readBasicSystemHardware,
+  readSystemHardware,
+} from '../adapters/system-info';
 import { createHardwareProfileRepository } from '../db/hardware-profile-repository';
 import { loadGpus } from '../seed/gpus';
 import { createHardwareDetector } from '../services/hardware-detect';
@@ -17,12 +20,16 @@ export function registerHardwareIpc(db: DatabaseSync | null) {
           probeNative: () => probeNativeHardware(),
           // 기준 데이터(SeedGpu)가 카탈로그 항목 모양을 그대로 갖고 있어 변환 없이 넘긴다.
           loadCatalog: loadGpus,
+          readFallbackSystem: () => readBasicSystemHardware(),
           repository: createHardwareProfileRepository(db),
         })
       : null,
   );
   ipcMain.handle(IPC.hardware.detect, (_event, raw: unknown) =>
     handlers.detect(raw),
+  );
+  ipcMain.handle(IPC.hardware.saveOverride, (_event, raw: unknown) =>
+    handlers.saveOverride(raw),
   );
   return { detectInBackground: handlers.detectInBackground };
 }

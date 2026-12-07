@@ -1,5 +1,6 @@
 // systeminformation 조회를 hardware-native의 입력(SystemHardwareInput)으로 바꾸는 어댑터 (기능명세 F3-1).
 // GPU 분류·VRAM 병합·availableBytes 계산은 hardware-native가 하고, 여기서는 값의 단위와 모양만 맞춘다.
+import { cpus, totalmem } from 'node:os';
 import { cpu, graphics, mem } from 'systeminformation';
 import type { SeedGpu } from '../seed/gpus';
 import {
@@ -273,5 +274,35 @@ export async function readSystemHardware(
     ramBytes,
     cpuCores: cpuInfo.cpuCores,
     cpuModel: cpuInfo.cpuModel,
+  };
+}
+
+/** `readBasicSystemHardware`가 쓰는 node:os 일부. 테스트에서 가짜로 바꿔 끼운다. */
+export interface BasicOsPort {
+  totalmem: () => number;
+  cpus: () => readonly { model: string }[];
+}
+
+/**
+ * systeminformation 조회가 실패했을 때 쓰는 대체 조회(F3-3). node:os만 쓰므로 외부 명령이 없고 GPU는 비운다.
+ * 코어 수는 논리 코어 기준이라 정확하지 않지만 보정 행을 만들 기본값으로는 충분하다.
+ * 값을 얻지 못하면 `SystemInfoError`를 던진다.
+ */
+export function readBasicSystemHardware(
+  osPort: BasicOsPort = { totalmem, cpus },
+): SystemHardwareInput {
+  const ramBytes = Math.round(osPort.totalmem());
+  if (!Number.isSafeInteger(ramBytes) || ramBytes <= 0) {
+    throw new SystemInfoError('mem', 'RAM 용량 값이 올바르지 않습니다.');
+  }
+  const cpuList = osPort.cpus();
+  if (cpuList.length === 0) {
+    throw new SystemInfoError('cpu', 'CPU 코어 수를 확인하지 못했습니다.');
+  }
+  return {
+    gpus: [],
+    ramBytes,
+    cpuCores: cpuList.length,
+    cpuModel: cpuList[0].model.trim() || UNKNOWN_CPU_MODEL,
   };
 }

@@ -16,8 +16,10 @@ import {
   createHardwareDetector,
   HARDWARE_DETECT_TIMEOUT_MS,
   HardwareDetectError,
+  HardwareOverrideError,
   type HardwareDetectDeps,
 } from './hardware-detect';
+import { createStoredHardwareReader } from './hardware-resolve';
 
 const GIB = 1024 ** 3;
 
@@ -308,14 +310,220 @@ describe('createHardwareDetector (F3-1)', () => {
       expect(repository.get()?.override?.availableBytes).toBe(3 * GIB);
     });
 
-    it('보정이 있어도 응답은 저장된 감지 값이다(보정 반영은 F3-3)', async () => {
+    it('보정이 있으면 응답에 availableBytes가 반영되고 confidence가 manual이다', async () => {
       const { detector, repository } = setup();
       const detected = await detector.detect();
       repository.saveOverride({ gpuId: null, availableBytes: 3 * GIB });
 
       const profile = await detector.detect();
 
-      expect(profile).toEqual(detected);
+      expect(profile).toEqual({
+        ...detected,
+        availableBytes: 3 * GIB,
+        confidence: 'manual',
+      });
+    });
+  });
+
+  describe('수동 보정 (F3-3)', () => {
+    const RTX_4090 = 'nvidia-rtx-4090';
+    const APPLE_M4_PRO = 'apple-m4-pro';
+
+    it('보정 GPU의 메모리·대역폭·memoryType을 응답과 추천이 읽는 값 모두에 읽을 때 반영한다', async () => {
+      const { detector, repository } = setup();
+      const detected = await detector.detect();
+      expect(detected.memoryType).toBe('cpu_only');
+      const gpu = loadGpus().find((g) => g.id === RTX_4090);
+
+      const saved = await detector.saveOverride({ gpuId: RTX_4090 });
+
+      expect(saved).toMatchObject({
+        availableBytes: gpu?.vramBytes,
+        bandwidthBytesPerSec: gpu?.bandwidthBytesPerSec,
+        memoryType: 'dedicated',
+        confidence: 'manual',
+        ramBytes: detected.ramBytes,
+      });
+      // 저장 행은 감지 값 그대로이고(마이그레이션·재계산 없음) 읽는 쪽에서 푼다.
+      expect(repository.get()?.availableBytes).toBe(detected.availableBytes);
+      expect(repository.get()?.memoryType).toBe('cpu_only');
+      expect(await detector.detect()).toEqual(saved);
+      expect(
+        createStoredHardwareReader({
+          getStored: repository.get,
+          loadCatalog: loadGpus,
+        })(),
+      ).toMatchObject({
+        availableBytes: gpu?.vramBytes,
+        bandwidthBytesPerSec: gpu?.bandwidthBytesPerSec,
+        memoryType: 'dedicated',
+      });
+    });
+
+    it('gpuId와 availableBytes를 함께 주면 availableBytes가 우선하고 대역폭은 GPU 값이다', async () => {
+      const { detector } = setup();
+
+      const saved = await detector.saveOverride({
+        gpuId: RTX_4090,
+        availableBytes: 10 * GIB,
+      });
+
+      expect(saved.availableBytes).toBe(10 * GIB);
+      expect(saved.bandwidthBytesPerSec).toBe(1_008_000_000_000);
+      expect(saved.memoryType).toBe('dedicated');
+    });
+
+    it('통합 메모리 GPU는 availableBytes와 함께 주면 unified로 반영된다', async () => {
+      const { detector } = setup();
+
+      const saved = await detector.saveOverride({
+        gpuId: APPLE_M4_PRO,
+        availableBytes: 20 * GIB,
+      });
+
+      expect(saved).toMatchObject({
+        availableBytes: 20 * GIB,
+        bandwidthBytesPerSec: 273_000_000_000,
+        memoryType: 'unified',
+        confidence: 'manual',
+      });
+    });
+
+    it('availableBytes만 주면 대역폭과 memoryType은 감지 값이다', async () => {
+      const { detector } = setup();
+      const detected = await detector.detect();
+
+      const saved = await detector.saveOverride({ availableBytes: 3 * GIB });
+
+      expect(saved).toEqual({
+        ...detected,
+        availableBytes: 3 * GIB,
+        confidence: 'manual',
+      });
+    });
+
+    it('{}와 unified GPU의 availableBytes 누락은 VALIDATION_ERROR이고 저장하지 않는다', async () => {
+      const { detector, repository } = setup();
+      await detector.detect();
+
+      const empty = await rejection(detector.saveOverride({}));
+      const unified = await rejection(
+        detector.saveOverride({ gpuId: APPLE_M4_PRO }),
+      );
+
+      for (const error of [empty, unified]) {
+        expect(error).toBeInstanceOf(HardwareOverrideError);
+        expect(error).toMatchObject({ code: 'VALIDATION_ERROR' });
+      }
+      expect(repository.get()?.override).toBeNull();
+    });
+
+    it('없는 gpuId는 GPU_NOT_FOUND다', async () => {
+      const { detector, repository } = setup();
+      await detector.detect();
+
+      const error = await rejection(
+        detector.saveOverride({ gpuId: 'no-such-gpu' }),
+      );
+
+      expect(error).toMatchObject({ code: 'GPU_NOT_FOUND' });
+      expect(repository.get()?.override).toBeNull();
+    });
+
+    it('저장된 프로필이 없으면 기본 조회값(OS·CPU·RAM)으로 채워 보정을 저장한다', async () => {
+      const { detector, repository } = setup();
+
+      const saved = await detector.saveOverride({ gpuId: RTX_4090 });
+
+      expect(saved).toMatchObject({
+        os: 'linux',
+        cpuCores: 2,
+        cpuModel: 'Test CPU',
+        ramBytes: 8 * GIB,
+        confidence: 'manual',
+      });
+      expect(repository.get()?.override?.gpuId).toBe(RTX_4090);
+    });
+
+    it('저장된 프로필이 없고 감지도 실패하면 readFallbackSystem 값으로 채운다', async () => {
+      const readFallbackSystem = vi.fn(() =>
+        cpuOnlySystem({ ramBytes: 16 * GIB, cpuCores: 4, cpuModel: 'Basic' }),
+      );
+      const { detector, repository } = setup({
+        readSystem: async () => {
+          throw new SystemInfoError('mem', 'RAM 용량을 조회하지 못했습니다.');
+        },
+        readFallbackSystem,
+      });
+
+      const saved = await detector.saveOverride({ availableBytes: 6 * GIB });
+
+      expect(readFallbackSystem).toHaveBeenCalledTimes(1);
+      expect(saved).toMatchObject({
+        ramBytes: 16 * GIB,
+        cpuCores: 4,
+        cpuModel: 'Basic',
+        availableBytes: 6 * GIB,
+        confidence: 'manual',
+      });
+      expect(repository.get()).not.toBeNull();
+    });
+
+    it('감지가 실패하고 대체 조회도 없으면 HardwareDetectError를 던지고 저장하지 않는다', async () => {
+      const { detector, repository } = setup({
+        readSystem: async () => {
+          throw new SystemInfoError('mem', 'RAM 용량을 조회하지 못했습니다.');
+        },
+      });
+
+      const error = await rejection(
+        detector.saveOverride({ availableBytes: 6 * GIB }),
+      );
+
+      expect(error).toBeInstanceOf(HardwareDetectError);
+      expect(repository.get()).toBeNull();
+    });
+
+    it('null이면 보정을 지우고 강제로 다시 감지해 detected 프로필을 돌려준다', async () => {
+      const { detector, repository, readSystem } = setup();
+      await detector.saveOverride({ gpuId: RTX_4090 });
+      expect(readSystem).toHaveBeenCalledTimes(1);
+
+      const restored = await detector.saveOverride(null);
+
+      expect(readSystem).toHaveBeenCalledTimes(2);
+      expect(restored.confidence).toBe('detected');
+      expect(restored.memoryType).toBe('cpu_only');
+      expect(repository.get()?.override).toBeNull();
+    });
+
+    it('null 뒤 감지가 실패해도 보정은 이미 지워져 있다', async () => {
+      let fail = false;
+      const { detector, repository } = setup({
+        readSystem: async () => {
+          if (fail) {
+            throw new SystemInfoError('mem', 'RAM 용량을 조회하지 못했습니다.');
+          }
+          return cpuOnlySystem();
+        },
+      });
+      await detector.saveOverride({ availableBytes: 3 * GIB });
+      fail = true;
+
+      const error = await rejection(detector.saveOverride(null));
+
+      expect(error).toBeInstanceOf(HardwareDetectError);
+      expect(repository.get()?.override).toBeNull();
+    });
+
+    it('보정 뒤 재감지해도 보정이 응답에 남는다', async () => {
+      const { detector } = setup();
+      await detector.saveOverride({ availableBytes: 3 * GIB });
+
+      const profile = await detector.detect({ force: true });
+
+      expect(profile.availableBytes).toBe(3 * GIB);
+      expect(profile.confidence).toBe('manual');
     });
   });
 

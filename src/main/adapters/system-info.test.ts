@@ -10,6 +10,7 @@ import {
   UNKNOWN_GPU_NAME,
   formatCpuModel,
   normalizeGpuVendor,
+  readBasicSystemHardware,
   readSystemHardware,
   vramMibToBytes,
   type SystemInfoCpu,
@@ -545,5 +546,42 @@ describe('system-info 어댑터', () => {
         expect(merged[0].vramBytes).toBe(16 * GIB);
       });
     });
+  });
+});
+
+describe('readBasicSystemHardware (F3-3 대체 조회)', () => {
+  it('node:os 값으로 GPU 없는 입력을 만든다', () => {
+    const input = readBasicSystemHardware({
+      totalmem: () => 16 * GIB,
+      cpus: () => [{ model: ' Test CPU ' }, { model: ' Test CPU ' }],
+    });
+
+    expect(input).toEqual({
+      gpus: [],
+      ramBytes: 16 * GIB,
+      cpuCores: 2,
+      cpuModel: 'Test CPU',
+    });
+  });
+
+  it('CPU 모델명이 비어 있으면 표시용 이름을 쓴다', () => {
+    const input = readBasicSystemHardware({
+      totalmem: () => GIB,
+      cpus: () => [{ model: '' }],
+    });
+
+    expect(input.cpuModel).toBe(UNKNOWN_CPU_MODEL);
+  });
+
+  it('RAM이나 CPU를 읽지 못하면 SystemInfoError를 던진다', () => {
+    expect(() =>
+      readBasicSystemHardware({
+        totalmem: () => 0,
+        cpus: () => [{ model: 'x' }],
+      }),
+    ).toThrow(SystemInfoError);
+    expect(() =>
+      readBasicSystemHardware({ totalmem: () => GIB, cpus: () => [] }),
+    ).toThrow(SystemInfoError);
   });
 });

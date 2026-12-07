@@ -317,7 +317,7 @@ describe('추천 저장 (F1-3)', () => {
 });
 
 describe('createHardwareProfileReader (F1-3)', () => {
-  it('프로필이 없으면 null, 있으면 요약을 돌려주고 수동 보정이 우선한다', async () => {
+  it('프로필이 없으면 null, 있으면 감지 요약을 돌려주고 수동 보정은 반영하지 않는다', async () => {
     const db = await openUserDb(IN_MEMORY);
     const reader = createHardwareProfileReader(db);
     expect(reader.getStoredHardware()).toBeNull();
@@ -340,6 +340,7 @@ describe('createHardwareProfileReader (F1-3)', () => {
     db.prepare(
       'UPDATE hardware_profile SET override_available_bytes = 10',
     ).run();
-    expect(reader.getStoredHardware()?.availableBytes).toBe(10);
+    // 보정 반영은 services/hardware-resolve가 한다(이중 적용 방지).
+    expect(reader.getStoredHardware()?.availableBytes).toBe(12);
   });
 });
