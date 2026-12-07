@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../../hooks/use-chat';
+import type { ChatMessage } from '../../../shared/ipc';
 
 // 메시지별 추론 기록 (F5-5). 값이 없으면 '–'로 보여 준다
 const ROWS: { label: string; value: (m: ChatMessage) => string | null }[] = [

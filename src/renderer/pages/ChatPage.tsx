@@ -6,7 +6,7 @@ import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { Placeholder } from '../components/Page';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
-import type { ChatMessage } from '../hooks/use-chat';
+import type { ChatMessage } from '../../shared/ipc';
 
 // 기능명세서 8장 화면: 왼쪽 세션 목록, 위 단계 표시줄, 가운데 대화, 아래 입력창
 export function ChatPage() {
@@ -16,17 +16,23 @@ export function ChatPage() {
   const session = chat.selected;
   const traceMessage = session?.messages.find((m) => m.id === traceId) ?? null;
 
-  function submit() {
+  // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
+  async function submit() {
     if (!draft.trim() || chat.busy) return;
-    chat.send(draft);
-    setDraft('');
+    if (await chat.send(draft)) setDraft('');
   }
+
+  const errorLine = chat.error && (
+    <p className="form-error" role="alert">
+      {chat.error}
+    </p>
+  );
 
   // Enter로 보내고 Shift+Enter로 줄바꿈. 한글 조합 중 Enter는 무시한다
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      void submit();
     }
   }
 
@@ -100,6 +106,7 @@ export function ChatPage() {
             )}
           </div>
 
+          {errorLine}
           <p className="chat-notice">{STAGE_NOTICE[session.stage]}</p>
           <div className="chat-input">
             <textarea
@@ -130,6 +137,7 @@ export function ChatPage() {
       ) : (
         <section className="card chat-body chat-empty-state">
           <p>왼쪽에서 대화를 고르거나 새 대화를 시작하세요.</p>
+          {errorLine}
           <button
             type="button"
             className="btn btn-primary"
@@ -164,7 +172,7 @@ function MessageItem({
   if (message.kind === 'handoff') {
     return (
       <div className="handoff" role="separator">
-        <span>여기부터 {message.content}가 답합니다 (내 PC에서만 처리)</span>
+        <span>{message.content}</span>
         {problemSummary && (
           <details>
             <summary>Gemini가 정리한 문제 요약을 넘겼습니다</summary>
@@ -196,7 +204,8 @@ function MessageItem({
           추론 기록
         </button>
       </div>
-      <p className="msg-text">{message.content}</p>
+      {/* 카드 메시지의 content는 가리키는 id의 JSON이라 보여 주지 않는다(db-schema 6.8) */}
+      {message.kind === 'text' && <p className="msg-text">{message.content}</p>}
       {message.kind === 'recommendation' && message.recommendation && (
         <RecommendationCard
           recommendation={message.recommendation}

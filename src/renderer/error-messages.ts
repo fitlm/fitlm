@@ -10,6 +10,15 @@ const MESSAGES: Record<string, string> = {
   OLLAMA_UNAVAILABLE: 'Ollama가 꺼져 있거나 설치되어 있지 않아요.',
   VALIDATION_ERROR: '입력값을 다시 확인해 주세요.',
   MODEL_NOT_FOUND: '이 모델을 기준 데이터에서 찾지 못했어요.',
+  GEMINI_NOT_CONFIGURED:
+    '상담을 시작하려면 설정에서 Gemini API 키를 먼저 입력해 주세요.',
+  SESSION_NOT_FOUND: '대화를 찾지 못했어요. 목록을 새로 불러왔어요.',
+  CHAT_BUSY: '답을 만드는 중이에요. 끝난 뒤 다시 보내 주세요.',
+  CHAT_STAGE_INVALID:
+    '지금 단계에서는 할 수 없어요. 상담을 조금 더 이어 주세요.',
+  LOCAL_MODEL_BUSY:
+    '다른 작업이 로컬 모델을 쓰고 있어요. 끝난 뒤 다시 시도해 주세요.',
+  TEST_MODEL_NOT_INSTALLED: '이 모델이 아직 설치되지 않았어요.',
 };
 
 const FALLBACK = '문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
