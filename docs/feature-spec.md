@@ -138,21 +138,25 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ## 4. 기능 3 · PC 사양 분석
 
-앱을 처음 켜면 Main 프로세스가 사양을 직접 읽어 "모델이 쓸 수 있는 메모리(`availableBytes`)"를 정한다. 이 값이 추천(F1)과 실행 판정(F3-4)의 기준이다.
+앱을 켜면 Main 프로세스가 사양을 직접 읽어 "모델이 쓸 수 있는 메모리(`availableBytes`)"를 정한다. 이 값이 추천(F1)과 실행 판정(F3-4)의 기준이다.
 
 ### F3-1 PC 사양 자동 감지
 
-- **트리거**: 앱 최초 실행, 설정 화면의 "다시 감지" 버튼
-- **처리**: `systeminformation` 패키지로 GPU(`graphics()`), RAM(`mem()`), CPU(`cpu()`)를 조회한다. NVIDIA는 `nvidia-smi`가 있으면 VRAM을 보조로 확인한다.
+- **트리거**: 앱 시작(매번, 백그라운드), 설정 화면의 "다시 감지" 버튼
+- **처리**: `systeminformation` 패키지로 GPU(`graphics()`), RAM(`mem()`), CPU(`cpu()`)를 조회한다. NVIDIA는 `nvidia-smi`가 있으면 VRAM을 보조로 확인한다. Apple Silicon은 macOS 내장 `osascript`(JXA)로 Metal 기본 장치의 권장 작업 메모리 상한(`recommendedMaxWorkingSetSize`)을, `sysctl`로 `iogpu.wired_limit_mb`를 읽는다.
 - **memoryType 판정**
   - `unified`: Apple Silicon(arm64 macOS)
   - `dedicated`: VRAM이 확인된 외장 GPU가 있음
   - `cpu_only`: 외장 GPU가 없거나 VRAM을 확인하지 못함
-- **availableBytes 계산** (정수 바이트 내림, 비율은 가정이며 팀 확정 필요)
+- **availableBytes 계산** (정수 바이트 내림). 지금 비어 있는 메모리가 아니라 이 PC에서 쓸 수 있는 정적인 총량이다. 적재 때의 여유는 Ollama가 따로 본다.
   - `dedicated`: 가장 큰 GPU의 VRAM
-  - `unified`: 전체 RAM × 0.75
+  - `unified`: Metal 권장 상한. 못 읽으면 `iogpu.wired_limit_mb`(0이 아닐 때), 둘 다 없으면 전체 RAM × 0.75. 어느 값이든 RAM을 넘지 않는다. Metal 상한은 Ollama가 Apple Silicon에서 GPU 총량으로 쓰는 값이고, RAM 대비 비율이 기기와 macOS 버전에 따라 달라 고정 비율보다 정확하다.
   - `cpu_only`: 전체 RAM × 0.7
-- **결과 저장**: `user.db`의 `hardware_profile`에 저장하고, 다음 실행부터는 캐시를 먼저 보여 준다.
+- **결과 저장**: `user.db`의 `hardware_profile`에 저장한다. 다음 실행부터는 저장본을 먼저 쓰고, 시작 때 백그라운드로 다시 감지한다.
+  - 결과가 저장본과 같으면 그대로 둔다. 다르면 바로 저장하지 않고 60초 뒤 한 번 더 감지해, 두 결과가 같을 때만 저장한다. 일시적인 조회 실패(GPU를 못 읽음, `nvidia-smi` 실패로 VRAM 출처가 바뀜)는 두 번 똑같이 나오지 않기 때문이다. 다르면 저장본을 두고 경고 로그만 남긴다.
+  - 조회가 실패하거나 시간 안에 끝나지 않으면 저장본을 둔다. 수동 보정(F3-3)은 어느 경우에도 유지한다.
+  - "다시 감지" 버튼과 보정 해제는 한 번 감지해 바로 저장한다. 그때 기다리던 백그라운드 확인은 버린다.
+  - 감지가 끝났다는 화면 이벤트는 없다. 화면은 다시 열 때 새 값을 받는다.
 - **confidence**: `detected`(정확 조회) / `partial`(`unified`가 아니면서 외장 GPU는 감지되었으나 유효한 VRAM을 확인하지 못한 경우) / `manual`(사용자 보정)
 
 | 출력 필드 (`HardwareProfile`) | 타입                                 | 설명                                                                                        |
@@ -850,7 +854,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] 모델 테스트 방식 → 맞춤 테스트(Gemini 출제·채점)를 기본으로, 키가 없으면 기본 테스트(벤치마크 문항)로 자동 대체(F1-6)
 - [ ] 기본 테스트에 넣을 목적 2~3개와 각 목적의 출처 벤치마크·문항 10개 (예: 일반 지식 MMLU, 한국어 KMMLU, 수학 GSM8K)
 - [ ] 맞춤 테스트 출제·채점 지시문과 "7점 이상 정답" 기준 확정
-- [ ] availableBytes 계산 비율 확정 (unified 0.75, cpu_only 0.7은 가정). 대시보드(F6-1)가 실제 여유 메모리를 읽으므로, 고정 비율 대신 "지금 비어 있는 메모리"를 판정에 같이 보여 줄지도 함께 정한다
+- [x] availableBytes 계산 기준 → 판정·추천·저장은 정적인 "쓸 수 있는 총량"으로 두고 지금 여유 메모리는 판정에 넣지 않는다. Apple Silicon은 Metal 권장 상한을 읽어 쓰고(못 읽으면 `iogpu.wired_limit_mb`, 그다음 RAM × 0.75), `cpu_only`는 RAM × 0.7, `dedicated`는 가장 큰 GPU의 VRAM이다(F3-1)
 - [x] 추천 점수(`score`) 규칙 확정 → 추천 순위는 Gemini가 정한다(F1-3). 대체 규칙은 판정 → LMArena 점수 → `paramsB` 순
 - [x] Gemini 기본 모델 → `gemini-3.5-flash-lite`(5장, 2026-12-06 `gemini-3.8-flash`에서 바꿈: 응답 지연). 요금·요청 한도는 사용자 키 기준이라 앱에서 관리하지 않고, 한도 초과는 `RATE_LIMITED`로 규칙 대체
 - [ ] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드)
