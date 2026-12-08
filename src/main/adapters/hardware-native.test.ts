@@ -3,6 +3,7 @@ import {
   BYTES_PER_MIB,
   DEFAULT_MEMORY_ALLOCATION_RATIOS,
   GPU_VRAM_MATCH_TOLERANCE_RATIO,
+  METAL_RECOMMENDED_WORKING_SET_SCRIPT,
   NATIVE_COMMAND_TIMEOUT_MS,
   WINDOWS_NVIDIA_SMI_CANDIDATES,
   buildHardwareProfile,
@@ -16,6 +17,7 @@ import {
   normalizePciBusId,
   parseNvidiaSmiCsv,
   probeNativeHardware,
+  queryAppleSiliconMetalRecommendedBytes,
   queryAppleSiliconWiredLimitBytes,
   queryLinuxAmdSysfs,
   queryNvidiaSmi,
@@ -163,6 +165,7 @@ function buildProfileFromGpus(options: {
       nvidiaGpus: options.nvidiaGpus ?? [],
       linuxAmdGpus: options.linuxAmdGpus ?? [],
       wiredLimitBytes: null,
+      metalRecommendedBytes: null,
     },
   });
 }
@@ -561,11 +564,80 @@ describe('macOS Apple Silicon wired limit 조회', () => {
   });
 });
 
+describe('macOS Apple Silicon Metal 권장 상한 조회', () => {
+  const APPLE_SILICON = { platform: 'darwin', arch: 'arm64' } as const;
+
+  function execReturning(stdout: string) {
+    return vi.fn<ExecFileFn>(async () => ({ stdout, stderr: '' }));
+  }
+
+  it('osascript JXA로 기본 Metal 장치의 값을 읽고 숫자뿐인 출력을 바이트로 받는다', async () => {
+    const execFile = execReturning(`${12 * GIB}\n`);
+
+    await expect(
+      queryAppleSiliconMetalRecommendedBytes({ ...APPLE_SILICON, execFile }),
+    ).resolves.toBe(12 * GIB);
+    expect(execFile).toHaveBeenCalledExactlyOnceWith(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', METAL_RECOMMENDED_WORKING_SET_SCRIPT],
+      { timeout: NATIVE_COMMAND_TIMEOUT_MS },
+    );
+    expect(METAL_RECOMMENDED_WORKING_SET_SCRIPT).toContain(
+      'MTLCreateSystemDefaultDevice().recommendedMaxWorkingSetSize',
+    );
+  });
+
+  it.each([
+    ['빈 출력', ''],
+    ['장치가 없을 때의 undefined', 'undefined\n'],
+    ['0', '0\n'],
+    ['음수', '-1024\n'],
+    ['소수', '12884901888.5\n'],
+    ['지수 표기', '1.2e10\n'],
+    ['안전 정수를 넘는 값', '9007199254740993\n'],
+  ])('%s는 null이다', async (_label, stdout) => {
+    await expect(
+      queryAppleSiliconMetalRecommendedBytes({
+        ...APPLE_SILICON,
+        execFile: execReturning(stdout),
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('명령이 실패하면 null이다', async () => {
+    const execFile = vi.fn<ExecFileFn>(async () => {
+      throw new Error('osascript failed');
+    });
+
+    await expect(
+      queryAppleSiliconMetalRecommendedBytes({ ...APPLE_SILICON, execFile }),
+    ).resolves.toBeNull();
+  });
+
+  it('Apple Silicon이 아니면 명령을 띄우지 않는다', async () => {
+    const execFile = execReturning(`${12 * GIB}\n`);
+
+    for (const target of [
+      { platform: 'darwin', arch: 'x64' },
+      { platform: 'linux', arch: 'arm64' },
+      { platform: 'win32', arch: 'x64' },
+    ] as const) {
+      await expect(
+        queryAppleSiliconMetalRecommendedBytes({ ...target, execFile }),
+      ).resolves.toBeNull();
+    }
+    expect(execFile).not.toHaveBeenCalled();
+  });
+});
+
 describe('probeNativeHardware 병렬 보조 조회', () => {
-  it('세 가지 네이티브 조회 결과를 한 번에 모아 반환한다', async () => {
+  it('네 가지 네이티브 조회 결과를 한 번에 모아 반환한다', async () => {
     const execFile = vi.fn<ExecFileFn>(async (file) => {
       if (file === 'sysctl') {
         return { stdout: '32768\n', stderr: '' };
+      }
+      if (file === '/usr/bin/osascript') {
+        return { stdout: `${24 * GIB}\n`, stderr: '' };
       }
       return { stdout: '', stderr: '' };
     });
@@ -581,6 +653,7 @@ describe('probeNativeHardware 병렬 보조 조회', () => {
       nvidiaGpus: [],
       linuxAmdGpus: [],
       wiredLimitBytes: 32768 * BYTES_PER_MIB,
+      metalRecommendedBytes: 24 * GIB,
     });
   });
 });
@@ -1270,6 +1343,60 @@ describe('calculateAvailableMemoryBytes 가용 메모리 계산', () => {
     ).toBe(48 * GIB);
   });
 
+  it('unified는 Metal 권장 상한 → wired limit → RAM 비율 순서로 정하고 RAM을 넘지 않는다(명세 F3-1)', () => {
+    // Metal 값이 있으면 wired limit보다 먼저 쓴다. useWiredLimit 옵션과 관계없다.
+    expect(
+      calculateAvailableMemoryBytes('unified', {
+        ramBytes: 64 * GIB,
+        metalRecommendedBytes: 46 * GIB,
+        wiredLimitBytes: 52 * GIB,
+        useWiredLimit: true,
+      }),
+    ).toBe(46 * GIB);
+    expect(
+      calculateAvailableMemoryBytes('unified', {
+        ramBytes: 64 * GIB,
+        metalRecommendedBytes: 46 * GIB,
+      }),
+    ).toBe(46 * GIB);
+
+    // RAM보다 큰 Metal 값은 RAM으로 자른다.
+    expect(
+      calculateAvailableMemoryBytes('unified', {
+        ramBytes: 16 * GIB,
+        metalRecommendedBytes: 20 * GIB,
+      }),
+    ).toBe(16 * GIB);
+
+    // Metal 값이 없으면 wired limit, 둘 다 없으면 3/4다.
+    expect(
+      calculateAvailableMemoryBytes('unified', {
+        ramBytes: 64 * GIB,
+        metalRecommendedBytes: null,
+        wiredLimitBytes: 52 * GIB,
+        useWiredLimit: true,
+      }),
+    ).toBe(52 * GIB);
+    expect(
+      calculateAvailableMemoryBytes('unified', {
+        ramBytes: 64 * GIB,
+        metalRecommendedBytes: null,
+        wiredLimitBytes: null,
+        useWiredLimit: true,
+      }),
+    ).toBe(48 * GIB);
+
+    // 0·음수·비안전 정수인 Metal 값은 없는 것으로 보고 다음 단계로 간다.
+    for (const invalid of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+      expect(
+        calculateAvailableMemoryBytes('unified', {
+          ramBytes: 64 * GIB,
+          metalRecommendedBytes: invalid,
+        }),
+      ).toBe(48 * GIB);
+    }
+  });
+
   it('분자가 분모보다 크거나 필수 값 누락·비양수·비안전 정수는 RangeError를 던진다', () => {
     expect(() =>
       calculateAvailableMemoryBytes('dedicated', {
@@ -1342,6 +1469,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         ],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1386,6 +1514,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
     expect(mixedVramProfile.availableBytes).toBe(24 * GIB);
@@ -1424,6 +1553,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
     expect(tiedVramProfile.availableBytes).toBe(24 * GIB);
@@ -1452,6 +1582,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1484,6 +1615,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1515,6 +1647,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1538,6 +1671,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1919,6 +2053,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
           },
         ],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -1952,6 +2087,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: 40 * GIB,
+        metalRecommendedBytes: null,
       },
     };
 
@@ -1976,6 +2112,16 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
     });
     expect(wiredProfile.availableBytes).toBe(40 * GIB);
 
+    const metalProfile = buildHardwareProfile({
+      ...baseInput,
+      nativeProbe: {
+        ...baseInput.nativeProbe,
+        metalRecommendedBytes: 38 * GIB,
+      },
+      useWiredLimit: true,
+    });
+    expect(metalProfile.availableBytes).toBe(38 * GIB);
+
     const unmatchedApple = buildHardwareProfile({
       platform: darwinPlatform,
       arch: 'arm64',
@@ -1997,6 +2143,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
     expect(unmatchedApple.memoryType).toBe('unified');
@@ -2025,6 +2172,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
     expect(emptyApple.memoryType).toBe('unified');
@@ -2066,6 +2214,7 @@ describe('buildHardwareProfile OS별 프로필 판정', () => {
         nvidiaGpus: [],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -2150,7 +2299,23 @@ describe('외부 명령 타임아웃 (감지 전체가 멈추지 않게 5초에 
     expect(result.value).toBeNull();
   });
 
-  it('보조 조회 3종이 병렬이라 한 명령이 멈춰도 전체가 5초 안에 끝난다', async () => {
+  it('osascript가 멈추면 Metal 권장 상한은 5초 뒤 null이다', async () => {
+    vi.useFakeTimers();
+    const promise = queryAppleSiliconMetalRecommendedBytes({
+      platform: 'darwin',
+      arch: 'arm64',
+      execFile: hangingExecFile,
+    });
+
+    const before = await settlesAfter(promise, NATIVE_COMMAND_TIMEOUT_MS - 1);
+    expect(before.settled).toBe(false);
+
+    const after = await settlesAfter(promise, 1);
+    expect(after.settled).toBe(true);
+    expect(after.value).toBeNull();
+  });
+
+  it('보조 조회 4종이 병렬이라 한 명령이 멈춰도 전체가 5초 안에 끝난다', async () => {
     vi.useFakeTimers();
     const promise = probeNativeHardware({
       platform: 'linux',
@@ -2165,6 +2330,7 @@ describe('외부 명령 타임아웃 (감지 전체가 멈추지 않게 5초에 
       nvidiaGpus: [],
       linuxAmdGpus: [],
       wiredLimitBytes: null,
+      metalRecommendedBytes: null,
     });
   });
 
@@ -2232,6 +2398,7 @@ describe('nvidia-smi로만 잡힌 GPU의 vendor', () => {
         ],
         linuxAmdGpus: [],
         wiredLimitBytes: null,
+        metalRecommendedBytes: null,
       },
     });
 
@@ -2362,7 +2529,12 @@ describe('같은 이름 변형 GPU를 VRAM으로 고른다', () => {
           },
         ],
       },
-      nativeProbe: { nvidiaGpus: [], linuxAmdGpus: [], wiredLimitBytes: null },
+      nativeProbe: {
+        nvidiaGpus: [],
+        linuxAmdGpus: [],
+        wiredLimitBytes: null,
+        metalRecommendedBytes: null,
+      },
     });
 
     expect(profile.gpus[0]?.id).toBe('nvidia-rtx-3080-12gb');

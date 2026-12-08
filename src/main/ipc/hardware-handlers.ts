@@ -31,13 +31,14 @@ export const HardwareOverrideInputSchema = z
 
 // user.db를 열지 못했으면 detector가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 export function createHardwareHandlers(detector: HardwareDetector | null) {
+  // 저장본이 없으면 감지해 저장하고, 있으면 다시 감지해 두 번 같은 결과가 나올 때만 바꾼다(명세 F3-1).
+  // 실패는 서비스가 로그로 남기고 던지지 않는다. 그래도 던지면 처리되지 않은 거부가 되지 않게 여기서 남긴다.
   async function runInBackground(): Promise<void> {
     if (detector === null) {
       return;
     }
     try {
-      // 저장본이 있으면 그대로 두고, 첫 실행처럼 없을 때만 감지해 저장한다.
-      await detector.detect({ force: false });
+      await detector.refreshInBackground();
     } catch (e) {
       log.error('시작 때 사양 감지 실패', e);
     }
