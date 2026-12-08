@@ -94,47 +94,47 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 - `발표 전`: 시연 흐름에 꼭 필요하다. 화면(챗봇·추천 카드·진행률·A/B 비교 표)도 여기에 포함된다.
 - `여유 시`: 시연 흐름과 독립이라 다른 작업을 막지 않는다. 발표 전 작업이 끝나면 대시보드 게이지(F6-1·F6-2) → 모델 삭제(F4-5) → 리더보드 탭(F2-2·F2-3) 순으로 붙인다.
-- `발표 후`: 다른 기능이 의존하지 않아 빼도 흐름이 끊기지 않는다. 마이그레이션 `0004-extras`도 발표 후에 추가한다.
+- `발표 후`: 다른 기능이 의존하지 않아 빼도 흐름이 끊기지 않는다. 2차 추가분 스키마([`docs/db-schema.md`](db-schema.md) 6.9)도 발표 후에 기능마다 자기 마이그레이션으로 추가한다.
 - 기능 안에서도 일부는 발표 후로 미룬다: F1-6은 기본 테스트(문항 10개, 목적 1~2개)를 먼저 하고 맞춤 테스트는 그다음, 항목별 채점(`criteria`)과 F1-7 레이더 차트는 발표 후. 키가 없을 때의 추천 마법사 화면(5장)도 발표 후(규칙 대체 백엔드는 이미 있다). F1-3의 "후보 넓히기"(Hugging Face에서 후보 추가)도 발표 후이고, 발표는 `models.json` 후보로 한다.
 - F1-11·F4-6·F5-6·F6-3·F6-4는 우선순위가 필수지만 발표 후로 표시했다. 팀 합의가 필요하다.
 
-| ID    | 세부 기능                                                   | 우선순위 | 발표(12/8) | IPC 채널                                                                           | 웹 버전 대응                             |
-| ----- | ----------------------------------------------------------- | -------- | ---------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
-| F3-1  | PC 사양 자동 감지                                           | 필수     | 발표 전    | `hardware:detect`                                                                  | `POST /hardware/resolve` (대체)          |
-| F3-2  | GPU 직접 선택 (감지 실패·보정용)                            | 필수     | 발표 전    | `gpus:list`                                                                        | `GET /gpus`                              |
-| F3-3  | 하드웨어 수동 보정 저장                                     | 필수     | 발표 전    | `hardware:saveOverride`                                                            | 신규                                     |
-| F3-4  | 양자화·문맥 길이별 실행 가능 판정                           | 필수     | 발표 전    | `compat:estimate`                                                                  | `POST /compatibility`                    |
-| F1-1  | 모델 목록 조회·필터                                         | 필수     | 발표 전    | `models:list`                                                                      | `GET /models`                            |
-| F1-2  | 모델 상세·양자화 목록                                       | 필수     | 발표 전    | `models:get`                                                                       | `GET /models/{id}`                       |
-| F1-3  | Gemini 후보 추천 (규칙 기반 대체)                           | 필수     | 발표 전    | `recommend:create`                                                                 | `POST /recommendations`                  |
-| F1-4  | 추천 이유 (Gemini 요약·Ollama 대체)                         | 필수     | 발표 전    | `recommend:explain`, `settings:get`, `settings:set`                                | `POST /recommendations/{id}/explanation` |
-| F1-5  | Ollama 연결 상태 확인                                       | 필수     | 발표 전    | `ollama:status`, `ollama:openDownload`                                             | 신규                                     |
-| F1-6  | 모델 테스트 실행 (맞춤·기본 자동 선택)                      | 필수     | 발표 전    | `test:run`                                                                         | 신규                                     |
-| F1-7  | 테스트 결과 조회·모델 간 비교                               | 필수     | 발표 전    | `test:getResult`, `test:listRuns`                                                  | 신규                                     |
-| F1-8  | 테스트 결과로 최종 모델 결정 (Gemini)                       | 필수     | 발표 전    | `recommend:decide`                                                                 | 신규                                     |
-| F1-9  | Gemini API 키 설정                                          | 필수     | 발표 전    | `gemini:status`, `gemini:setKey`, `gemini:clearKey`                                | 신규                                     |
-| F1-10 | 비교 플레이그라운드 (같은 질문을 두 모델에)                 | 선택     | 발표 후    | `compare:send`, `compare:send:cancel`                                              | 신규                                     |
-| F1-11 | 모델 카드 (README·구성 정보)                                | 필수     | 발표 후    | `models:getCard`                                                                   | 신규                                     |
-| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | 발표 후    | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`            | 신규                                     |
-| F2-1  | 리더보드 스냅샷 수집                                        | 필수     | 발표 전    | `leaderboard:fetch`                                                                | 신규 (웹은 서버 배치)                    |
-| F2-2  | 스냅샷 목록                                                 | 필수     | 여유 시    | `leaderboard:listSnapshots`                                                        | `GET /leaderboards/snapshots`            |
-| F2-3  | 두 스냅샷 비교                                              | 필수     | 여유 시    | `leaderboard:diff`                                                                 | `GET /leaderboards/diff`                 |
-| F4-1  | 설치 모델 자동 감지                                         | 선택     | 발표 전    | `installed:scan`                                                                   | 신규 (웹은 수동 등록)                    |
-| F4-2  | 설치 기록 목록·수동 등록                                    | 선택     | 발표 후    | `installed:list`, `installed:selectFile`, `installed:create`                       | `GET`·`POST /installed-models`           |
-| F4-3  | 새 버전 확인                                                | 선택     | 발표 후    | `installed:checkUpdate`                                                            | `GET /installed-models/{id}/updates`     |
-| F4-4  | 모델 설치 (`ollama pull`, 진행률)                           | **필수** | 발표 전    | `installed:pull`                                                                   | 신규                                     |
-| F4-5  | 모델 삭제 (비교 후 남은 후보 정리)                          | 필수     | 여유 시    | `installed:remove`                                                                 | 신규                                     |
-| F4-6  | 모델 실행 설정 (문맥 길이·GPU 레이어 등)                    | 필수     | 발표 후    | `modelSettings:get`, `modelSettings:set`                                           | 신규                                     |
-| F5-1  | 대화 세션 만들기·목록·삭제                                  | 필수     | 발표 전    | `chat:createSession`, `chat:listSessions`, `chat:getSession`, `chat:deleteSession` | 신규                                     |
-| F5-2  | Gemini 상담 대화                                            | 필수     | 발표 전    | `chat:send`                                                                        | 신규                                     |
-| F5-3  | 상담 내용으로 추천 받기·비교                                | 필수     | 발표 전    | `chat:recommend`, `chat:startCompare`                                              | 신규                                     |
-| F5-4  | 고른 로컬 모델로 이어서 해결 대화                           | 필수     | 발표 전    | `chat:startSolve`, `chat:send`                                                     | 신규                                     |
-| F5-5  | 메시지별 추론 기록 (토큰·지연 시간)                         | 필수     | 발표 전    | `chat:getSession`                                                                  | 신규                                     |
-| F5-6  | 답 잘림 안내 (길이 제한으로 끊긴 답)                        | 필수     | 발표 후    | `chat:send` (화면 안내)                                                            | 신규                                     |
-| F6-1  | 실시간 자원 모니터링 (CPU·RAM·GPU)                          | 필수     | 여유 시    | `dashboard:start`, `dashboard:stop`                                                | 신규                                     |
-| F6-2  | 실행 중인 모델과 GPU/CPU 분배                               | 필수     | 여유 시    | `dashboard:start`(같은 이벤트), `ollama:unload`                                    | 신규                                     |
-| F6-3  | 추론 사용량 통계                                            | 필수     | 발표 후    | `dashboard:usage`                                                                  | 신규                                     |
-| F6-4  | Ollama 로그 보기                                            | 필수     | 발표 후    | `ollama:logs`                                                                      | 신규                                     |
+| ID    | 세부 기능                                                   | 우선순위 | 발표(12/8) | IPC 채널                                                                             | 웹 버전 대응                             |
+| ----- | ----------------------------------------------------------- | -------- | ---------- | ------------------------------------------------------------------------------------ | ---------------------------------------- |
+| F3-1  | PC 사양 자동 감지                                           | 필수     | 발표 전    | `hardware:detect`                                                                    | `POST /hardware/resolve` (대체)          |
+| F3-2  | GPU 직접 선택 (감지 실패·보정용)                            | 필수     | 발표 전    | `gpus:list`                                                                          | `GET /gpus`                              |
+| F3-3  | 하드웨어 수동 보정 저장                                     | 필수     | 발표 전    | `hardware:saveOverride`                                                              | 신규                                     |
+| F3-4  | 양자화·문맥 길이별 실행 가능 판정                           | 필수     | 발표 전    | `compat:estimate`                                                                    | `POST /compatibility`                    |
+| F1-1  | 모델 목록 조회·필터                                         | 필수     | 발표 전    | `models:list`                                                                        | `GET /models`                            |
+| F1-2  | 모델 상세·양자화 목록                                       | 필수     | 발표 전    | `models:get`                                                                         | `GET /models/{id}`                       |
+| F1-3  | Gemini 후보 추천 (규칙 기반 대체)                           | 필수     | 발표 전    | `recommend:create`                                                                   | `POST /recommendations`                  |
+| F1-4  | 추천 이유 (Gemini 요약·Ollama 대체)                         | 필수     | 발표 전    | `recommend:explain`, `settings:get`, `settings:set`                                  | `POST /recommendations/{id}/explanation` |
+| F1-5  | Ollama 연결 상태 확인                                       | 필수     | 발표 전    | `ollama:status`, `ollama:openDownload`                                               | 신규                                     |
+| F1-6  | 모델 테스트 실행 (맞춤·기본 자동 선택)                      | 필수     | 발표 전    | `test:run`                                                                           | 신규                                     |
+| F1-7  | 테스트 결과 조회·모델 간 비교                               | 필수     | 발표 전    | `test:getResult`, `test:listRuns`                                                    | 신규                                     |
+| F1-8  | 테스트 결과로 최종 모델 결정 (Gemini)                       | 필수     | 발표 전    | `recommend:decide`                                                                   | 신규                                     |
+| F1-9  | Gemini API 키 설정                                          | 필수     | 발표 전    | `gemini:status`, `gemini:setKey`, `gemini:clearKey`                                  | 신규                                     |
+| F1-10 | 비교 플레이그라운드 (같은 질문을 두 모델에)                 | 선택     | 발표 후    | `compare:send`, `compare:send:cancel`                                                | 신규                                     |
+| F1-11 | 모델 카드 (README·구성 정보)                                | 필수     | 발표 후    | `models:getCard`                                                                     | 신규                                     |
+| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | 발표 후    | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`              | 신규                                     |
+| F2-1  | 리더보드 스냅샷 수집                                        | 필수     | 발표 전    | `leaderboard:fetch`                                                                  | 신규 (웹은 서버 배치)                    |
+| F2-2  | 스냅샷 목록                                                 | 필수     | 여유 시    | `leaderboard:listSnapshots`                                                          | `GET /leaderboards/snapshots`            |
+| F2-3  | 두 스냅샷 비교                                              | 필수     | 여유 시    | `leaderboard:diff`                                                                   | `GET /leaderboards/diff`                 |
+| F4-1  | 설치 모델 자동 감지                                         | 선택     | 발표 전    | `installed:scan`                                                                     | 신규 (웹은 수동 등록)                    |
+| F4-2  | 설치 기록 목록·수동 등록                                    | 선택     | 발표 후    | `installed:list`, `installed:selectFile`, `installed:create`, `installed:unregister` | `GET`·`POST /installed-models`           |
+| F4-3  | 새 버전 확인                                                | 선택     | 발표 후    | `installed:checkUpdate`                                                              | `GET /installed-models/{id}/updates`     |
+| F4-4  | 모델 설치 (`ollama pull`, 진행률)                           | **필수** | 발표 전    | `installed:pull`                                                                     | 신규                                     |
+| F4-5  | 모델 삭제 (비교 후 남은 후보 정리)                          | 필수     | 여유 시    | `installed:remove`                                                                   | 신규                                     |
+| F4-6  | 모델 실행 설정 (문맥 길이·GPU 레이어 등)                    | 필수     | 발표 후    | `modelSettings:get`, `modelSettings:set`                                             | 신규                                     |
+| F5-1  | 대화 세션 만들기·목록·삭제                                  | 필수     | 발표 전    | `chat:createSession`, `chat:listSessions`, `chat:getSession`, `chat:deleteSession`   | 신규                                     |
+| F5-2  | Gemini 상담 대화                                            | 필수     | 발표 전    | `chat:send`                                                                          | 신규                                     |
+| F5-3  | 상담 내용으로 추천 받기·비교                                | 필수     | 발표 전    | `chat:recommend`, `chat:startCompare`                                                | 신규                                     |
+| F5-4  | 고른 로컬 모델로 이어서 해결 대화                           | 필수     | 발표 전    | `chat:startSolve`, `chat:send`                                                       | 신규                                     |
+| F5-5  | 메시지별 추론 기록 (토큰·지연 시간)                         | 필수     | 발표 전    | `chat:getSession`                                                                    | 신규                                     |
+| F5-6  | 답 잘림 안내 (길이 제한으로 끊긴 답)                        | 필수     | 발표 후    | `chat:send` (화면 안내)                                                              | 신규                                     |
+| F6-1  | 실시간 자원 모니터링 (CPU·RAM·GPU)                          | 필수     | 여유 시    | `dashboard:start`, `dashboard:stop`                                                  | 신규                                     |
+| F6-2  | 실행 중인 모델과 GPU/CPU 분배                               | 필수     | 여유 시    | `dashboard:start`(같은 이벤트), `ollama:unload`                                      | 신규                                     |
+| F6-3  | 추론 사용량 통계                                            | 필수     | 발표 후    | `dashboard:usage`                                                                    | 신규                                     |
+| F6-4  | Ollama 로그 보기                                            | 필수     | 발표 후    | `ollama:logs`                                                                        | 신규                                     |
 
 ## 4. 기능 3 · PC 사양 분석
 
@@ -448,9 +448,13 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 ### F4-2 설치 기록 목록·수동 등록
 
-- `installed:list`는 현재 설치된 항목(`removedAt`이 null인 항목)만 반환한다.
-- 목록 항목(`InstalledModel`): `id`, `modelId`(번들 DB 미매칭 시 null), `model`, `ollamaTag`(`source: 'ollama'`일 때 값, `'hf'`는 null), `quantization`, `revisionSha`(null 가능), `installedAt`, `source`, `sizeBytes`, `filePath`(`source: 'hf'`일 때 값, `'ollama'`는 null), `removedAt`(설치 중이면 null)
+- `installed:list`는 현재 설치된 항목(`removedAt`이 null인 항목)만 `user.db`에서 읽어 반환한다. Ollama는 부르지 않는다.
+- 목록 항목(`InstalledModel`): `id`, `modelId`(번들 DB 미매칭 시 null), `model`, `ollamaTag`(`source: 'ollama'`일 때 값, `'hf'`는 null), `quantization`, `revisionSha`(null 가능), `installedAt`, `source`, `sizeBytes`, `filePath`(`source: 'hf'`일 때 값, `'ollama'`는 null), `removedAt`(설치 중이면 null), `fileFound`(저장하지 않고 응답할 때 계산한다. `hf`는 `filePath`가 지금 일반 파일인지, `'ollama'`는 null)
 - 수동 등록은 Ollama 밖에서 받은 GGUF 파일(`source: 'hf'`)용이다. `installed:selectFile`로 단일 `.gguf` 파일 선택 대화상자(`dialog.showOpenDialog`)를 열어 경로를 고르고, `installed:create`가 Main에서 파일 크기를 읽어 `sizeBytes`를 채운 뒤 `modelId`(필수, 없으면 `MODEL_NOT_FOUND`), `quantization`, `revisionSha`(선택)와 함께 저장한다. 파일이 없거나 읽을 수 없으면 `FILE_NOT_FOUND`다.
+- 저장하는 `filePath`는 링크와 `..`을 푼 실제 경로다. 같은 파일(실제 경로가 같음)의 활성 hf 행이 이미 있으면 새 행을 만들지 않고 그 행의 `modelId`·`model`·`quantization`·`revisionSha`·`sizeBytes`를 입력으로 덮는다. `id`·`installedAt`은 그대로이고, `revisionSha`를 생략하면 null이 된다. 대소문자는 접지 않는다(대소문자를 구분하는 볼륨에서 다른 두 파일을 한 행으로 합치지 않기 위해).
+- `installed:create` **출력**: `{ item: InstalledModel, created }`. `created`는 새 행이면 true, 기존 행을 고쳤으면 false다.
+- **등록 해제** `installed:unregister`(`{ installedId }` → `null`): hf 행을 목록에서 뺀다(`removedAt`만 찍음). GGUF 파일은 앱이 받은 것이 아니고 다른 도구가 같이 쓸 수 있어 지우지 않으며, 파일이 없어도 뺄 수 있다. 없거나 이미 뺀 id면 `INSTALLED_NOT_FOUND`, ollama 행이면 `VALIDATION_ERROR`(F4-5로 지운다).
+- 파일이 없어도(`fileFound: false`) 자동으로 빼지 않는다. 외장·네트워크 드라이브가 잠시 빠졌을 때 사용자가 넣은 값을 잃지 않기 위해서다. 등록 해제한 뒤 같은 파일을 다시 등록하면 새 행이 된다.
 
 ### F4-3 새 버전 확인
 
@@ -474,13 +478,14 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 ### F4-5 모델 삭제
 
 - 비교 후 고르지 않은 모델을 지우는 데 쓴다(F1-8 "결정 뒤 정리"). 설치 모델 탭의 "삭제" 버튼에서도 쓴다.
+- Ollama 모델(`source: 'ollama'`)만 지운다. hf 행은 F4-2 `installed:unregister`로 목록에서 뺀다.
 - **입력**: `ollamaTag`, `sessionId`(선택)
 - **처리**: Ollama `DELETE /api/delete`(`{ model: ollamaTag }`)를 호출하고 `installed_models`의 해당 행에 `removedAt`을 찍는다. 디스크에서 돌려받은 용량을 응답에 담는다. 모델 실행 설정(F4-6 `model_settings`)은 지우지 않는다. 같은 태그를 다시 받으면(예: F1-12 리더보드 제안) 예전 설정이 그대로 쓰인다(2026-12-03 결정).
 - **안전장치**: `sessionId`를 보낸 경우, 그 세션이 새로 설치한 모델(`addedBySessionId`가 같음)이 아니면 지우지 않고 `MODEL_NOT_REMOVABLE`. 세션에서 최종 선택된 모델(`chosenOllamaTag`)도 `MODEL_NOT_REMOVABLE`. 설치 모델 탭에서 사용자가 직접 지울 때는 `sessionId` 없이 부르며 확인 창을 거친다.
 - 지금 생성 중인 모델이면 `LOCAL_MODEL_BUSY`. 받는 중(줄 서 있거나 받은 뒤 정리 중 포함)인 모델이면 `MODEL_PULL_IN_PROGRESS`. 다른 기능이 건 받기일 수 있어 몰래 취소하지 않는다. Ollama에 없는 태그면 `INSTALLED_NOT_FOUND`(설치 기록도 정리한다). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`, 응답이 없으면 `OLLAMA_TIMEOUT`.
 - **출력**: `{ ollamaTag, freedBytes }`
 
-**화면**: 설치 모델 탭. 모델별 크기·설치일·업데이트 배지, "업데이트 확인" 버튼, "삭제" 버튼, 받는 중인 모델의 진행률 막대
+**화면**: 설치 모델 탭. 모델별 크기·설치일·업데이트 배지, "업데이트 확인" 버튼, "삭제" 버튼(Ollama 모델), 받는 중인 모델의 진행률 막대. hf 행은 "목록에서 빼기" 버튼, 파일이 없으면 "파일 없음" 배지와 "파일 다시 선택"(`installed:selectFile` → `installed:create` → 옛 id `installed:unregister`)
 
 ### F4-6 모델 실행 설정
 
@@ -681,7 +686,8 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `installed:scan`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
 | `installed:list`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
 | `installed:selectFile`      | invoke | —                                                                                               | `{ filePath }` 또는 `null`(취소)                                                 |
-| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                                             | InstalledModel                                                                   |
+| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                                             | `{ item: InstalledModel, created }`                                              |
+| `installed:unregister`      | invoke | `{ installedId }`                                                                               | `null`                                                                           |
 | `installed:checkUpdate`     | invoke | `{ installedId }`                                                                               | UpdateCheckResponse                                                              |
 | `installed:pull`            | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ jobId }`                                                                      |
 | `installed:pull:progress`   | event  | —                                                                                               | `{ jobId, ollamaTag, completedBytes?, totalBytes?, status, code? }`              |
@@ -764,6 +770,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | HardwareProfile           | `confidence`                                                                                                                                     | 값 변경   | `detected` / `partial` / `manual`              |
 | InstalledModel            | `ollamaTag`, `source`, `sizeBytes`, `filePath`, `removedAt`                                                                                      | 추가      | 자동 감지(F4-1)                                |
 | InstalledModel            | `modelId`                                                                                                                                        | null 허용 | 번들 DB에 없는 로컬 설치 모델                  |
+| InstalledModel            | `fileFound`                                                                                                                                      | 추가      | 수동 등록 파일이 사라졌는지 표시(F4-2)         |
 | GpuInfo                   | `id`                                                                                                                                             | null 허용 | 번들 DB에 없는 감지 GPU                        |
 | 용량·대역폭 필드          | `*Bytes`, `bandwidthBytesPerSec`                                                                                                                 | 단위 변경 | 정수 바이트 통일(표시는 렌더러 처리)           |
 | ScoreEntry, ScoreChange   | `modelId`                                                                                                                                        | null 허용 | 번들 DB에 없는 리더보드 모델                   |
@@ -783,7 +790,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | test_results              | `finishReason`                                                                                                                                   | 추가      | 테스트 응답 잘림 표시·통계(F5-6, F6-3)         |
 | model_settings            | `ollamaTag`(PK), `numCtx`, `numPredict`, `temperature`, `numGpu`, `keepAlive`, `updatedAt`                                                       | 신규      | 모델 실행 설정(F4-6)                           |
 
-대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. F1-3 후보 넓히기로 받은 Hugging Face 모델 정보도 테이블 없이 `userData/cache/hf-candidates/` 파일 캐시에 두고, 추천 후보로 저장할 때는 `recommendation_candidates.model_id`에 `hf:{저장소}` id를 쓴다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(마이그레이션 `0004-extras`)이다.
+대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. F1-3 후보 넓히기로 받은 Hugging Face 모델 정보도 테이블 없이 `userData/cache/hf-candidates/` 파일 캐시에 두고, 추천 후보로 저장할 때는 `recommendation_candidates.model_id`에 `hf:{저장소}` id를 쓴다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(기능별 마이그레이션, 7장)이다.
 
 **에러 코드** (`IpcResult.code`)
 
@@ -855,7 +862,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 맞춤 테스트 채점 항목 4개(`accuracy`·`completeness`·`instruction`·`fluency`)와 항목별 채점 지시문 확정. 목적(코딩 등)에 따라 항목을 바꿀지
 - [ ] 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지
 - [ ] Linux에서 `journalctl` 권한이 없는 경우가 얼마나 흔한지 확인(F6-4)
-- [x] `docs/db-schema.md`에 2차 추가분 DDL과 마이그레이션 `0004-extras` 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
+- [x] `docs/db-schema.md`에 2차 추가분 DDL 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 마이그레이션은 한 번에 묶지 않고 기능 PR마다 따로 더한다(2026-12-08). 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
 - [x] 추천 후보 범위 → `models.json`은 20~30개를 넣어 오프라인·키 없음 대체용으로 두고, 챗봇에서 추천받을 때는 Hugging Face에서 후보를 넓혀 Gemini에게 준다(F1-3 "후보 넓히기", 발표 후 구현, 2026-12-03 결정)
 - [ ] `models.json`에 넣을 모델 20~30개 선정(목적·언어·크기별). 발표 전에 필요

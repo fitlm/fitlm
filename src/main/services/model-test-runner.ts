@@ -519,7 +519,7 @@ export class TestRunner {
         responses,
         signal,
       });
-      // 항목별 점수(criteria)는 0004-extras에서 저장한다. 지금은 평균(score)과 이유만 남긴다.
+      // 항목별 점수(criteria)는 2차 추가분 마이그레이션(db-schema 6.9)에서 저장한다. 지금은 평균(score)과 이유만 남긴다.
       await this.deps.store.saveItemScores(
         runId,
         ollamaTag,

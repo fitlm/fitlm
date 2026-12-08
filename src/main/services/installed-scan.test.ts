@@ -245,7 +245,7 @@ describe('scanInstalledModels', () => {
   });
 
   it('hf 출처 행은 같은 태그가 Ollama에 있어도, Ollama에 없어도 건드리지 않는다', async () => {
-    const hf = repository.createManualHf({
+    const { record: hf } = repository.upsertManualHf({
       modelId: 'qwen3-0.6b',
       model: 'Qwen3 0.6B',
       filePath: '/models/qwen3-0.6b.gguf',

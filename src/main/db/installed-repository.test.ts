@@ -8,6 +8,8 @@ import {
 import { IN_MEMORY, openUserDb } from './connection';
 import {
   createInstalledRepository,
+  type CreateManualInstalledInput,
+  type InstalledModelRecord,
   type InstalledRepository,
 } from './installed-repository';
 
@@ -52,9 +54,16 @@ describe('createInstalledRepository', () => {
     }
   });
 
-  describe('createManualHf', () => {
+  // 새 파일 등록만 보는 테스트용. 재등록은 아래 upsertManualHf 묶음이 본다.
+  function createHf(input: CreateManualInstalledInput): InstalledModelRecord {
+    const { record, created } = repo.upsertManualHf(input);
+    expect(created).toBe(true);
+    return record;
+  }
+
+  describe('upsertManualHf: 새 파일', () => {
     it('수동 HF 등록 시 model_name과 model을 매핑하고 hf 전용 기본 필드를 채운다', () => {
-      const created = repo.createManualHf({
+      const created = createHf({
         modelId: 'qwen2.5-7b-instruct',
         model: 'Qwen2.5 7B Instruct',
         filePath: '/models/qwen2.5-7b-instruct-q4_k_m.gguf',
@@ -89,7 +98,7 @@ describe('createInstalledRepository', () => {
     });
 
     it('quantization과 revisionSha가 null이고 installedAt을 지정한 수동 HF 등록도 그대로 저장한다', () => {
-      const created = repo.createManualHf({
+      const created = createHf({
         modelId: 'custom-gguf',
         model: 'Custom GGUF',
         filePath: '/models/custom.gguf',
@@ -117,9 +126,110 @@ describe('createInstalledRepository', () => {
     });
   });
 
+  describe('upsertManualHf: 같은 파일 재등록', () => {
+    const FIRST: CreateManualInstalledInput = {
+      modelId: 'm-1',
+      model: 'Model 1',
+      filePath: '/models/a.gguf',
+      quantization: 'Q4_K_M',
+      revisionSha: 'rev1',
+      sizeBytes: 100,
+    };
+
+    it('같은 경로를 다시 등록하면 id·installedAt은 그대로 두고 나머지를 입력으로 덮는다', () => {
+      const first = createHf(FIRST);
+      currentTime = T1;
+
+      const again = repo.upsertManualHf({
+        modelId: 'm-2',
+        model: 'Model 2',
+        filePath: '/models/a.gguf',
+        quantization: 'Q8_0',
+        revisionSha: null,
+        sizeBytes: 200,
+      });
+
+      expect(again.created).toBe(false);
+      expect(again.record).toEqual({
+        ...first,
+        modelId: 'm-2',
+        model: 'Model 2',
+        quantization: 'Q8_0',
+        revisionSha: null,
+        sizeBytes: 200,
+      });
+      expect(repo.listActive()).toEqual([again.record]);
+    });
+
+    it('다른 경로나 ollama 행은 재등록으로 보지 않는다', () => {
+      repo.applyOllamaSyncDiff({ upserts: [makeOllamaUpsert()], removals: [] });
+      createHf(FIRST);
+
+      const other = repo.upsertManualHf({
+        ...FIRST,
+        filePath: '/models/b.gguf',
+      });
+
+      expect(other.created).toBe(true);
+      expect(repo.listActiveBySource('hf')).toHaveLength(2);
+    });
+
+    it('등록 해제한 뒤 같은 경로를 등록하면 새 행이고 옛 행은 이력으로 남는다', () => {
+      const first = createHf(FIRST);
+      expect(repo.unregisterHf(first.id, T1)).toBe(true);
+      currentTime = T2;
+
+      const again = repo.upsertManualHf(FIRST);
+
+      expect(again.created).toBe(true);
+      expect(again.record.id).not.toBe(first.id);
+      expect(again.record.installedAt).toBe(T2);
+      expect(repo.getById(first.id)?.removedAt).toBe(T1);
+    });
+  });
+
+  describe('unregisterHf', () => {
+    it('활성 hf 행에 removedAt만 찍고 true를 돌려준다', () => {
+      const hf = createHf({
+        modelId: 'm-1',
+        model: 'Model 1',
+        filePath: '/models/a.gguf',
+        quantization: null,
+        revisionSha: null,
+        sizeBytes: 100,
+      });
+      currentTime = T1;
+
+      expect(repo.unregisterHf(hf.id)).toBe(true);
+
+      expect(repo.getById(hf.id)).toEqual({ ...hf, removedAt: T1 });
+      expect(repo.listActive()).toEqual([]);
+    });
+
+    it('ollama 행, 이미 뺀 행, 없는 id는 건드리지 않고 false다', () => {
+      repo.applyOllamaSyncDiff({ upserts: [makeOllamaUpsert()], removals: [] });
+      const [ollama] = repo.listActiveBySource('ollama');
+      const hf = createHf({
+        modelId: 'm-1',
+        model: 'Model 1',
+        filePath: '/models/a.gguf',
+        quantization: null,
+        revisionSha: null,
+        sizeBytes: 100,
+      });
+      repo.unregisterHf(hf.id, T1);
+
+      expect(repo.unregisterHf(ollama.id, T2)).toBe(false);
+      expect(repo.unregisterHf(hf.id, T2)).toBe(false);
+      expect(repo.unregisterHf(999, T2)).toBe(false);
+      expect(repo.getById(ollama.id)?.removedAt).toBeNull();
+      expect(repo.getById(hf.id)?.removedAt).toBe(T1);
+    });
+  });
+
   describe('listActive 및 listActiveBySource', () => {
     it('설치 시각 내림차순, 같으면 id 내림차순으로 반환하고 삭제된 행은 제외한다', () => {
-      const hfOlder = repo.createManualHf({
+      const hfOlder = createHf({
         modelId: 'm-1',
         model: 'Model 1',
         filePath: '/models/m1.gguf',
@@ -139,7 +249,7 @@ describe('createInstalledRepository', () => {
         ],
         removals: [],
       });
-      const hfSameTimeFirst = repo.createManualHf({
+      const hfSameTimeFirst = createHf({
         modelId: 'm-3',
         model: 'Model 3',
         filePath: '/models/m3.gguf',
@@ -148,7 +258,7 @@ describe('createInstalledRepository', () => {
         sizeBytes: 300,
         installedAt: T2,
       });
-      const hfSameTimeSecond = repo.createManualHf({
+      const hfSameTimeSecond = createHf({
         modelId: 'm-4',
         model: 'Model 4',
         filePath: '/models/m4.gguf',
@@ -203,7 +313,7 @@ describe('createInstalledRepository', () => {
 
   describe('getById 및 getActiveById', () => {
     it('삭제되지 않은 항목은 둘 다 반환하고, 삭제된 항목은 getById만 반환한다', () => {
-      const created = repo.createManualHf({
+      const created = createHf({
         modelId: 'gemma-3-12b-it',
         model: 'Gemma 3 12B IT',
         filePath: '/models/gemma-3-12b-it.gguf',
@@ -229,7 +339,7 @@ describe('createInstalledRepository', () => {
 
   describe('applyOllamaSyncDiff', () => {
     it('빈 diff를 전달해도 예외 없이 상태를 유지한다', () => {
-      const hf = repo.createManualHf({
+      const hf = createHf({
         modelId: 'm-1',
         model: 'Model 1',
         filePath: '/models/m1.gguf',
@@ -526,7 +636,7 @@ describe('createInstalledRepository', () => {
     });
 
     it('HF 수동 등록 레코드는 applyOllamaSyncDiff의 영향을 받지 않는다', () => {
-      const hfRecord = repo.createManualHf({
+      const hfRecord = createHf({
         modelId: 'qwen2.5-7b-instruct',
         model: 'Qwen2.5 7B Instruct',
         filePath: '/models/qwen2.5-7b.gguf',
@@ -596,7 +706,7 @@ describe('createInstalledRepository', () => {
       ];
 
       // 수동 HF 모델 사전 등록
-      const hfRecord = repo.createManualHf({
+      const hfRecord = createHf({
         modelId: 'gemma-3-12b-it',
         model: 'Gemma 3 12B IT',
         filePath: '/models/gemma-3-12b-it.gguf',
@@ -725,7 +835,7 @@ describe('createInstalledRepository', () => {
 
   describe('markRemoved', () => {
     it('활성 레코드를 삭제 표시하면 true를 반환하고, 이미 삭제됐거나 없으면 false를 반환한다', () => {
-      const created = repo.createManualHf({
+      const created = createHf({
         modelId: 'm-1',
         model: 'Model 1',
         filePath: '/models/m1.gguf',
@@ -768,7 +878,7 @@ describe('createInstalledRepository', () => {
       const removed = repo.getActiveByTag('qwen3:8b');
       if (!removed) throw new Error('시드 실패');
       repo.markRemoved(removed.id, T1);
-      repo.createManualHf({
+      createHf({
         modelId: 'm-1',
         model: 'qwen3',
         filePath: '/models/qwen3.gguf',

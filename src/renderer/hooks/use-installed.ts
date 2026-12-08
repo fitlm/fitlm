@@ -69,7 +69,7 @@ export function useInstalled() {
     return res.data?.filePath ?? null;
   }
 
-  // 등록되면 true. 목록에 바로 넣는다
+  // 등록되면 true. 목록에 바로 넣는다(같은 파일을 다시 등록했으면 그 항목을 바꾼다)
   async function register(input: InstalledCreateRequest): Promise<boolean> {
     const res = await window.fitlm.installed.create(input);
     if (!res.ok) {
@@ -77,7 +77,7 @@ export function useInstalled() {
       return false;
     }
     setError(null);
-    setItems((prev) => [...(prev ?? []), res.data]);
+    setItems((prev) => mergeRegistered(prev, res.data.item, res.data.created));
     return true;
   }
 
@@ -107,6 +107,20 @@ export function useInstalled() {
     register,
     remove,
   };
+}
+
+// installed:create 결과를 목록에 반영한다. created가 false면 Main이 기존 행(같은 id)을 고친 것이다.
+// 목록에 그 id가 없으면(다른 화면에서 등록한 뒤 아직 다시 불러오지 않음) 끝에 붙인다.
+export function mergeRegistered(
+  prev: InstalledModel[] | null,
+  item: InstalledModel,
+  created: boolean,
+): InstalledModel[] {
+  const list = prev ?? [];
+  if (!created && list.some((m) => m.id === item.id)) {
+    return list.map((m) => (m.id === item.id ? item : m));
+  }
+  return [...list, item];
 }
 
 // freedBytes가 0이면 같은 파일을 쓰는 다른 이름이 남아 디스크는 그대로다(shared/ipc.ts)
