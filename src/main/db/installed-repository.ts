@@ -30,6 +30,12 @@ export type CreateManualInstalledInput = {
   installedAt?: string;
 };
 
+export type ManualHfUpsertResult = {
+  record: InstalledModelRecord;
+  // 같은 파일의 활성 행이 없어 새로 만들었으면 true, 기존 행을 고쳤으면 false
+  created: boolean;
+};
+
 export type OllamaSyncDiffInput = {
   upserts: readonly InstalledOllamaUpsert<string, number>[];
   removals: readonly InstalledRemovalMark<number>[];
@@ -43,7 +49,11 @@ export type InstalledRepository = {
   // 활성 ollama 행 중 태그가 같은 것(대소문자·:latest 무시). 없으면 null.
   // 같은 태그의 활성 행이 여럿이면(예전 대소문자 중복) 가장 최근 설치 행이다. 삭제(F4-5)는 null이 될 때까지 되풀이해 모두 찍는다.
   getActiveByTag: (ollamaTag: string) => InstalledModelRecord | null;
-  createManualHf: (input: CreateManualInstalledInput) => InstalledModelRecord;
+  // 수동 등록(F4-2). filePath가 같은 활성 hf 행이 있으면 id·installed_at은 두고 나머지를 입력으로 덮는다.
+  // filePath는 서비스가 실제 경로로 푼 값이다.
+  upsertManualHf: (input: CreateManualInstalledInput) => ManualHfUpsertResult;
+  // 활성 hf 행에 removed_at만 찍는다(등록 해제, F4-2). ollama 행·이미 뺀 행·없는 id면 false.
+  unregisterHf: (id: number, removedAt?: string) => boolean;
   applyOllamaSyncDiff: (diff: OllamaSyncDiffInput) => void;
   markRemoved: (id: number, removedAt?: string) => boolean;
   // 활성 ollama 행 중 태그가 같은 것(대소문자·:latest 무시)에 세션 id를 남긴다.
@@ -107,11 +117,31 @@ export function createInstalledRepository(
        FROM installed_models
       WHERE id = ? AND removed_at IS NULL`,
   );
-  const insertManualHf = db.prepare(
+  const selectActiveHfIdByPath = db.prepare(
+    `SELECT id FROM installed_models
+      WHERE file_path = ? AND removed_at IS NULL AND source = 'hf'`,
+  );
+  // ON CONFLICT의 WHERE는 부분 유일 인덱스 installed_models_active_file(0004)의 WHERE와 항 순서까지 같아야 한다.
+  // lastInsertRowid는 갱신 경로에서 앞선 INSERT 값이 남으므로 RETURNING으로 id를 받는다.
+  const upsertManualHfStmt = db.prepare(
     `INSERT INTO installed_models (
        model_id, model_name, source, ollama_tag, file_path,
        quantization, revision_sha, digest, size_bytes, installed_at, removed_at
-     ) VALUES (?, ?, 'hf', NULL, ?, ?, ?, NULL, ?, ?, NULL)`,
+     ) VALUES (?, ?, 'hf', NULL, ?, ?, ?, NULL, ?, ?, NULL)
+     ON CONFLICT (file_path) WHERE removed_at IS NULL AND source = 'hf'
+     DO UPDATE SET
+       model_id = excluded.model_id,
+       model_name = excluded.model_name,
+       quantization = excluded.quantization,
+       revision_sha = excluded.revision_sha,
+       size_bytes = excluded.size_bytes
+     RETURNING id`,
+  );
+  // markRemoved와 달리 출처를 거른다. ollama 행은 Ollama에서 지워야 하므로(F4-5) 여기서 빼지 않는다.
+  const unregisterHfStmt = db.prepare(
+    `UPDATE installed_models
+        SET removed_at = ?
+      WHERE id = ? AND source = 'hf' AND removed_at IS NULL`,
   );
   const markRemovedStmt = db.prepare(
     `UPDATE installed_models
@@ -183,24 +213,32 @@ export function createInstalledRepository(
       return null;
     },
 
-    createManualHf(input) {
+    upsertManualHf(input) {
       const installedAt = input.installedAt ?? now().toISOString();
-      const { lastInsertRowid } = insertManualHf.run(
-        input.modelId,
-        input.model,
-        input.filePath,
-        input.quantization,
-        input.revisionSha,
-        input.sizeBytes,
-        installedAt,
-      );
-      const created = getById(Number(lastInsertRowid));
-      if (!created) {
-        throw new Error(
-          `방금 저장한 설치 모델을 찾지 못했습니다: id=${lastInsertRowid}`,
+      // changes는 INSERT와 DO UPDATE 모두 1이라 새로 만들었는지 알 수 없다. 같은 트랜잭션에서 먼저 찾는다.
+      return withTransaction(db, () => {
+        const created =
+          selectActiveHfIdByPath.get(input.filePath) === undefined;
+        const row = upsertManualHfStmt.get(
+          input.modelId,
+          input.model,
+          input.filePath,
+          input.quantization,
+          input.revisionSha,
+          input.sizeBytes,
+          installedAt,
         );
-      }
-      return created;
+        const record = row ? getById(readNumber(row, 'id')) : null;
+        if (!record) {
+          throw new Error('방금 저장한 설치 모델을 찾지 못했습니다');
+        }
+        return { record, created };
+      });
+    },
+
+    unregisterHf(id, removedAt) {
+      const result = unregisterHfStmt.run(removedAt ?? now().toISOString(), id);
+      return Number(result.changes) > 0;
     },
 
     applyOllamaSyncDiff(diff) {

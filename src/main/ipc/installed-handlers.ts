@@ -1,6 +1,7 @@
 // installed:* 핸들러 본문. electron을 import하지 않아 IPC 없이 테스트한다.
 import path from 'node:path';
 import { z } from 'zod';
+import { statRegularFile } from '../adapters/local-file';
 import { OllamaError } from '../adapters/ollama';
 import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';
@@ -10,7 +11,9 @@ import type { InstalledPullService } from '../services/installed-pull';
 import { PullTagNotAllowedError } from '../services/installed-pull';
 import {
   ManualFileNotFoundError,
+  ManualInstalledNotFoundError,
   ManualModelNotFoundError,
+  ManualNotHfError,
   type ManualInstalledService,
 } from '../services/installed-manual';
 import type { InstalledScanResult } from '../services/installed-scan';
@@ -23,6 +26,7 @@ import {
 import { normalizeOllamaTag } from '../services/installed-sync';
 import { LocalModelBusyError } from '../services/local-model-lock';
 import type {
+  InstalledCreateResponse,
   InstalledModel,
   InstalledRemoveResponse,
   IpcResult,
@@ -74,6 +78,10 @@ const CreateInputSchema = z.strictObject({
     ),
 });
 
+const UnregisterInputSchema = z.strictObject({
+  installedId: z.number().int().positive(),
+});
+
 const DB_UNAVAILABLE_MESSAGE = '데이터베이스를 열지 못했습니다';
 
 export type ManualInstalledDeps = {
@@ -83,8 +91,17 @@ export type ManualInstalledDeps = {
 
 export type InstalledScanner = () => Promise<InstalledScanResult>;
 
+// hf 행의 파일이 지금 있는지(InstalledModel.fileFound). 던지지 않는다.
+export type FileExists = (filePath: string) => Promise<boolean>;
+
+const fileExistsOnDisk: FileExists = async (filePath) =>
+  (await statRegularFile(filePath)) !== null;
+
 // digest 같은 저장소 내부 값은 명세 InstalledModel에 없어 뺀다.
-export function toInstalledModel(record: InstalledModelRecord): InstalledModel {
+export function toInstalledModel(
+  record: InstalledModelRecord,
+  fileFound: boolean | null,
+): InstalledModel {
   return {
     id: record.id,
     modelId: record.modelId,
@@ -97,7 +114,25 @@ export function toInstalledModel(record: InstalledModelRecord): InstalledModel {
     sizeBytes: record.sizeBytes,
     filePath: record.filePath,
     removedAt: record.removedAt,
+    fileFound,
   };
+}
+
+// hf 행만 파일을 확인한다(행끼리 동시에). ollama 행의 파일은 Ollama가 관리하므로 null이다.
+async function toInstalledModels(
+  records: readonly InstalledModelRecord[],
+  fileExists: FileExists,
+): Promise<InstalledModel[]> {
+  return Promise.all(
+    records.map(async (record) =>
+      toInstalledModel(
+        record,
+        record.source === 'hf'
+          ? record.filePath !== null && (await fileExists(record.filePath))
+          : null,
+      ),
+    ),
+  );
 }
 
 // user.db를 열지 못했으면 scanner·pullService·removeService가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
@@ -106,6 +141,7 @@ export function createInstalledHandlers(
   pullService: InstalledPullService | null = null,
   manual: ManualInstalledDeps | null = null,
   removeService: InstalledRemoveService | null = null,
+  fileExists: FileExists = fileExistsOnDisk,
 ) {
   // 앱 시작 스캔과 탭 진입 스캔이 겹치면 새로 시작하지 않고 진행 중인 결과를 함께 쓴다.
   let inFlight: Promise<InstalledScanResult> | null = null;
@@ -129,7 +165,7 @@ export function createInstalledHandlers(
       log.info(
         `설치 모델 스캔: 추가 ${result.added}, 갱신 ${result.updated}, 삭제 ${result.removed}, 변경 없음 ${result.unchanged}, 건너뜀 ${result.skippedInvalid}`,
       );
-      return ok({ items: result.items.map(toInstalledModel) });
+      return ok({ items: await toInstalledModels(result.items, fileExists) });
     } catch (e) {
       if (e instanceof OllamaError) {
         return fail(e.code, e.message);
@@ -204,7 +240,7 @@ export function createInstalledHandlers(
   async function list(): Promise<IpcResult<{ items: InstalledModel[] }>> {
     if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
     try {
-      return ok({ items: manual.list().map(toInstalledModel) });
+      return ok({ items: await toInstalledModels(manual.list(), fileExists) });
     } catch (e) {
       log.error('설치 모델 목록 조회 실패', e);
       return fail('INTERNAL_ERROR', '설치 모델 목록을 불러오지 못했습니다');
@@ -224,14 +260,18 @@ export function createInstalledHandlers(
     }
   }
 
-  async function create(raw: unknown): Promise<IpcResult<InstalledModel>> {
+  async function create(
+    raw: unknown,
+  ): Promise<IpcResult<InstalledCreateResponse>> {
     const input = CreateInputSchema.safeParse(raw);
     if (!input.success) {
       return fail('VALIDATION_ERROR', z.prettifyError(input.error));
     }
     if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
     try {
-      return ok(toInstalledModel(await manual.service.create(input.data)));
+      const { record, created } = await manual.service.create(input.data);
+      // 서비스가 방금 stat한 파일이다
+      return ok({ item: toInstalledModel(record, true), created });
     } catch (e) {
       if (
         e instanceof ManualModelNotFoundError ||
@@ -247,11 +287,35 @@ export function createInstalledHandlers(
     }
   }
 
+  async function unregister(raw: unknown): Promise<IpcResult<null>> {
+    const input = UnregisterInputSchema.safeParse(raw);
+    if (!input.success) {
+      return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+    }
+    if (manual === null) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+    try {
+      manual.service.unregister(input.data.installedId);
+      return ok(null);
+    } catch (e) {
+      if (
+        e instanceof ManualInstalledNotFoundError ||
+        e instanceof ManualNotHfError
+      ) {
+        return fail(e.code, e.message);
+      }
+      log.error(
+        `설치 모델 등록 해제 실패: ${e instanceof Error ? e.name : 'unknown'}`,
+      );
+      return fail('INTERNAL_ERROR', '설치 모델을 목록에서 빼지 못했습니다');
+    }
+  }
+
   return {
     scan,
     list,
     selectFile,
     create,
+    unregister,
     pull,
     cancel,
     remove,

@@ -78,6 +78,7 @@ export const IPC = {
     pullProgress: 'installed:pull:progress',
     pullCancel: 'installed:pull:cancel',
     remove: 'installed:remove',
+    unregister: 'installed:unregister',
   },
 } as const;
 
@@ -560,6 +561,9 @@ export type InstalledModel = {
   filePath: string | null;
   // 설치 중이면 null. installed:scan은 삭제되지 않은 항목만 돌려준다
   removedAt: string | null;
+  // 저장하지 않고 응답할 때 계산한다. hf는 filePath가 지금 일반 파일인지, ollama는 null.
+  // false여도 자동으로 빼지 않는다(외장·네트워크 드라이브가 잠시 빠졌을 수 있다).
+  fileFound: boolean | null;
 };
 
 // F4-2. installed:create 요청. 파일 크기는 Main이 읽으므로 받지 않는다
@@ -569,6 +573,18 @@ export type InstalledCreateRequest = {
   revisionSha?: string;
   // 절대 경로. installed:selectFile이 돌려준 값을 그대로 쓴다
   filePath: string;
+};
+
+// F4-2. installed:create 응답. 같은 파일(실제 경로가 같음)이 이미 등록돼 있으면 그 행을 입력으로 고치고
+// created: false다. 이때 item.id·installedAt은 기존 값이다.
+export type InstalledCreateResponse = {
+  item: InstalledModel;
+  created: boolean;
+};
+
+// F4-2. installed:unregister 요청. hf 행의 id(InstalledModel.id)
+export type InstalledUnregisterRequest = {
+  installedId: number;
 };
 
 // F4-4. installed:pull 요청. sessionId는 챗봇 비교 단계에서 받을 때만 보낸다
@@ -778,11 +794,18 @@ export type FitlmApi = {
     // 오류: INTERNAL_ERROR(대화상자를 열지 못함).
     selectFile: () => Promise<IpcResult<{ filePath: string } | null>>;
     // Ollama 밖에서 받은 GGUF 파일을 source 'hf'로 등록한다(F4-2). sizeBytes는 Main이 파일에서 읽는다.
+    // 저장하는 filePath는 링크와 ..을 푼 실제 경로다. 같은 파일이 이미 등록돼 있으면 그 행을 고치고
+    // created: false를 돌려준다(목록에서 같은 id 항목을 바꾼다).
     // 오류: VALIDATION_ERROR(절대 경로·.gguf가 아니거나 형식 오류), MODEL_NOT_FOUND(없는 modelId),
     // FILE_NOT_FOUND(없거나 읽을 수 없거나 일반 파일이 아님), INTERNAL_ERROR.
     create: (
       input: InstalledCreateRequest,
-    ) => Promise<IpcResult<InstalledModel>>;
+    ) => Promise<IpcResult<InstalledCreateResponse>>;
+    // hf 행을 목록에서 뺀다(removedAt만 찍음, F4-2). GGUF 파일은 지우지 않고, 파일이 없어도 뺄 수 있다.
+    // "파일 다시 선택"은 selectFile → create → 옛 id unregister로 한다.
+    // 오류: VALIDATION_ERROR(형식 오류, ollama 행 id는 remove로 지움),
+    // INSTALLED_NOT_FOUND(없거나 이미 뺀 id), INTERNAL_ERROR.
+    unregister: (input: InstalledUnregisterRequest) => Promise<IpcResult<null>>;
     // 모델 받기를 시작하고 jobId를 바로 돌려준다(F4-4). 진행은 onPullProgress로 온다.
     // 받기 전에 compat:estimate로 판정하는 것은 화면 몫이다. 줄 서서 하나씩 받는다.
     // 같은 태그를 다시 부르면 진행 중인 jobId를 돌려준다.

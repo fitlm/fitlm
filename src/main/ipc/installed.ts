@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { checkDiskSpaceForPull } from '../adapters/disk';
-import { statRegularFile } from '../adapters/local-file';
+import { resolveRealFilePath, statRegularFile } from '../adapters/local-file';
 import { createOllamaClient } from '../adapters/ollama';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
@@ -84,7 +84,10 @@ export function registerInstalledIpc(
             findModelName: (modelId) =>
               loadModels().find((m) => m.id === modelId)?.name ?? null,
             statFile: statRegularFile,
-            createManualHf: repository.createManualHf,
+            resolveRealPath: (filePath) => resolveRealFilePath(filePath),
+            upsertManualHf: repository.upsertManualHf,
+            getActiveById: repository.getActiveById,
+            unregisterHf: (id) => repository.unregisterHf(id),
           }),
         }
       : null,
@@ -125,6 +128,9 @@ export function registerInstalledIpc(
   );
   ipcMain.handle(IPC.installed.create, (_event, raw: unknown) =>
     handlers.create(raw),
+  );
+  ipcMain.handle(IPC.installed.unregister, (_event, raw: unknown) =>
+    handlers.unregister(raw),
   );
   ipcMain.handle(IPC.installed.pull, (_event, raw: unknown) =>
     handlers.pull(raw),

@@ -126,6 +126,7 @@ const api: FitlmApi = {
     pull: (input) => ipcRenderer.invoke(IPC.installed.pull, input),
     cancel: (input) => ipcRenderer.invoke(IPC.installed.pullCancel, input),
     remove: (input) => ipcRenderer.invoke(IPC.installed.remove, input),
+    unregister: (input) => ipcRenderer.invoke(IPC.installed.unregister, input),
     onPullProgress: (callback) => {
       const listener = (
         _event: IpcRendererEvent,
