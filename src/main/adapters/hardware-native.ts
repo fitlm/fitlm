@@ -169,6 +169,8 @@ export interface NativeProbeResult {
   nvidiaGpus: NvidiaSmiGpu[];
   linuxAmdGpus: LinuxAmdSysfsGpu[];
   wiredLimitBytes: number | null;
+  /** Apple Silicon Metal 기본 장치의 권장 작업 메모리 상한(`recommendedMaxWorkingSetSize`). 못 읽으면 null. */
+  metalRecommendedBytes: number | null;
 }
 
 /** 기본 `execFile` 구현. 타임아웃이면 SIGKILL로 자식을 끝내 콜백이 바로 오게 한다. */
@@ -534,20 +536,61 @@ export async function queryAppleSiliconWiredLimitBytes(
   }
 }
 
-/** OS 네이티브 보조 하드웨어 조회 3종을 병렬 실행한다. */
+// JXA로 Metal 기본 장치의 권장 상한을 바이트 정수 문자열로 낸다. 네이티브 모듈 없이 macOS 내장 명령만 쓴다.
+// 장치가 없으면(nil) "undefined"가 나와 숫자가 아니므로 null이 된다.
+export const METAL_RECOMMENDED_WORKING_SET_SCRIPT =
+  "ObjC.import('Metal'); String($.MTLCreateSystemDefaultDevice().recommendedMaxWorkingSetSize)";
+
+/**
+ * Apple Silicon의 Metal 권장 작업 메모리 상한(`recommendedMaxWorkingSetSize`)을 바이트로 조회한다.
+ * Ollama가 Apple Silicon에서 GPU 총량으로 쓰는 값이고, 사용자가 올린 `iogpu.wired_limit_mb`도 따라간다.
+ * RAM 대비 비율이 기기·macOS 버전마다 달라(약 2/3~9/10) 고정 비율보다 정확하다.
+ */
+export async function queryAppleSiliconMetalRecommendedBytes(
+  deps?: Partial<NativeHardwareDeps>,
+): Promise<number | null> {
+  const resolved = resolveDeps(deps);
+  if (!isAppleSilicon(resolved.platform, resolved.arch)) {
+    return null;
+  }
+
+  try {
+    const result = await runWithDeadline(
+      resolved.execFile,
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', METAL_RECOMMENDED_WORKING_SET_SCRIPT],
+    );
+    const trimmed = result.stdout.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return null;
+    }
+    const bytes = BigInt(trimmed);
+    if (bytes <= 0n) {
+      return null;
+    }
+    return toSafePositiveBytes(bytes, 'recommendedMaxWorkingSetSize');
+  } catch {
+    return null;
+  }
+}
+
+/** OS 네이티브 보조 하드웨어 조회 4종을 병렬 실행한다. */
 export async function probeNativeHardware(
   deps?: Partial<NativeHardwareDeps>,
 ): Promise<NativeProbeResult> {
-  const [nvidiaGpus, linuxAmdGpus, wiredLimitBytes] = await Promise.all([
-    queryNvidiaSmi(deps),
-    queryLinuxAmdSysfs(deps),
-    queryAppleSiliconWiredLimitBytes(deps),
-  ]);
+  const [nvidiaGpus, linuxAmdGpus, wiredLimitBytes, metalRecommendedBytes] =
+    await Promise.all([
+      queryNvidiaSmi(deps),
+      queryLinuxAmdSysfs(deps),
+      queryAppleSiliconWiredLimitBytes(deps),
+      queryAppleSiliconMetalRecommendedBytes(deps),
+    ]);
 
   return {
     nvidiaGpus,
     linuxAmdGpus,
     wiredLimitBytes,
+    metalRecommendedBytes,
   };
 }
 
@@ -996,6 +1039,7 @@ export function calculateAvailableMemoryBytes(
   params: {
     ramBytes: number;
     maxDedicatedVramBytes?: number | null;
+    metalRecommendedBytes?: number | null;
     wiredLimitBytes?: number | null;
     useWiredLimit?: boolean;
     ratios?: MemoryAllocationRatios;
@@ -1016,6 +1060,10 @@ export function calculateAvailableMemoryBytes(
   }
 
   if (memoryType === 'unified') {
+    // Metal 권장 상한 → wired limit → RAM 비율 순서다(명세 F3-1). Metal 값은 wired limit을 이미 반영한다.
+    if (isPositiveSafeByteNumber(params.metalRecommendedBytes)) {
+      return Math.min(params.metalRecommendedBytes, Number(ram));
+    }
     if (
       params.useWiredLimit === true &&
       params.wiredLimitBytes !== null &&
@@ -1128,6 +1176,7 @@ export function buildHardwareProfile<
 
     const availableBytes = calculateAvailableMemoryBytes('unified', {
       ramBytes,
+      metalRecommendedBytes: input.nativeProbe.metalRecommendedBytes,
       wiredLimitBytes: input.nativeProbe.wiredLimitBytes,
       useWiredLimit: input.useWiredLimit,
       ratios: input.ratios,

@@ -45,6 +45,9 @@ function createDetector(
     saveOverride: vi.fn<HardwareDetector['saveOverride']>(
       async () => MANUAL_PROFILE,
     ),
+    refreshInBackground: vi.fn<HardwareDetector['refreshInBackground']>(
+      async () => undefined,
+    ),
   };
 }
 
@@ -150,33 +153,36 @@ describe('hardware:detect', () => {
   });
 
   describe('앱 시작 때 백그라운드 감지', () => {
-    it('저장본을 먼저 쓰도록 force: false로 부른다', async () => {
+    it('서비스의 시작 재감지를 한 번 부르고 감지 IPC 경로는 쓰지 않는다', async () => {
       const detector = createDetector();
       const handlers = createHardwareHandlers(detector);
 
       handlers.detectInBackground();
 
       await vi.waitFor(() => {
-        expect(detector.detect).toHaveBeenCalledExactlyOnceWith({
-          force: false,
-        });
+        expect(detector.refreshInBackground).toHaveBeenCalledTimes(1);
       });
+      expect(detector.detect).not.toHaveBeenCalled();
     });
 
-    it('감지가 끝나기를 기다리지 않고 바로 돌아온다', () => {
-      const detector = createDetector(() => new Promise(() => undefined));
+    it('재감지가 끝나기를 기다리지 않고 바로 돌아온다', () => {
+      const detector = createDetector();
+      detector.refreshInBackground.mockImplementation(
+        () => new Promise(() => undefined),
+      );
       const handlers = createHardwareHandlers(detector);
 
       const returned: unknown = handlers.detectInBackground();
 
       expect(returned).toBeUndefined();
-      expect(detector.detect).toHaveBeenCalledTimes(1);
+      expect(detector.refreshInBackground).toHaveBeenCalledTimes(1);
     });
 
-    it('실패해도 던지지 않고 로그만 남긴다', async () => {
-      const detector = createDetector(async () => {
-        throw new HardwareDetectError('PC 사양을 조회하지 못했습니다');
-      });
+    it('서비스가 뜻밖에 던져도 처리되지 않은 거부 없이 로그만 남긴다', async () => {
+      const detector = createDetector();
+      detector.refreshInBackground.mockRejectedValue(
+        new HardwareDetectError('PC 사양을 조회하지 못했습니다'),
+      );
       const handlers = createHardwareHandlers(detector);
 
       handlers.detectInBackground();

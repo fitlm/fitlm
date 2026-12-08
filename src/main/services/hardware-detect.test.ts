@@ -11,13 +11,17 @@ import {
   createHardwareProfileReader,
   createHardwareProfileRepository,
 } from '../db/hardware-profile-repository';
+import { log } from '../logger';
 import { loadGpus } from '../seed/gpus';
 import {
   createHardwareDetector,
   HARDWARE_DETECT_TIMEOUT_MS,
+  HARDWARE_RECHECK_DELAY_MS,
   HardwareDetectError,
   HardwareOverrideError,
+  isSameDetection,
   type HardwareDetectDeps,
+  type HardwareDetector,
 } from './hardware-detect';
 import { createStoredHardwareReader } from './hardware-resolve';
 
@@ -27,6 +31,7 @@ const NO_NATIVE: NativeProbeResult = {
   nvidiaGpus: [],
   linuxAmdGpus: [],
   wiredLimitBytes: null,
+  metalRecommendedBytes: null,
 };
 
 // GPU 없는 Linux PC
@@ -692,5 +697,472 @@ describe('createHardwareDetector (F3-1)', () => {
 
       expect(vi.getTimerCount()).toBe(0);
     });
+  });
+
+  describe('통합 메모리 사용 가능량 출처 (명세 F3-1)', () => {
+    const APPLE_SYSTEM = cpuOnlySystem({
+      ramBytes: 8 * GIB,
+      gpus: [
+        {
+          name: 'Apple M1',
+          vendor: 'Apple',
+          vramBytes: 8 * GIB,
+          vramDynamic: true,
+        },
+      ],
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ['Metal 권장 상한', 5 * GIB, 7 * GIB, 5 * GIB],
+      ['iogpu.wired_limit_mb', null, 7 * GIB, 7 * GIB],
+      ['RAM 비율', null, null, 6 * GIB],
+    ])(
+      'Apple Silicon은 %s으로 정하고 출처만 로그에 남긴다',
+      async (source, metalRecommendedBytes, wiredLimitBytes, expected) => {
+        const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+        const { detector } = setup({
+          platform: 'darwin',
+          arch: 'arm64',
+          readSystem: async () => APPLE_SYSTEM,
+          probeNative: async () => ({
+            ...NO_NATIVE,
+            metalRecommendedBytes,
+            wiredLimitBytes,
+          }),
+        });
+
+        const profile = await detector.detect();
+
+        expect(profile.memoryType).toBe('unified');
+        expect(profile.availableBytes).toBe(expected);
+        expect(info).toHaveBeenCalledWith(
+          `통합 메모리 사용 가능량 출처: ${source}`,
+        );
+        // 값은 기기 정보라 남기지 않는다.
+        const logged = info.mock.calls.flat().join('\n');
+        expect(logged).not.toContain(String(expected));
+        expect(logged).not.toContain(String(expected / GIB));
+      },
+    );
+
+    it('통합 메모리가 아니면 출처를 남기지 않는다', async () => {
+      const info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+      const { detector } = setup();
+
+      await detector.detect();
+
+      expect(info).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('앱 시작 재감지 refreshInBackground (명세 F3-1)', () => {
+    const RTX_SYSTEM = cpuOnlySystem({
+      ramBytes: 32 * GIB,
+      gpus: [
+        {
+          name: 'NVIDIA GeForce RTX 4090',
+          vendor: 'nvidia',
+          // WMI AdapterRAM 4GiB 한계. nvidia-smi가 실패하면 이 값이 남는다.
+          vramBytes: 4 * GIB,
+          vramDynamic: false,
+          pciBusId: '0000:01:00.0',
+        },
+      ],
+    });
+    const RTX_NATIVE: NativeProbeResult = {
+      ...NO_NATIVE,
+      nvidiaGpus: [
+        {
+          index: 0,
+          name: 'NVIDIA GeForce RTX 4090',
+          vramBytes: 24564 * BYTES_PER_MIB,
+          pciBusId: '0000:01:00.0',
+        },
+      ],
+    };
+
+    let info: ReturnType<typeof vi.spyOn>;
+    let warn: ReturnType<typeof vi.spyOn>;
+    let error: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      info = vi.spyOn(log, 'info').mockImplementation(() => undefined);
+      warn = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+      error = vi.spyOn(log, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function settled(promise: Promise<void>): () => boolean {
+      let done = false;
+      void promise.then(() => {
+        done = true;
+      });
+      return () => done;
+    }
+
+    // 8GiB cpu_only로 저장해 두고, 이후 조회는 16GiB를 돌려주게 한다.
+    async function storedThenChanged() {
+      const ctx = setup();
+      await ctx.detector.detect();
+      const stored = ctx.repository.get();
+      ctx.readSystem.mockImplementation(async () =>
+        cpuOnlySystem({ ramBytes: 16 * GIB }),
+      );
+      const saveDetected = vi.spyOn(ctx.repository, 'saveDetected');
+      return { ...ctx, stored, saveDetected };
+    }
+
+    it('기다리는 간격은 60초다', () => {
+      expect(HARDWARE_RECHECK_DELAY_MS).toBe(60_000);
+    });
+
+    it('저장본이 없으면 감지해 바로 저장한다', async () => {
+      const { detector, readSystem, reader } = setup();
+
+      await detector.refreshInBackground();
+
+      expect(readSystem).toHaveBeenCalledTimes(1);
+      expect(reader.getStoredHardware()?.ramBytes).toBe(8 * GIB);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(info).toHaveBeenCalledWith(
+        '시작 감지: 저장된 사양이 없어 감지해 저장했습니다',
+      );
+    });
+
+    it('저장된 행이 깨져 있으면 저장본이 없는 것처럼 감지해 덮어쓴다', async () => {
+      const { detector, readSystem, repository } = setup();
+      await detector.detect();
+      db.exec(`UPDATE hardware_profile SET gpus_json = '{}' WHERE id = 1`);
+      readSystem.mockClear();
+
+      await detector.refreshInBackground();
+
+      expect(readSystem).toHaveBeenCalledTimes(1);
+      expect(repository.get()?.gpus).toEqual([]);
+    });
+
+    it('저장본이 없고 감지도 실패하면 로그만 남기고 던지지 않는다', async () => {
+      const { detector, reader } = setup({
+        readSystem: async () => {
+          throw new Error('boom');
+        },
+      });
+
+      await expect(detector.refreshInBackground()).resolves.toBeUndefined();
+
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(reader.getStoredHardware()).toBeNull();
+    });
+
+    it.each([
+      ['cpu_only', cpuOnlySystem(), NO_NATIVE],
+      ['외장 GPU', RTX_SYSTEM, RTX_NATIVE],
+    ])(
+      '%s 결과가 저장본과 같으면 저장하지 않고 기다리지도 않는다',
+      async (_label, system, native) => {
+        const { detector, readSystem, repository } = setup({
+          readSystem: async () => system,
+          probeNative: async () => native,
+        });
+        await detector.detect();
+        const stored = repository.get();
+        const saveDetected = vi.spyOn(repository, 'saveDetected');
+
+        await detector.refreshInBackground();
+
+        expect(readSystem).toHaveBeenCalledTimes(2);
+        expect(saveDetected).not.toHaveBeenCalled();
+        expect(repository.get()).toEqual(stored);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(info).toHaveBeenCalledWith(
+          '시작 재감지: 저장된 사양과 같습니다',
+        );
+      },
+    );
+
+    it('다르면 바로 저장하지 않고, 간격 뒤 같은 결과가 나오면 저장한다', async () => {
+      const { detector, readSystem, reader, saveDetected } =
+        await storedThenChanged();
+
+      const refresh = detector.refreshInBackground();
+      const isDone = settled(refresh);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readSystem).toHaveBeenCalledTimes(2);
+      expect(saveDetected).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(
+        '시작 재감지: 저장된 사양과 달라 60초 뒤 다시 감지합니다',
+      );
+
+      await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS - 1);
+      expect(readSystem).toHaveBeenCalledTimes(2);
+      expect(isDone()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await refresh;
+      expect(readSystem).toHaveBeenCalledTimes(3);
+      expect(saveDetected).toHaveBeenCalledTimes(1);
+      expect(reader.getStoredHardware()?.ramBytes).toBe(16 * GIB);
+      expect(info).toHaveBeenCalledWith(
+        '시작 재감지: 바뀐 사양을 저장했습니다',
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('간격 뒤 결과가 첫 결과와 다르면 저장본을 두고 경고만 남긴다', async () => {
+      const { detector, readSystem, repository, stored, saveDetected } =
+        await storedThenChanged();
+      readSystem
+        .mockResolvedValueOnce(cpuOnlySystem({ ramBytes: 16 * GIB }))
+        .mockResolvedValueOnce(cpuOnlySystem({ ramBytes: 32 * GIB }));
+
+      const refresh = detector.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+      await refresh;
+
+      expect(readSystem).toHaveBeenCalledTimes(3);
+      expect(saveDetected).not.toHaveBeenCalled();
+      expect(repository.get()).toEqual(stored);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      // systeminformation과 nvidia-smi가 함께 GPU를 놓친 경우. 하나만 놓치면 병합이 메운다.
+      ['GPU가 0개인 결과', { ...RTX_SYSTEM, gpus: [] }, NO_NATIVE],
+      ['nvidia-smi가 실패해 VRAM만 다른 결과', RTX_SYSTEM, NO_NATIVE],
+    ])(
+      '%s가 한 번만 나오면 저장하지 않는다',
+      async (_label, transientSystem, transientNative) => {
+        const { detector, readSystem, probeNative, repository } = setup({
+          readSystem: async () => RTX_SYSTEM,
+          probeNative: async () => RTX_NATIVE,
+        });
+        await detector.detect();
+        const stored = repository.get();
+        readSystem.mockResolvedValueOnce(transientSystem);
+        probeNative.mockResolvedValueOnce(transientNative);
+
+        const refresh = detector.refreshInBackground();
+        await vi.advanceTimersByTimeAsync(0);
+        // 첫 결과가 저장본과 달라 두 번째 감지를 기다린다.
+        expect(vi.getTimerCount()).toBe(1);
+
+        await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+        await refresh;
+
+        expect(readSystem).toHaveBeenCalledTimes(3);
+        expect(repository.get()).toEqual(stored);
+        expect(warn).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      ['첫 감지', 1],
+      ['두 번째 감지', 2],
+    ])(
+      '%s가 실패해도 저장본이 남고 던지지 않는다',
+      async (_label, failingCall) => {
+        const { detector, readSystem, repository, stored, saveDetected } =
+          await storedThenChanged();
+        let calls = 0;
+        readSystem.mockImplementation(async () => {
+          calls += 1;
+          if (calls === failingCall) {
+            throw new Error('boom');
+          }
+          return cpuOnlySystem({ ramBytes: 16 * GIB });
+        });
+
+        const refresh = detector.refreshInBackground();
+        await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+
+        await expect(refresh).resolves.toBeUndefined();
+        expect(calls).toBe(failingCall);
+        expect(saveDetected).not.toHaveBeenCalled();
+        expect(repository.get()).toEqual(stored);
+        expect(warn).toHaveBeenCalledWith(
+          '시작 재감지 실패, 저장된 사양을 그대로 둡니다',
+          expect.any(HardwareDetectError),
+        );
+      },
+    );
+
+    it('감지가 끝나지 않으면 전체 타임아웃 뒤 저장본을 두고 끝난다', async () => {
+      const { detector, readSystem, repository, stored } =
+        await storedThenChanged();
+      readSystem.mockImplementation(() => new Promise(() => undefined));
+
+      const refresh = detector.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(HARDWARE_DETECT_TIMEOUT_MS);
+
+      await expect(refresh).resolves.toBeUndefined();
+      expect(repository.get()).toEqual(stored);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each<[string, (detector: HardwareDetector) => Promise<unknown>, number]>(
+      [
+        ['detect({ force: true })', (d) => d.detect({ force: true }), 16 * GIB],
+        ['saveOverride(null)', (d) => d.saveOverride(null), 16 * GIB],
+        [
+          'saveOverride(availableBytes)',
+          (d) => d.saveOverride({ availableBytes: 3 * GIB }),
+          8 * GIB,
+        ],
+      ],
+    )(
+      '기다리는 중에 %s가 오면 그 결과를 바로 저장하고, 간격이 지나도 더 감지·저장하지 않는다',
+      async (_label, userSave, expectedRam) => {
+        const { detector, readSystem, reader, saveDetected } =
+          await storedThenChanged();
+
+        const refresh = detector.refreshInBackground();
+        const isDone = settled(refresh);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(vi.getTimerCount()).toBe(1);
+
+        await userSave(detector);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(isDone()).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(info).toHaveBeenCalledWith(
+          '시작 재감지: 사용자가 사양을 저장해 그만둡니다',
+        );
+        const probes = readSystem.mock.calls.length;
+        const saves = saveDetected.mock.calls.length;
+
+        await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+
+        expect(readSystem).toHaveBeenCalledTimes(probes);
+        expect(saveDetected).toHaveBeenCalledTimes(saves);
+        expect(reader.getStoredHardware()?.ramBytes).toBe(expectedRam);
+      },
+    );
+
+    it('백그라운드 첫 감지 중에 detect({ force: true })가 오면 조회는 한 번이고 바로 저장하며, 뒤따르는 백그라운드 저장이 없다', async () => {
+      const { detector, readSystem, reader, saveDetected } =
+        await storedThenChanged();
+      const gate = deferred<SystemHardwareInput>();
+      readSystem.mockImplementationOnce(() => gate.promise);
+
+      const refresh = detector.refreshInBackground();
+      const userDetect = detector.detect({ force: true });
+      gate.resolve(cpuOnlySystem({ ramBytes: 16 * GIB }));
+
+      await expect(userDetect).resolves.toMatchObject({ ramBytes: 16 * GIB });
+      await vi.advanceTimersByTimeAsync(0);
+      await refresh;
+      await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+
+      expect(readSystem).toHaveBeenCalledTimes(2);
+      expect(saveDetected).toHaveBeenCalledTimes(1);
+      expect(reader.getStoredHardware()?.ramBytes).toBe(16 * GIB);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('두 번째 감지 중에 보정을 저장하면 그 뒤 백그라운드 결과로 덮지 않는다', async () => {
+      const { detector, readSystem, reader, saveDetected } =
+        await storedThenChanged();
+      const gate = deferred<SystemHardwareInput>();
+      readSystem
+        .mockResolvedValueOnce(cpuOnlySystem({ ramBytes: 16 * GIB }))
+        .mockImplementationOnce(() => gate.promise);
+
+      const refresh = detector.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+      expect(readSystem).toHaveBeenCalledTimes(3);
+      // 저장본이 있으면 보정 저장은 조회 없이 끝난다. 사용자는 8GiB 감지값과 보정을 받는다.
+      await expect(
+        detector.saveOverride({ availableBytes: 3 * GIB }),
+      ).resolves.toMatchObject({ ramBytes: 8 * GIB, availableBytes: 3 * GIB });
+      gate.resolve(cpuOnlySystem({ ramBytes: 16 * GIB }));
+      await refresh;
+
+      expect(saveDetected).not.toHaveBeenCalled();
+      expect(reader.getStoredHardware()?.ramBytes).toBe(8 * GIB);
+      expect(info).toHaveBeenCalledWith(
+        '시작 재감지: 사용자가 사양을 저장해 그만둡니다',
+      );
+    });
+
+    it('백그라운드 저장도 수동 보정 컬럼을 지우지 않는다', async () => {
+      const { detector, repository } = await storedThenChanged();
+      repository.saveOverride({ gpuId: null, availableBytes: 3 * GIB });
+
+      const refresh = detector.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(HARDWARE_RECHECK_DELAY_MS);
+      await refresh;
+
+      expect(repository.get()?.ramBytes).toBe(16 * GIB);
+      expect(repository.get()?.override?.availableBytes).toBe(3 * GIB);
+    });
+  });
+});
+
+describe('isSameDetection', () => {
+  const BASE = {
+    gpus: [
+      {
+        id: 'a',
+        name: 'GPU A',
+        vendor: 'nvidia',
+        vramBytes: 8 * GIB,
+        bandwidthBytesPerSec: 1,
+        memoryType: 'dedicated' as const,
+      },
+      {
+        id: null,
+        name: 'GPU B',
+        vendor: 'amd',
+        vramBytes: 4 * GIB,
+        bandwidthBytesPerSec: null,
+        memoryType: 'dedicated' as const,
+      },
+    ],
+    memoryType: 'dedicated' as const,
+    availableBytes: 8 * GIB,
+    bandwidthBytesPerSec: 1,
+    ramBytes: 16 * GIB,
+    cpuCores: 8,
+    cpuModel: 'Test CPU',
+    os: 'linux' as const,
+    confidence: 'detected' as const,
+  };
+
+  it('저장 전용 필드(detectedAt, override)는 보지 않는다', () => {
+    expect(
+      isSameDetection(BASE, {
+        ...BASE,
+        detectedAt: '2026-01-01T00:00:00.000Z',
+        override: { gpuId: null, availableBytes: GIB },
+      } as typeof BASE),
+    ).toBe(true);
+  });
+
+  it('GPU 순서가 다르면 다르다', () => {
+    expect(
+      isSameDetection(BASE, { ...BASE, gpus: [...BASE.gpus].reverse() }),
+    ).toBe(false);
+  });
+
+  it('GPU 항목의 필드 하나만 달라도 다르다', () => {
+    const [first, second] = BASE.gpus;
+    expect(
+      isSameDetection(BASE, {
+        ...BASE,
+        gpus: [first, { ...second, vramBytes: 2 * GIB }],
+      }),
+    ).toBe(false);
+  });
+
+  it('프로필 필드 하나만 달라도 다르다', () => {
+    expect(isSameDetection(BASE, { ...BASE, cpuCores: 4 })).toBe(false);
   });
 });

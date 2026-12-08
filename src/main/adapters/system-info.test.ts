@@ -48,7 +48,12 @@ function createDeps(
 }
 
 function emptyProbe(): NativeProbeResult {
-  return { nvidiaGpus: [], linuxAmdGpus: [], wiredLimitBytes: null };
+  return {
+    nvidiaGpus: [],
+    linuxAmdGpus: [],
+    wiredLimitBytes: null,
+    metalRecommendedBytes: null,
+  };
 }
 
 describe('system-info 어댑터', () => {
