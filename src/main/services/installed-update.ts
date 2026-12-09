@@ -1,12 +1,13 @@
 // F4-3 새 버전 확인. hf 행은 로컬 파일의 sha256을 등록 때 넣은 Hugging Face 저장소와 비교한다(명세 F4-3).
 // 저장소 쪽 판정(내용 일치, 후속 파일, 계보 확인)은 adapters/hf-hub.ts checkHfFileUpdate가 한다.
-// Ollama 행 판정은 아직 없다.
+// ollama 행 판정은 services/installed-update-ollama.ts가 한다.
 import path from 'node:path';
 import type {
   HfFileHashCache,
   InstalledModelRecord,
 } from '../db/installed-repository';
 import type { UpdateCheckResponse } from '../../shared/ipc';
+import type { OllamaUpdateInput } from './installed-update-ollama';
 
 export class UpdateTargetNotFoundError extends Error {
   readonly code = 'INSTALLED_NOT_FOUND';
@@ -22,14 +23,6 @@ export class UpdateFileNotFoundError extends Error {
     // 사용자 파일 경로는 메시지에 넣지 않는다(로그·응답 모두)
     super('등록한 파일을 찾을 수 없거나 읽을 수 없습니다');
     this.name = 'UpdateFileNotFoundError';
-  }
-}
-
-export class UpdateNotSupportedError extends Error {
-  readonly code = 'VALIDATION_ERROR';
-  constructor() {
-    super('Ollama 모델의 업데이트 확인은 아직 지원하지 않습니다');
-    this.name = 'UpdateNotSupportedError';
   }
 }
 
@@ -53,6 +46,9 @@ export type InstalledUpdateDeps = {
   hashFile: (filePath: string) => Promise<string>;
   // 저장소와 비교한다. 401·403·404는 판정 보류로 돌려주고, 연결 실패·한도는 HfHubError로 던진다
   checkHf: (input: HfFileCheckInput) => Promise<UpdateCheckResponse>;
+  // 레지스트리와 비교한다. 없는 태그는 판정 보류로 돌려주고, 연결 실패·한도는 OllamaRegistryError로,
+  // 태그·digest가 비었으면 OllamaRecordInvalidError로 던진다
+  checkOllama: (input: OllamaUpdateInput) => Promise<UpdateCheckResponse>;
 };
 
 // 저장소를 넣지 않은 행은 비교할 곳이 없다. 해시도 계산하지 않는다(큰 파일이면 수십 초가 걸린다).
@@ -133,10 +129,9 @@ export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
     return { sha256, sizeBytes: before.sizeBytes };
   }
 
-  async function run(installedId: number): Promise<UpdateCheckResponse> {
-    const record = deps.getActiveById(installedId);
-    if (record === null) throw new UpdateTargetNotFoundError(installedId);
-    if (record.source !== 'hf') throw new UpdateNotSupportedError();
+  async function checkHfRow(
+    record: InstalledModelRecord,
+  ): Promise<UpdateCheckResponse> {
     if (record.hfRepoId === null) return NO_SOURCE;
     if (record.filePath === null) throw new UpdateFileNotFoundError();
 
@@ -148,6 +143,21 @@ export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
       fileName: path.basename(record.filePath),
       quantization: record.quantization,
     });
+  }
+
+  async function run(installedId: number): Promise<UpdateCheckResponse> {
+    const record = deps.getActiveById(installedId);
+    if (record === null) throw new UpdateTargetNotFoundError(installedId);
+    // 출처를 모두 적는다. 출처가 늘면 여기서 타입 오류가 나서 다른 출처를 hf로 보내지 않는다.
+    switch (record.source) {
+      case 'ollama':
+        return deps.checkOllama({
+          ollamaTag: record.ollamaTag,
+          digest: record.digest,
+        });
+      case 'hf':
+        return checkHfRow(record);
+    }
   }
 
   return {

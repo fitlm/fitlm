@@ -601,7 +601,9 @@ export type InstalledCheckUpdateRequest = {
 
 // F4-3. 업데이트를 판정하지 못한 이유. 판정했으면 null이다.
 // - no_source: hf 행에 저장소가 없다(등록 때 넣지 않음)
-// - source_not_found: 저장소·태그가 없거나 접근할 수 없다(삭제와 비공개를 구분할 수 없다)
+// - source_not_found: 저장소·태그가 없거나 접근할 수 없다(삭제와 비공개를 구분할 수 없다).
+//   ollama 행은 공개 레지스트리 밖의 이름(hf.co/…, 개인 레지스트리)과, 레지스트리에 없는 이름으로
+//   로컬에서 만든 모델(ollama create·cp)도 여기다
 // - file_not_matched: 저장소에서 이 파일의 후속 파일을 하나로 정하지 못했거나,
 //   이 파일이 그 저장소에서 받은 것인지 확인하지 못했다
 export type UpdateUndeterminedReason =
@@ -609,6 +611,7 @@ export type UpdateUndeterminedReason =
   | 'source_not_found'
   | 'file_not_matched';
 
+// hf는 후속 파일(저장소 안 경로). ollama는 로컬에 없는 레이어이고 fileName은 레이어 종류(model, template 등)다
 export type UpdateChangedFile = {
   fileName: string;
   sizeBytes: number;
@@ -616,14 +619,20 @@ export type UpdateChangedFile = {
 
 // F4-3. installed:checkUpdate 응답
 export type UpdateCheckResponse = {
-  // hf는 로컬 파일 sha256 앞 12자. 계산하지 않았으면(no_source) null
+  // 계산하지 않았으면(no_source) null. hf는 로컬 파일 sha256의 앞 12자, ollama는 설치 digest의 앞 12자
   installedRevision: string | null;
-  // 최신 파일의 sha256 앞 12자. 판정하지 못했으면 null
+  // 판정하지 못했으면 null. hf는 최신 파일 sha256의 앞 12자.
+  // ollama는 레지스트리 태그 digest의 앞 12자(list 태그면 llamacpp 자식의 digest)이고,
+  // list의 다른 자식(Apple Silicon의 mlx 자식)과 같아 최신이면 설치 digest의 앞 12자다.
   latestRevision: string | null;
   // 판정하지 못했으면 false
   hasUpdate: boolean;
+  // 업데이트에 받아야 할 것. 업데이트가 없거나 셀 수 없으면 빈 배열
   changedFiles: UpdateChangedFile[];
-  downloadSizeBytes: number;
+  // changedFiles 크기의 합. 업데이트가 없으면 0, 셀 수 없으면 null
+  // (ollama: 로컬 Ollama에 물을 수 없거나, macOS에서 manifest list 태그라 어느 자식을 받을지 모르거나,
+  // 크기를 셀 자식 manifest를 받지 못함). ollama는 업데이트여도 레이어가 모두 로컬에 있으면 0이다
+  downloadSizeBytes: number | null;
   undeterminedReason: UpdateUndeterminedReason | null;
 };
 
@@ -846,10 +855,12 @@ export type FitlmApi = {
     // 오류: VALIDATION_ERROR(형식 오류, ollama 행 id는 remove로 지움),
     // INSTALLED_NOT_FOUND(없거나 이미 뺀 id), INTERNAL_ERROR.
     unregister: (input: InstalledUnregisterRequest) => Promise<IpcResult<null>>;
-    // 설치 항목의 새 버전을 확인한다(F4-3). 지금은 hf 행만 판정하고 ollama 행은 VALIDATION_ERROR다.
+    // 설치 항목의 새 버전을 확인한다(F4-3). 판정하지 못하면 오류가 아니라 undeterminedReason으로 알린다.
     // hf 행은 로컬 파일의 sha256을 계산해(크기·수정 시각이 같으면 저장한 값을 씀) 등록 때 넣은 저장소와 비교한다.
-    // 큰 파일의 첫 확인은 해시 계산만큼 걸린다. 판정하지 못하면 오류가 아니라 undeterminedReason으로 알린다.
-    // 오류: VALIDATION_ERROR, INSTALLED_NOT_FOUND(없거나 뺀 id), FILE_NOT_FOUND(로컬 파일이 없음),
+    // 큰 파일의 첫 확인은 해시 계산만큼 걸린다.
+    // ollama 행은 마지막 스캔의 digest를 Ollama 레지스트리 태그와 비교한다. Ollama가 꺼져 있어도 판정하고,
+    // 그때 업데이트면 받을 크기(downloadSizeBytes)만 null이다.
+    // 오류: VALIDATION_ERROR, INSTALLED_NOT_FOUND(없거나 뺀 id), FILE_NOT_FOUND(hf 행의 로컬 파일이 없음),
     // NETWORK_UNAVAILABLE, UPSTREAM_RATE_LIMITED, INTERNAL_ERROR.
     checkUpdate: (
       input: InstalledCheckUpdateRequest,

@@ -469,6 +469,72 @@ describe('createOllamaClient.deleteModel', () => {
   });
 });
 
+describe('createOllamaClient.hasBlob', () => {
+  const DIGEST = 'ab'.repeat(32);
+
+  it('HEAD /api/blobs/sha256:<digest>로 묻고 200이면 true', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return new Response(null, { status: 200 });
+      },
+    });
+
+    await expect(client.hasBlob(DIGEST)).resolves.toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      `http://ollama.test/api/blobs/sha256:${DIGEST}`,
+    );
+    expect(requests[0]?.init?.method).toBe('HEAD');
+  });
+
+  it('없으면(404) false', async () => {
+    const client = createOllamaClient({
+      fetch: async () => new Response(null, { status: 404 }),
+    });
+
+    await expect(client.hasBlob(DIGEST)).resolves.toBe(false);
+  });
+
+  it('200·404 밖의 응답과 연결 실패는 없다고 하지 않고 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 400 }),
+      }),
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 500 }),
+      }),
+      // 200만 있음으로 본다(204 등 다른 2xx는 Ollama가 주지 않는 답이다)
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 204 }),
+      }),
+    ]) {
+      await expectOllamaError(client.hasBlob(DIGEST), 'OLLAMA_UNAVAILABLE');
+    }
+  });
+
+  it('timeoutMs 안에 응답이 없으면 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    await expectOllamaError(client.hasBlob(DIGEST), 'OLLAMA_TIMEOUT');
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];

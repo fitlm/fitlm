@@ -6,7 +6,6 @@ import type {
 import type { UpdateCheckResponse } from '../../shared/ipc';
 import {
   UpdateFileNotFoundError,
-  UpdateNotSupportedError,
   UpdateTargetNotFoundError,
   createInstalledUpdateCheck,
   type InstalledUpdateDeps,
@@ -52,6 +51,7 @@ function makeDeps(overrides: Partial<InstalledUpdateDeps> = {}) {
     statFile: vi.fn(async (_p: string) => STAT),
     hashFile: vi.fn(async (_p: string) => SHA_NEW),
     checkHf: vi.fn(async () => UP_TO_DATE),
+    checkOllama: vi.fn(async () => UP_TO_DATE),
     ...overrides,
   } satisfies InstalledUpdateDeps;
   return deps;
@@ -69,23 +69,49 @@ describe('installed:checkUpdate 서비스 (명세 F4-3)', () => {
     );
   });
 
-  it('Ollama 행은 아직 확인하지 않고 VALIDATION_ERROR다', async () => {
+  it('ollama 행은 저장한 태그와 digest로 레지스트리 판정을 부르고 파일은 보지 않는다', async () => {
     const deps = makeDeps({
       getActiveById: vi.fn(() => ({
         ...HF,
         source: 'ollama' as const,
-        ollamaTag: 'qwen3:0.6b',
+        ollamaTag: 'Qwen3:0.6b',
+        digest: 'c'.repeat(64),
         filePath: null,
         hfRepoId: null,
       })),
     });
     const service = createInstalledUpdateCheck(deps);
 
-    const error = await service.check(HF.id).catch((e: unknown) => e);
-
-    expect(error).toBeInstanceOf(UpdateNotSupportedError);
-    expect((error as UpdateNotSupportedError).code).toBe('VALIDATION_ERROR');
+    expect(await service.check(HF.id)).toEqual(UP_TO_DATE);
+    expect(deps.checkOllama).toHaveBeenCalledWith({
+      ollamaTag: 'Qwen3:0.6b',
+      digest: 'c'.repeat(64),
+    });
     expect(deps.statFile).not.toHaveBeenCalled();
+    expect(deps.hashFile).not.toHaveBeenCalled();
+    expect(deps.checkHf).not.toHaveBeenCalled();
+  });
+
+  it('태그·digest가 빈 ollama 행도 저장 값 그대로 넘긴다(검사는 ollama 판정이 한다)', async () => {
+    const deps = makeDeps({
+      getActiveById: vi.fn(() => ({
+        ...HF,
+        source: 'ollama' as const,
+        ollamaTag: null,
+        digest: null,
+        filePath: null,
+        hfRepoId: null,
+      })),
+    });
+    const service = createInstalledUpdateCheck(deps);
+
+    await service.check(HF.id);
+
+    expect(deps.checkOllama).toHaveBeenCalledWith({
+      ollamaTag: null,
+      digest: null,
+    });
+    expect(deps.checkHf).not.toHaveBeenCalled();
   });
 
   it('저장소를 넣지 않은 hf 행은 해시를 계산하지 않고 no_source로 판정을 보류한다', async () => {
@@ -102,6 +128,7 @@ describe('installed:checkUpdate 서비스 (명세 F4-3)', () => {
       downloadSizeBytes: 0,
       undeterminedReason: 'no_source',
     });
+    expect(deps.checkOllama).not.toHaveBeenCalled();
     expect(deps.statFile).not.toHaveBeenCalled();
     expect(deps.hashFile).not.toHaveBeenCalled();
     expect(deps.checkHf).not.toHaveBeenCalled();
