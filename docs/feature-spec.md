@@ -455,7 +455,7 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 - `installed:list`는 현재 설치된 항목(`removedAt`이 null인 항목)만 `user.db`에서 읽어 반환한다. Ollama는 부르지 않는다.
 - 목록 항목(`InstalledModel`): `id`, `modelId`(번들 DB 미매칭 시 null), `model`, `ollamaTag`(`source: 'ollama'`일 때 값, `'hf'`는 null), `quantization`, `revisionSha`(null 가능), `hfRepoId`(수동 등록 때 넣은 Hugging Face 저장소 `owner/repo`. 넣지 않았거나 `'ollama'`면 null), `installedAt`, `source`, `sizeBytes`, `filePath`(`source: 'hf'`일 때 값, `'ollama'`는 null), `removedAt`(설치 중이면 null), `fileFound`(저장하지 않고 응답할 때 계산한다. `hf`는 `filePath`가 지금 일반 파일인지, `'ollama'`는 null)
 - 수동 등록은 Ollama 밖에서 받은 GGUF 파일(`source: 'hf'`)용이다. `installed:selectFile`로 단일 `.gguf` 파일 선택 대화상자(`dialog.showOpenDialog`)를 열어 경로를 고르고, `installed:create`가 Main에서 파일 크기를 읽어 `sizeBytes`를 채운 뒤 `modelId`(필수, 없으면 `MODEL_NOT_FOUND`), `quantization`, `revisionSha`(선택), `hfRepoId`(선택)와 함께 저장한다. 파일이 없거나 읽을 수 없으면 `FILE_NOT_FOUND`다.
-- `hfRepoId`는 파일을 받은 Hugging Face 저장소다. 새 버전 확인(F4-3)이 이 저장소와 비교한다. 주소(`https://huggingface.co/owner/repo`, 뒤에 `/blob/main/...` 같은 경로가 붙어도 됨)나 `owner/repo`를 받아 Main이 `owner/repo`로 바꿔 저장한다. 형식이 틀리면 `VALIDATION_ERROR`(사용자가 적은 값이므로 화면은 메시지를 입력 칸에 보여 준다), 비우면 null이다.
+- `hfRepoId`는 파일을 받은 Hugging Face 저장소다. 새 버전 확인(F4-3)이 이 저장소와 비교한다. 주소(`https://huggingface.co/owner/repo`, 뒤에 `/blob/main/...` 같은 경로가 붙거나 기본 포트 `:443`, git 주소의 `.git`이 붙어도 됨)나 `owner/repo`를 받아 Main이 `owner/repo`로 바꿔 저장한다. 이름 규칙은 Hub를 따라 `..`·`--`를 넣거나 `.git`으로 끝낼 수 없다. 형식이 틀리면 `VALIDATION_ERROR`(사용자가 적은 값이므로 화면은 메시지를 입력 칸에 보여 준다), 비우면 null이다.
 - 저장하는 `filePath`는 링크와 `..`을 푼 실제 경로다. 같은 파일(실제 경로가 같음)의 활성 hf 행이 이미 있으면 새 행을 만들지 않고 그 행의 `modelId`·`model`·`quantization`·`revisionSha`·`hfRepoId`·`sizeBytes`를 입력으로 덮는다. `id`·`installedAt`은 그대로이고, `revisionSha`·`hfRepoId`를 생략하면 null이 된다. 대소문자는 접지 않는다(대소문자를 구분하는 볼륨에서 다른 두 파일을 한 행으로 합치지 않기 위해).
 - `installed:create` **출력**: `{ item: InstalledModel, created }`. `created`는 새 행이면 true, 기존 행을 고쳤으면 false다.
 - **등록 해제** `installed:unregister`(`{ installedId }` → `null`): hf 행을 목록에서 뺀다(`removedAt`만 찍음). GGUF 파일은 앱이 받은 것이 아니고 다른 도구가 같이 쓸 수 있어 지우지 않으며, 파일이 없어도 뺄 수 있다. 없거나 이미 뺀 id면 `INSTALLED_NOT_FOUND`, ollama 행이면 `VALIDATION_ERROR`(F4-5로 지운다).
@@ -464,11 +464,11 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 ### F4-3 새 버전 확인
 
 - `hf`: 등록 때 넣은 저장소(`hfRepoId`, F4-2)의 `main` 파일 목록과 로컬 파일 내용을 비교한다. 기준 데이터의 `hfRepoId`는 원본(safetensors) 저장소라 쓰지 않는다. 같은 모델·양자화라도 GGUF 저장소마다 파일이 다르고 같은 저장소 안에서도 파일이 바뀌므로 이름이 아니라 sha256으로 비교한다. `revisionSha`는 비교에 쓰지 않는다(사용자 메모).
-  1. 로컬 파일의 sha256을 계산한다. 계산한 때의 크기·수정 시각과 함께 저장해 두고, 둘이 그대로면 다시 계산하지 않는다(수십 GB 파일은 10초 넘게 걸린다).
+  1. 로컬 파일의 sha256을 계산한다. 계산한 때의 크기·수정 시각과 함께 저장해 두고, 둘이 그대로면 다시 계산하지 않는다(수십 GB 파일은 10초 넘게 걸린다). 같은 파일(경로·크기·수정 시각)을 계산하는 중에 다시 확인하면 그 계산을 같이 쓰고, 2~5는 확인마다 그때의 등록 값으로 한다. 읽기가 30초 동안 나아가지 않으면 멈춘 것으로 보고 `FILE_NOT_FOUND`다.
   2. Hugging Face Hub tree API로 저장소 `main`의 파일 목록을 다음 쪽까지 받는다(최대 10쪽).
   3. LFS sha256이 로컬 sha256과 같은 파일이 있으면 최신이다. 이름은 보지 않는다.
-  4. 없으면 후속 파일을 하나 고른다. 로컬 파일과 이름이 같은 파일, 없으면 같은 양자화의 파일이다. 양자화는 이름에서 앞뒤가 다른 글자로 끊긴 것만 같다고 보고(`Q4_0`은 `Q4_0_4_4`와 다르다), `mmproj` 파일은 빼며, 분할 GGUF(`-00001-of-00003`)는 등록한 조각과 번호가 같은 조각만 본다. 없거나 여럿이면 판정하지 않는다.
-  5. Hugging Face LFS batch API로 로컬 sha256이 이 저장소에 올라온 적이 있는지 확인한다. 있으면 `hasUpdate: true`이고 `changedFiles`·`downloadSizeBytes`는 후속 파일이다. 없으면(다른 저장소에서 받은 파일) 판정하지 않는다.
+  4. 없으면 후속 파일을 하나 고른다. 로컬 파일과 이름이 같은 파일, 없으면 같은 양자화의 파일이다. 양자화는 이름에서 앞뒤가 다른 글자로 끊긴 것만 같다고 보고(`Q4_0`은 `Q4_0_4_4`와 다르다), `mmproj` 파일은 빼며, 분할 GGUF(`-00001-of-00003`)는 등록한 조각과 번호가 같은 조각만 본다. 없거나 여럿이면 판정하지 않는다. 분할 GGUF는 등록한 조각으로만 판정하므로 다른 조각만 바뀐 업데이트는 찾지 못한다(다시 양자화하면 모든 조각이 바뀌어 찾는다).
+  5. Hugging Face LFS batch API로 로컬 sha256이 이 저장소에 올라온 적이 있는지 확인한다. 받을 수 있는 객체이거나 소유자가 지운 객체(객체 오류 410)면 올라온 적이 있다. 있으면 `hasUpdate: true`이고 `changedFiles`·`downloadSizeBytes`는 후속 파일이다. 분할 GGUF면 같은 폴더에서 이름과 조각 수가 같은 조각 전체와 그 합이다. 없거나(404, 다른 저장소에서 받은 파일) 그 밖의 4xx 객체 오류(409·422 등, 다시 물어도 같다)면 판정하지 않는다. 객체 오류가 5xx면 `NETWORK_UNAVAILABLE`이다.
 - `hf`의 `installedRevision`·`latestRevision`은 로컬 파일과 최신 파일 sha256의 앞 12자다.
 - 판정하지 못하면 오류 대신 `hasUpdate: false`, `latestRevision: null`과 이유 `undeterminedReason`을 돌려준다.
   - `no_source`: 저장소를 넣지 않은 행. 해시를 계산하지 않아 `installedRevision`도 null이다.
@@ -739,7 +739,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 
 **받기 진행 이벤트** (`installed:pull:progress`)
 
-- `status`는 문자열이다. 끝 값은 `success`(성공, Ollama가 보낸 마지막 줄), `cancelled`(취소), `failed`(실패) 셋이고, 취소·실패는 Main이 같은 모양의 이벤트를 한 번 더 보낸다. 실패에는 `code`(9장 에러 코드)가 따라온다.
+- `status`는 문자열이다. 끝 값은 `success`(성공, Ollama가 보낸 마지막 줄), `cancelled`(취소), `failed`(실패) 셋이고, 취소·실패는 Main이 같은 모양의 이벤트를 한 번 더 보낸다. 실패에는 `code`(11장 에러 코드)가 따라온다.
 - 그 밖의 값(`pulling manifest` 등)은 Ollama가 보낸 진행 단계 문구라 화면 판단에 쓰지 않는다.
 - 설치 모델 탭(`installed:pull`)과 챗봇 비교(F5-3)가 같은 이벤트를 쓴다.
 
@@ -813,7 +813,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 
 | 코드                         | 상황                                                         | 화면 처리                                            |
 | ---------------------------- | ------------------------------------------------------------ | ---------------------------------------------------- |
-| `VALIDATION_ERROR`           | 요청 값 형식 오류                                            | 개발 중에만 보이는 오류                              |
+| `VALIDATION_ERROR`           | 요청 값 형식 오류                                            | 개발 중에만 보이는 오류(사용자 입력은 표 아래)       |
 | `MODEL_NOT_FOUND`            | 없는 `modelId`                                               | 목록으로 돌아감                                      |
 | `GPU_NOT_FOUND`              | 없는 `gpuId`                                                 | GPU 목록 새로고침 후 다시 선택                       |
 | `RECOMMENDATION_NOT_FOUND`   | 없는 `recommendationId`                                      | 다시 추천                                            |
@@ -841,6 +841,8 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `TEST_SET_NOT_FOUND`         | 없는 `testSetId`                                             | 세트 목록 새로고침                                   |
 | `LOG_UNAVAILABLE`            | Ollama 로그 파일·저널을 찾지 못하거나 읽을 권한이 없음       | 로그 위치 안내                                       |
 | `INTERNAL_ERROR`             | 그 외                                                        | 로그 파일 경로 안내                                  |
+
+`VALIDATION_ERROR`는 앱이 만든 요청 값이 틀렸을 때라 개발 중에만 보인다. 다만 사용자가 직접 적은 값(F4-2 `hfRepoId`)이 틀렸으면 그 메시지를 입력 칸에 보여 준다.
 
 ## 12. 비기능 요구사항
 
@@ -888,3 +890,4 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)·설치 목록(F4-1 매칭)에서 어떻게 다룰지
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
+- [ ] 새 버전 확인(F4-3)의 진행률·취소: hf 행은 해시 계산이 수십 초 걸리는데 지금은 `installed:checkUpdate` 요청 하나로 끝까지 기다린다(읽기가 30초 멈추면 끝낸다). 오래 걸리는 작업 규칙(`docs/agent-coding-rules.md` 6장)대로 id를 먼저 돌려주고 진행률은 이벤트, 취소는 `AbortController`로 바꿀지. ollama 행과 함께 정하고, 화면은 이 계약이 정해진 뒤에 붙인다
