@@ -453,20 +453,31 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 ### F4-2 설치 기록 목록·수동 등록
 
 - `installed:list`는 현재 설치된 항목(`removedAt`이 null인 항목)만 `user.db`에서 읽어 반환한다. Ollama는 부르지 않는다.
-- 목록 항목(`InstalledModel`): `id`, `modelId`(번들 DB 미매칭 시 null), `model`, `ollamaTag`(`source: 'ollama'`일 때 값, `'hf'`는 null), `quantization`, `revisionSha`(null 가능), `installedAt`, `source`, `sizeBytes`, `filePath`(`source: 'hf'`일 때 값, `'ollama'`는 null), `removedAt`(설치 중이면 null), `fileFound`(저장하지 않고 응답할 때 계산한다. `hf`는 `filePath`가 지금 일반 파일인지, `'ollama'`는 null)
-- 수동 등록은 Ollama 밖에서 받은 GGUF 파일(`source: 'hf'`)용이다. `installed:selectFile`로 단일 `.gguf` 파일 선택 대화상자(`dialog.showOpenDialog`)를 열어 경로를 고르고, `installed:create`가 Main에서 파일 크기를 읽어 `sizeBytes`를 채운 뒤 `modelId`(필수, 없으면 `MODEL_NOT_FOUND`), `quantization`, `revisionSha`(선택)와 함께 저장한다. 파일이 없거나 읽을 수 없으면 `FILE_NOT_FOUND`다.
-- 저장하는 `filePath`는 링크와 `..`을 푼 실제 경로다. 같은 파일(실제 경로가 같음)의 활성 hf 행이 이미 있으면 새 행을 만들지 않고 그 행의 `modelId`·`model`·`quantization`·`revisionSha`·`sizeBytes`를 입력으로 덮는다. `id`·`installedAt`은 그대로이고, `revisionSha`를 생략하면 null이 된다. 대소문자는 접지 않는다(대소문자를 구분하는 볼륨에서 다른 두 파일을 한 행으로 합치지 않기 위해).
+- 목록 항목(`InstalledModel`): `id`, `modelId`(번들 DB 미매칭 시 null), `model`, `ollamaTag`(`source: 'ollama'`일 때 값, `'hf'`는 null), `quantization`, `revisionSha`(null 가능), `hfRepoId`(수동 등록 때 넣은 Hugging Face 저장소 `owner/repo`. 넣지 않았거나 `'ollama'`면 null), `installedAt`, `source`, `sizeBytes`, `filePath`(`source: 'hf'`일 때 값, `'ollama'`는 null), `removedAt`(설치 중이면 null), `fileFound`(저장하지 않고 응답할 때 계산한다. `hf`는 `filePath`가 지금 일반 파일인지, `'ollama'`는 null)
+- 수동 등록은 Ollama 밖에서 받은 GGUF 파일(`source: 'hf'`)용이다. `installed:selectFile`로 단일 `.gguf` 파일 선택 대화상자(`dialog.showOpenDialog`)를 열어 경로를 고르고, `installed:create`가 Main에서 파일 크기를 읽어 `sizeBytes`를 채운 뒤 `modelId`(필수, 없으면 `MODEL_NOT_FOUND`), `quantization`, `revisionSha`(선택), `hfRepoId`(선택)와 함께 저장한다. 파일이 없거나 읽을 수 없으면 `FILE_NOT_FOUND`다.
+- `hfRepoId`는 파일을 받은 Hugging Face 저장소다. 새 버전 확인(F4-3)이 이 저장소와 비교한다. 주소(`https://huggingface.co/owner/repo`, 뒤에 `/blob/main/...` 같은 경로가 붙어도 됨)나 `owner/repo`를 받아 Main이 `owner/repo`로 바꿔 저장한다. 형식이 틀리면 `VALIDATION_ERROR`(사용자가 적은 값이므로 화면은 메시지를 입력 칸에 보여 준다), 비우면 null이다.
+- 저장하는 `filePath`는 링크와 `..`을 푼 실제 경로다. 같은 파일(실제 경로가 같음)의 활성 hf 행이 이미 있으면 새 행을 만들지 않고 그 행의 `modelId`·`model`·`quantization`·`revisionSha`·`hfRepoId`·`sizeBytes`를 입력으로 덮는다. `id`·`installedAt`은 그대로이고, `revisionSha`·`hfRepoId`를 생략하면 null이 된다. 대소문자는 접지 않는다(대소문자를 구분하는 볼륨에서 다른 두 파일을 한 행으로 합치지 않기 위해).
 - `installed:create` **출력**: `{ item: InstalledModel, created }`. `created`는 새 행이면 true, 기존 행을 고쳤으면 false다.
 - **등록 해제** `installed:unregister`(`{ installedId }` → `null`): hf 행을 목록에서 뺀다(`removedAt`만 찍음). GGUF 파일은 앱이 받은 것이 아니고 다른 도구가 같이 쓸 수 있어 지우지 않으며, 파일이 없어도 뺄 수 있다. 없거나 이미 뺀 id면 `INSTALLED_NOT_FOUND`, ollama 행이면 `VALIDATION_ERROR`(F4-5로 지운다).
 - 파일이 없어도(`fileFound: false`) 자동으로 빼지 않는다. 외장·네트워크 드라이브가 잠시 빠졌을 때 사용자가 넣은 값을 잃지 않기 위해서다. 등록 해제한 뒤 같은 파일을 다시 등록하면 새 행이 된다.
 
 ### F4-3 새 버전 확인
 
-- `hf`: `modelId`로 연결된 저장소(`hfRepoId`)의 최신 커밋 sha와 파일 목록을 Hugging Face Hub API로 조회해 설치 당시 `revisionSha`와 비교한다. 설치한 양자화 파일이 바뀐 경우만 변경으로 보며, `revisionSha`가 없으면 `installedRevision: null`, `hasUpdate: false`를 돌려준다.
+- `hf`: 등록 때 넣은 저장소(`hfRepoId`, F4-2)의 `main` 파일 목록과 로컬 파일 내용을 비교한다. 기준 데이터의 `hfRepoId`는 원본(safetensors) 저장소라 쓰지 않는다. 같은 모델·양자화라도 GGUF 저장소마다 파일이 다르고 같은 저장소 안에서도 파일이 바뀌므로 이름이 아니라 sha256으로 비교한다. `revisionSha`는 비교에 쓰지 않는다(사용자 메모).
+  1. 로컬 파일의 sha256을 계산한다. 계산한 때의 크기·수정 시각과 함께 저장해 두고, 둘이 그대로면 다시 계산하지 않는다(수십 GB 파일은 10초 넘게 걸린다).
+  2. Hugging Face Hub tree API로 저장소 `main`의 파일 목록을 다음 쪽까지 받는다(최대 10쪽).
+  3. LFS sha256이 로컬 sha256과 같은 파일이 있으면 최신이다. 이름은 보지 않는다.
+  4. 없으면 후속 파일을 하나 고른다. 로컬 파일과 이름이 같은 파일, 없으면 같은 양자화의 파일이다. 양자화는 이름에서 앞뒤가 다른 글자로 끊긴 것만 같다고 보고(`Q4_0`은 `Q4_0_4_4`와 다르다), `mmproj` 파일은 빼며, 분할 GGUF(`-00001-of-00003`)는 등록한 조각과 번호가 같은 조각만 본다. 없거나 여럿이면 판정하지 않는다.
+  5. Hugging Face LFS batch API로 로컬 sha256이 이 저장소에 올라온 적이 있는지 확인한다. 있으면 `hasUpdate: true`이고 `changedFiles`·`downloadSizeBytes`는 후속 파일이다. 없으면(다른 저장소에서 받은 파일) 판정하지 않는다.
+- `hf`의 `installedRevision`·`latestRevision`은 로컬 파일과 최신 파일 sha256의 앞 12자다.
+- 판정하지 못하면 오류 대신 `hasUpdate: false`, `latestRevision: null`과 이유 `undeterminedReason`을 돌려준다.
+  - `no_source`: 저장소를 넣지 않은 행. 해시를 계산하지 않아 `installedRevision`도 null이다.
+  - `source_not_found`: 저장소가 401·403·404다. 삭제·비공개·접근 승인 필요를 구분하지 않는다.
+  - `file_not_matched`: 후속 파일이 없거나 여럿이거나, 로컬 파일이 이 저장소에 올라온 적이 없거나, 파일 목록이 10쪽을 넘어 다 보지 못했다.
 - `ollama`: `ollamaTag`로 Ollama 레지스트리의 태그 manifest와 로컬 다이제스트를 비교한다(로컬 커스텀 모델 등 레지스트리에 없는 태그는 오류로 처리하지 않고 `hasUpdate: false`, 동작 방식 검증 필요).
 - 없는 `installedId`이거나 이미 삭제된 항목(`removedAt`이 null이 아님)은 확인 대상에서 제외하고 `INSTALLED_NOT_FOUND`를 돌려준다.
-- **출력**: `UpdateCheckResponse` — `installedRevision`(null 가능), `latestRevision`(null 가능), `hasUpdate`, `changedFiles[]`(`fileName`, `sizeBytes`), `downloadSizeBytes`
-- 네트워크가 없으면 `NETWORK_UNAVAILABLE`, 요청 한도에 걸리면 `UPSTREAM_RATE_LIMITED`.
+- **출력**: `UpdateCheckResponse` — `installedRevision`(null 가능), `latestRevision`(null 가능), `hasUpdate`, `changedFiles[]`(`fileName`, `sizeBytes`), `downloadSizeBytes`, `undeterminedReason`(판정했으면 null)
+- 네트워크가 없거나 서버 오류(5xx)·응답 없음(요청당 30초)이면 `NETWORK_UNAVAILABLE`, 요청 한도에 걸리면 `UPSTREAM_RATE_LIMITED`. `hf` 행의 파일이 없거나 읽을 수 없으면 `FILE_NOT_FOUND`.
 
 ### F4-4 모델 설치
 
@@ -690,7 +701,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `installed:scan`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
 | `installed:list`            | invoke | —                                                                                               | `{ items: InstalledModel[] }`                                                    |
 | `installed:selectFile`      | invoke | —                                                                                               | `{ filePath }` 또는 `null`(취소)                                                 |
-| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, filePath }`                                             | `{ item: InstalledModel, created }`                                              |
+| `installed:create`          | invoke | `{ modelId, quantization, revisionSha?, hfRepoId?, filePath }`                                  | `{ item: InstalledModel, created }`                                              |
 | `installed:unregister`      | invoke | `{ installedId }`                                                                               | `null`                                                                           |
 | `installed:checkUpdate`     | invoke | `{ installedId }`                                                                               | UpdateCheckResponse                                                              |
 | `installed:pull`            | invoke | `{ ollamaTag, sessionId? }`                                                                     | `{ jobId }`                                                                      |
@@ -775,6 +786,8 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | InstalledModel            | `ollamaTag`, `source`, `sizeBytes`, `filePath`, `removedAt`                                                                                      | 추가      | 자동 감지(F4-1)                                |
 | InstalledModel            | `modelId`                                                                                                                                        | null 허용 | 번들 DB에 없는 로컬 설치 모델                  |
 | InstalledModel            | `fileFound`                                                                                                                                      | 추가      | 수동 등록 파일이 사라졌는지 표시(F4-2)         |
+| InstalledModel            | `hfRepoId`                                                                                                                                       | 추가      | 수동 등록 파일의 출처 저장소(F4-2·F4-3)        |
+| UpdateCheckResponse       | `undeterminedReason`                                                                                                                             | 추가      | 판정하지 못한 이유(F4-3)                       |
 | GpuInfo                   | `id`                                                                                                                                             | null 허용 | 번들 DB에 없는 감지 GPU                        |
 | 용량·대역폭 필드          | `*Bytes`, `bandwidthBytesPerSec`                                                                                                                 | 단위 변경 | 정수 바이트 통일(표시는 렌더러 처리)           |
 | ScoreEntry, ScoreChange   | `modelId`                                                                                                                                        | null 허용 | 번들 DB에 없는 리더보드 모델                   |
