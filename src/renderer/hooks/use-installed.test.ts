@@ -22,6 +22,7 @@ describe('mergeRegistered', () => {
     ollamaTag: null,
     quantization,
     revisionSha: null,
+    hfRepoId: null,
     installedAt: '2026-12-06T00:00:00.000Z',
     source: 'hf',
     sizeBytes: 1,

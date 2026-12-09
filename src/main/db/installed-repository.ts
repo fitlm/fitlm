@@ -18,6 +18,9 @@ import {
 export type InstalledModelRecord = ExistingInstalledRecord<number, string> & {
   // F4-4가 비교 세션과 함께 새로 받은 모델만 값이 있다(docs/db-schema.md 6.8)
   addedBySessionId: number | null;
+  // 수동 등록(F4-2)한 파일을 받은 Hugging Face 저장소(owner/repo). 새 버전 확인(F4-3)이 쓴다.
+  // 사용자가 알려 주지 않았거나 Ollama 행이면 null.
+  hfRepoId: string | null;
 };
 
 export type CreateManualInstalledInput = {
@@ -27,7 +30,16 @@ export type CreateManualInstalledInput = {
   quantization: string | null;
   revisionSha: string | null;
   sizeBytes: number;
+  // 호출자가 owner/repo로 정리한 값. 모르면 null
+  hfRepoId: string | null;
   installedAt?: string;
+};
+
+// 로컬 파일 sha256 캐시. sizeBytes·mtimeMs는 해시를 낸 시점의 파일 값이고, 둘 다 지금 파일과 같을 때만 sha256을 다시 쓴다.
+export type HfFileHashCache = {
+  sha256: string;
+  sizeBytes: number;
+  mtimeMs: number;
 };
 
 export type ManualHfUpsertResult = {
@@ -54,6 +66,10 @@ export type InstalledRepository = {
   upsertManualHf: (input: CreateManualInstalledInput) => ManualHfUpsertResult;
   // 활성 hf 행에 removed_at만 찍는다(등록 해제, F4-2). ollama 행·이미 뺀 행·없는 id면 false.
   unregisterHf: (id: number, removedAt?: string) => boolean;
+  // 활성 hf 행의 sha256 캐시. 행이 없거나 빠졌거나 ollama 행이거나 캐시 컬럼 셋 중 하나라도 비었으면 null.
+  getHfFileHash: (id: number) => HfFileHashCache | null;
+  // 활성 hf 행에 캐시를 덮어쓴다. 맞는 행이 없으면 false(해시를 내는 동안 등록이 해제됐을 수 있다).
+  saveHfFileHash: (id: number, cache: HfFileHashCache) => boolean;
   applyOllamaSyncDiff: (diff: OllamaSyncDiffInput) => void;
   markRemoved: (id: number, removedAt?: string) => boolean;
   // 활성 ollama 행 중 태그가 같은 것(대소문자·:latest 무시)에 세션 id를 남긴다.
@@ -63,7 +79,7 @@ export type InstalledRepository = {
 
 const INSTALLED_COLUMNS = `id, model_id, model_name, source, ollama_tag, file_path,
   quantization, revision_sha, digest, size_bytes, installed_at, removed_at,
-  added_by_session_id`;
+  added_by_session_id, hf_repo_id`;
 
 function readSource(row: Row): 'ollama' | 'hf' {
   const source = readString(row, 'source');
@@ -88,6 +104,7 @@ function toInstalledModelRecord(row: Row): InstalledModelRecord {
     filePath: readNullableString(row, 'file_path'),
     removedAt: readNullableString(row, 'removed_at'),
     addedBySessionId: readNullableNumber(row, 'added_by_session_id'),
+    hfRepoId: readNullableString(row, 'hf_repo_id'),
   };
 }
 
@@ -123,24 +140,38 @@ export function createInstalledRepository(
   );
   // ON CONFLICT의 WHERE는 부분 유일 인덱스 installed_models_active_file(0004)의 WHERE와 항 순서까지 같아야 한다.
   // lastInsertRowid는 갱신 경로에서 앞선 INSERT 값이 남으므로 RETURNING으로 id를 받는다.
+  // file_sha256 계열은 DO UPDATE에서 건드리지 않는다. 같은 파일을 다시 등록해도 크기·수정 시각이 같으면 해시가 유효하고,
+  // 파일이 바뀌었으면 캐시를 쓰는 쪽이 크기·수정 시각 불일치로 무효로 본다.
   const upsertManualHfStmt = db.prepare(
     `INSERT INTO installed_models (
        model_id, model_name, source, ollama_tag, file_path,
-       quantization, revision_sha, digest, size_bytes, installed_at, removed_at
-     ) VALUES (?, ?, 'hf', NULL, ?, ?, ?, NULL, ?, ?, NULL)
+       quantization, revision_sha, digest, size_bytes, installed_at, removed_at,
+       hf_repo_id
+     ) VALUES (?, ?, 'hf', NULL, ?, ?, ?, NULL, ?, ?, NULL, ?)
      ON CONFLICT (file_path) WHERE removed_at IS NULL AND source = 'hf'
      DO UPDATE SET
        model_id = excluded.model_id,
        model_name = excluded.model_name,
        quantization = excluded.quantization,
        revision_sha = excluded.revision_sha,
-       size_bytes = excluded.size_bytes
+       size_bytes = excluded.size_bytes,
+       hf_repo_id = excluded.hf_repo_id
      RETURNING id`,
   );
   // markRemoved와 달리 출처를 거른다. ollama 행은 Ollama에서 지워야 하므로(F4-5) 여기서 빼지 않는다.
   const unregisterHfStmt = db.prepare(
     `UPDATE installed_models
         SET removed_at = ?
+      WHERE id = ? AND source = 'hf' AND removed_at IS NULL`,
+  );
+  const selectHfFileHash = db.prepare(
+    `SELECT file_sha256, file_sha256_size_bytes, file_sha256_mtime_ms
+       FROM installed_models
+      WHERE id = ? AND source = 'hf' AND removed_at IS NULL`,
+  );
+  const saveHfFileHashStmt = db.prepare(
+    `UPDATE installed_models
+        SET file_sha256 = ?, file_sha256_size_bytes = ?, file_sha256_mtime_ms = ?
       WHERE id = ? AND source = 'hf' AND removed_at IS NULL`,
   );
   const markRemovedStmt = db.prepare(
@@ -227,6 +258,7 @@ export function createInstalledRepository(
           input.revisionSha,
           input.sizeBytes,
           installedAt,
+          input.hfRepoId,
         );
         const record = row ? getById(readNumber(row, 'id')) : null;
         if (!record) {
@@ -238,6 +270,29 @@ export function createInstalledRepository(
 
     unregisterHf(id, removedAt) {
       const result = unregisterHfStmt.run(removedAt ?? now().toISOString(), id);
+      return Number(result.changes) > 0;
+    },
+
+    getHfFileHash(id) {
+      const row = selectHfFileHash.get(id);
+      if (!row) return null;
+      const sha256 = readNullableString(row, 'file_sha256');
+      const sizeBytes = readNullableNumber(row, 'file_sha256_size_bytes');
+      const mtimeMs = readNullableNumber(row, 'file_sha256_mtime_ms');
+      // 셋이 한 묶음이라 하나라도 비면 어느 파일 상태의 해시인지 알 수 없다.
+      if (sha256 === null || sizeBytes === null || mtimeMs === null) {
+        return null;
+      }
+      return { sha256, sizeBytes, mtimeMs };
+    },
+
+    saveHfFileHash(id, cache) {
+      const result = saveHfFileHashStmt.run(
+        cache.sha256,
+        cache.sizeBytes,
+        cache.mtimeMs,
+        id,
+      );
       return Number(result.changes) > 0;
     },
 

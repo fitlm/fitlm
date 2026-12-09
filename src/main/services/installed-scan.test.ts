@@ -252,6 +252,7 @@ describe('scanInstalledModels', () => {
       quantization: 'Q4_K_M',
       revisionSha: 'rev1',
       sizeBytes: 500_000_000,
+      hfRepoId: null,
       installedAt: T0,
     });
 

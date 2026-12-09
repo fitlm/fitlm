@@ -5,6 +5,7 @@ import {
   PullTagNotAllowedError,
   type InstalledPullService,
 } from '../services/installed-pull';
+import { HfHubError } from '../adapters/hf-hub';
 import { OllamaError } from '../adapters/ollama';
 import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';
@@ -12,6 +13,7 @@ import type { InstalledScanResult } from '../services/installed-scan';
 import {
   ManualFileNotFoundError,
   ManualInstalledNotFoundError,
+  ManualInvalidRepoError,
   ManualModelNotFoundError,
   ManualNotHfError,
 } from '../services/installed-manual';
@@ -21,7 +23,14 @@ import {
   ModelPullInProgressError,
   type InstalledRemoveService,
 } from '../services/installed-remove';
+import {
+  UpdateFileNotFoundError,
+  UpdateNotSupportedError,
+  UpdateTargetNotFoundError,
+  type InstalledUpdateService,
+} from '../services/installed-update';
 import { LocalModelBusyError } from '../services/local-model-lock';
+import type { UpdateCheckResponse } from '../../shared/ipc';
 import {
   createInstalledHandlers,
   toInstalledModel,
@@ -40,6 +49,7 @@ const RECORD: InstalledModelRecord = {
   source: 'ollama',
   sizeBytes: 522_000_000,
   filePath: null,
+  hfRepoId: null,
   removedAt: null,
   addedBySessionId: null,
 };
@@ -81,6 +91,7 @@ describe('installed:scan', () => {
             ollamaTag: 'qwen3:0.6b',
             quantization: 'Q4_K_M',
             revisionSha: null,
+            hfRepoId: null,
             installedAt: '2026-12-06T00:00:00.000Z',
             source: 'ollama',
             sizeBytes: 522_000_000,
@@ -111,6 +122,7 @@ describe('installed:scan', () => {
         ...scanResult(),
         items: [RECORD, hf(2, '/models/here.gguf'), hf(3, '/models/gone.gguf')],
       }),
+      null,
       null,
       null,
       null,
@@ -383,6 +395,7 @@ describe('installed:list · installed:selectFile · installed:create', () => {
       null,
       manualDeps(),
       null,
+      null,
       async () => false,
     );
 
@@ -488,6 +501,31 @@ describe('installed:list · installed:selectFile · installed:create', () => {
     expect(result.ok && result.data.item.id).toBe(HF_RECORD.id);
   });
 
+  it('hfRepoId는 앞뒤 공백을 지워 서비스에 넘기고, 응답 항목에도 hfRepoId가 있다', async () => {
+    const deps = manualDeps({
+      service: {
+        create: vi.fn(async () => ({
+          record: { ...HF_RECORD, hfRepoId: 'owner/repo' },
+          created: true,
+        })),
+        unregister: vi.fn(),
+      },
+    });
+    const handlers = createInstalledHandlers(null, null, deps);
+
+    const result = await handlers.create({
+      ...VALID_INPUT,
+      hfRepoId: ' https://huggingface.co/owner/repo ',
+    });
+
+    expect(deps.service.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hfRepoId: 'https://huggingface.co/owner/repo',
+      }),
+    );
+    expect(result.ok && result.data.item.hfRepoId).toBe('owner/repo');
+  });
+
   it('revisionSha를 생략하면 서비스에도 생략해서 넘긴다', async () => {
     const deps = manualDeps();
     const handlers = createInstalledHandlers(null, null, deps);
@@ -513,6 +551,8 @@ describe('installed:list · installed:selectFile · installed:create', () => {
       { ...VALID_INPUT, filePath: '/models/a.bin' },
       { ...VALID_INPUT, filePath: '/models/a.gguf\0' },
       { ...VALID_INPUT, sizeBytes: 1 },
+      { ...VALID_INPUT, hfRepoId: 1 },
+      { ...VALID_INPUT, hfRepoId: 'a'.repeat(501) },
     ]) {
       expect(await handlers.create(raw)).toMatchObject({
         ok: false,
@@ -537,6 +577,7 @@ describe('installed:list · installed:selectFile · installed:create', () => {
     for (const [error, code] of [
       [new ManualModelNotFoundError('x'), 'MODEL_NOT_FOUND'],
       [new ManualFileNotFoundError(), 'FILE_NOT_FOUND'],
+      [new ManualInvalidRepoError(), 'VALIDATION_ERROR'],
     ] as const) {
       const handlers = createInstalledHandlers(
         null,
@@ -785,5 +826,113 @@ describe('installed:remove', () => {
     const result = await handlers.remove({ ollamaTag: 'qwen3:8b' });
 
     expect(result.ok === false && result.code).toBe('INTERNAL_ERROR');
+  });
+});
+
+describe('installed:checkUpdate', () => {
+  const RESPONSE: UpdateCheckResponse = {
+    installedRevision: 'aaaaaaaaaaaa',
+    latestRevision: 'bbbbbbbbbbbb',
+    hasUpdate: true,
+    changedFiles: [{ fileName: 'model-Q4_K_M.gguf', sizeBytes: 10 }],
+    downloadSizeBytes: 10,
+    undeterminedReason: null,
+  };
+
+  beforeEach(() => {
+    vi.spyOn(log, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function withService(check: InstalledUpdateService['check']) {
+    const service: InstalledUpdateService = { check: vi.fn(check) };
+    return {
+      service,
+      handlers: createInstalledHandlers(null, null, null, null, service),
+    };
+  }
+
+  it('installedId를 서비스에 넘기고 판정을 그대로 돌려준다', async () => {
+    const { service, handlers } = withService(async () => RESPONSE);
+
+    expect(await handlers.checkUpdate({ installedId: 2 })).toEqual({
+      ok: true,
+      data: RESPONSE,
+    });
+    expect(service.check).toHaveBeenCalledWith(2);
+  });
+
+  it('잘못된 요청 값은 서비스를 부르지 않고 VALIDATION_ERROR다', async () => {
+    const { service, handlers } = withService(async () => RESPONSE);
+
+    for (const raw of [
+      null,
+      {},
+      { installedId: 0 },
+      { installedId: 1.5 },
+      { installedId: '1' },
+      { installedId: 1, extra: true },
+    ]) {
+      expect(await handlers.checkUpdate(raw)).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    expect(service.check).not.toHaveBeenCalled();
+  });
+
+  it('user.db가 없으면 INTERNAL_ERROR다', async () => {
+    const handlers = createInstalledHandlers(null);
+
+    expect(await handlers.checkUpdate({ installedId: 1 })).toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+  });
+
+  it('서비스·어댑터 오류를 명세 코드로 돌려준다', async () => {
+    for (const [error, code] of [
+      [new UpdateTargetNotFoundError(2), 'INSTALLED_NOT_FOUND'],
+      [new UpdateNotSupportedError(), 'VALIDATION_ERROR'],
+      [new UpdateFileNotFoundError(), 'FILE_NOT_FOUND'],
+      [
+        new HfHubError('NETWORK_UNAVAILABLE', '연결 실패'),
+        'NETWORK_UNAVAILABLE',
+      ],
+      [
+        new HfHubError('UPSTREAM_RATE_LIMITED', '요청 한도'),
+        'UPSTREAM_RATE_LIMITED',
+      ],
+    ] as const) {
+      const { handlers } = withService(async () => {
+        throw error;
+      });
+
+      expect(await handlers.checkUpdate({ installedId: 2 })).toMatchObject({
+        ok: false,
+        code,
+      });
+    }
+  });
+
+  it('그 밖의 오류는 INTERNAL_ERROR이고 로그에 메시지(경로가 섞일 수 있음)를 남기지 않는다', async () => {
+    for (const error of [
+      new HfHubError('VALIDATION_ERROR', '/models/secret.gguf'),
+      new Error('/models/secret.gguf'),
+    ]) {
+      const { handlers } = withService(async () => {
+        throw error;
+      });
+
+      expect(await handlers.checkUpdate({ installedId: 2 })).toMatchObject({
+        ok: false,
+        code: 'INTERNAL_ERROR',
+      });
+    }
+    expect(JSON.stringify(vi.mocked(log.error).mock.calls)).not.toContain(
+      '/models/secret.gguf',
+    );
   });
 });

@@ -70,7 +70,7 @@ ipcMain.handle(
 ```
 
 - 렌더러에서 온 값은 신뢰하지 않습니다. 핸들러 첫 줄에서 런타임 검증(zod)을 합니다.
-- 에러 `code`는 기능명세서 9장 에러 코드 표에 있는 것만 씁니다. 새 코드가 필요하면 표에 먼저 추가합니다.
+- 에러 `code`는 기능명세서 11장 에러 코드 표에 있는 것만 씁니다. 새 코드가 필요하면 표에 먼저 추가합니다.
 - 필드 이름은 camelCase. DB 컬럼(snake_case)과의 변환은 `db/` 계층에서 끝냅니다.
 - 푸시 이벤트는 preload에서 `on…(callback)` 형태로 노출하고, 구독 해제 함수를 돌려줍니다.
 
@@ -99,7 +99,7 @@ ipcMain.handle(
 
 - React 19 + **React Compiler**가 켜져 있습니다. `useMemo`, `useCallback`, `React.memo`를 직접 넣지 않습니다.
 - `window.fitlm` 호출은 컴포넌트에서 바로 하지 않고 `src/renderer/hooks/`의 훅으로 감쌉니다 (`useRecommendation`, `useTestRun`).
-- `IpcResult`의 `ok: false`는 화면에서 반드시 처리합니다. 에러 코드별 안내 문구는 기능명세서 9장의 "화면 처리"를 따릅니다.
+- `IpcResult`의 `ok: false`는 화면에서 반드시 처리합니다. 에러 코드별 안내 문구는 기능명세서 11장의 "화면 처리"를 따릅니다.
 - 진행률이 있는 작업(사양 감지, 모델 테스트, 모델 받기)은 로딩 상태와 취소 버튼을 둡니다.
 - 사용자에게 보이는 문구는 한국어로 씁니다.
 
