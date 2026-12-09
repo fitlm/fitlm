@@ -9,6 +9,7 @@ import {
   statRegularFile,
 } from '../adapters/local-file';
 import { createOllamaClient } from '../adapters/ollama';
+import { createOllamaRegistryClient } from '../adapters/ollama-registry';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
 import { loadModels } from '../seed/models';
@@ -19,6 +20,7 @@ import {
 import { createManualInstalled } from '../services/installed-manual';
 import { createInstalledRemove } from '../services/installed-remove';
 import { createInstalledUpdateCheck } from '../services/installed-update';
+import { createOllamaUpdateCheck } from '../services/installed-update-ollama';
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
@@ -118,6 +120,13 @@ export function registerInstalledIpc(
           statFile: statFileForHash,
           hashFile: (filePath) => sha256File(filePath),
           checkHf: (input) => checkHfFileUpdate(input),
+          checkOllama: createOllamaUpdateCheck({
+            registry: createOllamaRegistryClient(),
+            hasBlob: client.hasBlob,
+            // Ollama는 Apple Silicon에서 list의 mlx 자식을 먼저 받는다. x64 앱이 Rosetta로 돌면
+            // process.arch로는 알 수 없어 macOS 전체를 본다(Intel Mac은 크기를 잃지만 틀리지 않는다).
+            listChildUnknown: process.platform === 'darwin',
+          }),
         })
       : null,
   );

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HfHubError } from '../adapters/hf-hub';
 import { statRegularFile } from '../adapters/local-file';
 import { OllamaError } from '../adapters/ollama';
+import { OllamaRegistryError } from '../adapters/ollama-registry';
 import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';
 import { DiskSpaceInsufficientError } from '../services/chat-compare';
@@ -28,7 +29,6 @@ import {
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   UpdateFileNotFoundError,
-  UpdateNotSupportedError,
   UpdateTargetNotFoundError,
   type InstalledUpdateService,
 } from '../services/installed-update';
@@ -340,8 +340,8 @@ export function createInstalledHandlers(
     } catch (e) {
       if (
         e instanceof UpdateTargetNotFoundError ||
-        e instanceof UpdateNotSupportedError ||
         e instanceof UpdateFileNotFoundError ||
+        e instanceof OllamaRegistryError ||
         (e instanceof HfHubError &&
           (e.code === 'NETWORK_UNAVAILABLE' ||
             e.code === 'UPSTREAM_RATE_LIMITED'))

@@ -7,6 +7,7 @@ import {
 } from '../services/installed-pull';
 import { HfHubError } from '../adapters/hf-hub';
 import { OllamaError } from '../adapters/ollama';
+import { OllamaRegistryError } from '../adapters/ollama-registry';
 import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';
 import type { InstalledScanResult } from '../services/installed-scan';
@@ -25,10 +26,10 @@ import {
 } from '../services/installed-remove';
 import {
   UpdateFileNotFoundError,
-  UpdateNotSupportedError,
   UpdateTargetNotFoundError,
   type InstalledUpdateService,
 } from '../services/installed-update';
+import { OllamaRecordInvalidError } from '../services/installed-update-ollama';
 import { LocalModelBusyError } from '../services/local-model-lock';
 import type { UpdateCheckResponse } from '../../shared/ipc';
 import {
@@ -895,7 +896,6 @@ describe('installed:checkUpdate', () => {
   it('서비스·어댑터 오류를 명세 코드로 돌려준다', async () => {
     for (const [error, code] of [
       [new UpdateTargetNotFoundError(2), 'INSTALLED_NOT_FOUND'],
-      [new UpdateNotSupportedError(), 'VALIDATION_ERROR'],
       [new UpdateFileNotFoundError(), 'FILE_NOT_FOUND'],
       [
         new HfHubError('NETWORK_UNAVAILABLE', '연결 실패'),
@@ -903,6 +903,16 @@ describe('installed:checkUpdate', () => {
       ],
       [
         new HfHubError('UPSTREAM_RATE_LIMITED', '요청 한도'),
+        'UPSTREAM_RATE_LIMITED',
+      ],
+      [
+        new OllamaRegistryError('NETWORK_UNAVAILABLE', '연결 실패'),
+        'NETWORK_UNAVAILABLE',
+      ],
+      [
+        new OllamaRegistryError('UPSTREAM_RATE_LIMITED', '요청 한도', {
+          statusCode: 429,
+        }),
         'UPSTREAM_RATE_LIMITED',
       ],
     ] as const) {
@@ -933,6 +943,20 @@ describe('installed:checkUpdate', () => {
     }
     expect(JSON.stringify(vi.mocked(log.error).mock.calls)).not.toContain(
       '/models/secret.gguf',
+    );
+  });
+
+  it('설치 기록 값이 잘못됐으면 INTERNAL_ERROR이고 로그로 오류 종류를 구분할 수 있다', async () => {
+    const { handlers } = withService(async () => {
+      throw new OllamaRecordInvalidError('digest');
+    });
+
+    expect(await handlers.checkUpdate({ installedId: 2 })).toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringContaining('OllamaRecordInvalidError'),
     );
   });
 });
