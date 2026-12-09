@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { closeSync, constants, openSync } from 'node:fs';
 import {
   mkdir,
   mkdtemp,
@@ -11,10 +13,14 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  FileReadStalledError,
+  HASH_STALL_TIMEOUT_MS,
   resolveRealFilePath,
   sha256File,
+  sha256Stream,
   statFileForHash,
   statRegularFile,
 } from './local-file';
@@ -155,6 +161,104 @@ describe('sha256File', () => {
     controller.abort();
 
     await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  // 열기에서 멈추는 실제 경우(쓰는 쪽이 없는 FIFO). 스트림을 닫아도 열기가 돌아오지 않으므로
+  // 경주로 끝내야 한다. Windows에는 mkfifo가 없다.
+  it.skipIf(process.platform === 'win32')(
+    '파일 열기가 멈추면 기다리지 않고 FileReadStalledError로 끝낸다',
+    async () => {
+      const fifo = path.join(dir, 'stalled.gguf');
+      execFileSync('mkfifo', [fifo]);
+
+      try {
+        await expect(
+          sha256File(fifo, { stallTimeoutMs: 50 }),
+        ).rejects.toBeInstanceOf(FileReadStalledError);
+      } finally {
+        // 걸려 있는 열기를 풀어 스레드 풀을 돌려준다. 읽는 쪽이 없으면 기다리지 않고 실패한다.
+        try {
+          closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+        } catch {
+          // 이미 풀렸다
+        }
+      }
+    },
+  );
+});
+
+describe('sha256Stream', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('덩어리가 제한 시간 안에 계속 오면 전체 시간이 길어도 끝까지 해시한다', async () => {
+    vi.useFakeTimers();
+    const stream = new PassThrough();
+    const result = sha256Stream(stream, { stallTimeoutMs: 1_000 });
+
+    stream.write('hel');
+    await vi.advanceTimersByTimeAsync(900);
+    stream.write('lo');
+    await vi.advanceTimersByTimeAsync(900);
+    stream.end();
+
+    expect(await result).toBe(
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+    );
+  });
+
+  it.each([
+    ['첫 덩어리가 오지 않으면', []],
+    ['덩어리가 오다가 멈추면', ['hel']],
+  ])(
+    '%s 제한 시간에 FileReadStalledError로 끝내고 스트림을 닫는다',
+    async (_label, chunks) => {
+      vi.useFakeTimers();
+      const stream = new PassThrough();
+      const result = sha256Stream(stream, { stallTimeoutMs: 1_000 });
+      const settled = vi.fn();
+      result.then(settled, settled);
+
+      for (const chunk of chunks) stream.write(chunk);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(result).rejects.toBeInstanceOf(FileReadStalledError);
+      expect(stream.destroyed).toBe(true);
+    },
+  );
+
+  it('기본 제한 시간은 HASH_STALL_TIMEOUT_MS다', async () => {
+    vi.useFakeTimers();
+    const stream = new PassThrough();
+    const result = sha256Stream(stream);
+    result.catch(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(HASH_STALL_TIMEOUT_MS);
+
+    await expect(result).rejects.toBeInstanceOf(FileReadStalledError);
+  });
+
+  it('멈춘 읽기도 signal을 중단하면 바로 끝내고 스트림을 닫는다', async () => {
+    const stream = new PassThrough();
+    const controller = new AbortController();
+    const result = sha256Stream(stream, { signal: controller.signal });
+
+    controller.abort();
+
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(stream.destroyed).toBe(true);
+  });
+
+  it('읽기 오류는 그대로 reject한다', async () => {
+    const stream = new PassThrough();
+    const result = sha256Stream(stream);
+
+    stream.destroy(new Error('EIO'));
+
+    await expect(result).rejects.toThrow('EIO');
   });
 });
 

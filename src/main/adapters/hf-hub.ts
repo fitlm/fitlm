@@ -110,8 +110,8 @@ export interface HfFileUpdateInput {
 const VALID_REPO_SEGMENT_REGEX = /^[A-Za-z0-9._-]+$/;
 const SHA256_REGEX = /^[0-9a-f]{64}$/i;
 const GGUF_EXTENSION_REGEX = /\.gguf$/i;
-// 분할 파일의 `-00002-of-00003`. 앞 숫자(몇 번째 조각인지)만 따로 쓴다.
-const SHARD_SUFFIX_REGEX = /-(\d{5})-of-\d{5}$/i;
+// 분할 파일의 `-00002-of-00003`. 몇 번째 조각인지와 전체 조각 수를 따로 쓴다.
+const SHARD_SUFFIX_REGEX = /-(\d{5})-of-(\d{5})$/i;
 // 비전 투영 파일(mmproj)은 본 모델이 아니라서 후계 파일 후보에서 뺀다.
 const MMPROJ_TOKEN_REGEX = /(?:^|[-_.])mmproj(?:[-_.]|$)/i;
 
@@ -156,7 +156,18 @@ function isValidRepoSegment(segment: string): boolean {
     segment.length <= HF_REPO_SEGMENT_MAX_LENGTH &&
     VALID_REPO_SEGMENT_REGEX.test(segment) &&
     segment !== '.' &&
-    !segment.includes('..')
+    !segment.includes('..') &&
+    !segment.includes('--')
+  );
+}
+
+// Hub의 저장소 ID 규칙(huggingface_hub validate_repo_id)을 따른다. `..`·`--`를 넣거나
+// `.git`으로 끝낼 수 없다. 이런 이름은 Hub에 있을 수 없어서 물어도 401만 돌아온다.
+function isValidRepoName(owner: string, repo: string): boolean {
+  return (
+    isValidRepoSegment(owner) &&
+    isValidRepoSegment(repo) &&
+    !repo.endsWith('.git')
   );
 }
 
@@ -167,8 +178,7 @@ function validateRepoId(repoId: string): string {
     segments.length !== 2 ||
     owner === undefined ||
     repo === undefined ||
-    !isValidRepoSegment(owner) ||
-    !isValidRepoSegment(repo)
+    !isValidRepoName(owner, repo)
   ) {
     throw new HfHubError(
       'VALIDATION_ERROR',
@@ -295,11 +305,30 @@ function stripQueryAndFragment(text: string): string {
   return end === -1 ? text : text.slice(0, end);
 }
 
+// `huggingface.co:443`처럼 기본 포트를 적은 주소는 포트 없는 주소와 같은 곳이다.
+// 스킴이 없으면 http·https 어느 쪽의 기본 포트든 받는다. 다른 포트는 그대로 두어 Hub가 아니게 한다.
+function stripDefaultPort(
+  authority: string,
+  scheme: string | undefined,
+): string {
+  const match = /^(.*):(\d+)$/.exec(authority);
+  if (match === null) {
+    return authority;
+  }
+  const [, host = '', port] = match;
+  const lowerScheme = scheme?.toLowerCase();
+  const isDefaultPort =
+    (port === '443' && lowerScheme !== 'http') ||
+    (port === '80' && lowerScheme !== 'https');
+  return isDefaultPort ? host : authority;
+}
+
 /**
  * 사용자가 붙여 넣은 값을 `owner/repo`로 바꿉니다. 알아볼 수 없으면 null입니다.
  *
- * Hub 주소(`/tree/main` 같은 뒷부분 포함)와 Ollama식 `hf.co/owner/repo:Q4_K_M`를
- * 받습니다. 저장소 ID로 쓸 수 없는 데이터셋·스페이스 주소는 걸러 냅니다.
+ * Hub 주소(`/tree/main` 같은 뒷부분, 기본 포트 포함)와 Ollama식 `hf.co/owner/repo:Q4_K_M`,
+ * git 주소(`owner/repo.git`)를 받습니다. 저장소 ID로 쓸 수 없는 데이터셋·스페이스 주소는
+ * 걸러 냅니다.
  */
 export function parseHfRepoInput(raw: string): string | null {
   const trimmed = raw.trim();
@@ -313,7 +342,8 @@ export function parseHfRepoInput(raw: string): string | null {
   if (parts === null) {
     return null;
   }
-  const [, scheme, host = '', rest = ''] = parts;
+  const [, scheme, authority = '', rest = ''] = parts;
+  const host = stripDefaultPort(authority, scheme);
   const isHubHost = HF_WEB_HOSTS.has(host.toLowerCase());
 
   let segments: string[];
@@ -349,9 +379,13 @@ export function parseHfRepoInput(raw: string): string | null {
     return null;
   }
   const colonIndex = repoWithTag.indexOf(':');
-  const repo =
+  const repoWithSuffix =
     colonIndex === -1 ? repoWithTag : repoWithTag.slice(0, colonIndex);
-  if (!isValidRepoSegment(owner) || !isValidRepoSegment(repo)) {
+  // git 주소의 `.git`은 저장소 이름이 아니다(Hub 이름은 `.git`으로 끝날 수 없다).
+  const repo = repoWithSuffix.endsWith('.git')
+    ? repoWithSuffix.slice(0, -'.git'.length)
+    : repoWithSuffix;
+  if (!isValidRepoName(owner, repo)) {
     return null;
   }
   return `${owner}/${repo}`;
@@ -363,12 +397,19 @@ interface GgufName {
   stem: string;
   /** 분할 파일이면 몇 번째 조각인지(`00002`), 아니면 null */
   shardIndex: string | null;
+  /** 분할 파일이면 전체 조각 수(`00003`), 아니면 null */
+  shardCount: string | null;
   isMmproj: boolean;
 }
 
 function getBaseName(path: string): string {
   const slashIndex = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return path.slice(slashIndex + 1);
+}
+
+// 저장소 경로의 폴더 부분(끝 `/` 포함). 최상위면 빈 문자열
+function getRepoDirName(path: string): string {
+  return path.slice(0, path.lastIndexOf('/') + 1);
 }
 
 // `.gguf` 파일이 아니면 null
@@ -386,6 +427,7 @@ function parseGgufName(path: string): GgufName | null {
         ? withoutExtension
         : withoutExtension.slice(0, shard.index),
     shardIndex: shard === null ? null : (shard[1] ?? null),
+    shardCount: shard === null ? null : (shard[2] ?? null),
     isMmproj: MMPROJ_TOKEN_REGEX.test(baseName),
   };
 }
@@ -463,6 +505,34 @@ export function selectSuccessorFile(
   return sameQuantization.length === 1
     ? (sameQuantization[0]?.file ?? null)
     : null;
+}
+
+/**
+ * 새 버전을 쓰려고 받아야 할 파일들을 돌려줍니다. 후속 파일이 분할 GGUF의 한 조각이면
+ * 같은 폴더에서 이름과 전체 조각 수가 같은 조각을 모두 경로 순으로, 아니면 그 파일 하나입니다.
+ * 조각 하나만 새로 받으면 다른 조각과 버전이 섞여 모델을 읽을 수 없기 때문입니다.
+ */
+export function collectSuccessorFiles(
+  files: readonly HfRepoFile[],
+  successor: HfRepoFile,
+): HfRepoFile[] {
+  const name = parseGgufName(successor.path);
+  if (name === null || name.shardIndex === null) {
+    return [successor];
+  }
+  const dirName = getRepoDirName(successor.path);
+  return files
+    .filter((file) => {
+      const other = parseGgufName(file.path);
+      return (
+        other !== null &&
+        other.shardIndex !== null &&
+        other.stem === name.stem &&
+        other.shardCount === name.shardCount &&
+        getRepoDirName(file.path) === dirName
+      );
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -788,6 +858,10 @@ const LFS_HEADERS: Record<string, string> = {
   'Content-Type': 'application/vnd.git-lfs+json',
 };
 
+// LFS batch API(Git LFS 명세)의 객체 오류 410: 소유자가 지운 객체. 지금은 받을 수 없지만
+// 이 저장소에 올라온 적이 있다는 뜻이다.
+const LFS_OBJECT_GONE = 410;
+
 // 응답에는 서명된 다운로드 주소(href)가 들어 있어서, 어떤 오류 메시지에도 응답 내용을 싣지 않는다.
 function parseLfsBatchResult(body: unknown, sha256: string): boolean {
   if (!isRecord(body) || !Array.isArray(body.objects)) {
@@ -803,16 +877,32 @@ function parseLfsBatchResult(body: unknown, sha256: string): boolean {
   if (isRecord(entry.actions) && isRecord(entry.actions.download)) {
     return true;
   }
-  if (isRecord(entry.error) && entry.error.code === 404) {
+  const code = isRecord(entry.error) ? entry.error.code : undefined;
+  if (typeof code !== 'number' || !Number.isInteger(code)) {
+    throw malformedResponse('LFS batch 응답의 객체 상태를 알 수 없습니다.');
+  }
+  if (code === LFS_OBJECT_GONE) {
+    return true;
+  }
+  // 404(없음)·409(해시 알고리즘 불일치)·422(잘못된 객체) 같은 4xx는 다시 물어도 같으므로
+  // 오류가 아니라 확인하지 못한 것으로 본다. 5xx만 일시적일 수 있어 다시 시도하게 한다.
+  if (code >= 400 && code < 500) {
     return false;
+  }
+  if (code >= 500 && code < 600) {
+    throw new HfHubError(
+      'NETWORK_UNAVAILABLE',
+      `Hugging Face Hub가 LFS 객체를 확인하지 못했습니다 (객체 오류 ${code}).`,
+    );
   }
   throw malformedResponse('LFS batch 응답의 객체 상태를 알 수 없습니다.');
 }
 
 /**
  * 이 sha256 파일이 한 번이라도 이 저장소에 올라온 적이 있는지 LFS batch로 확인합니다.
- * 지금 목록에서 사라진 옛 버전도 true입니다. 같은 파일 이름이 다른 저장소에 있는 것은
- * 해당하지 않습니다.
+ * 지금 목록에서 사라진 옛 버전, 소유자가 지운 객체(410)도 true입니다. 같은 파일 이름이
+ * 다른 저장소에 있는 것은 해당하지 않습니다. 없거나(404) 그 밖의 4xx 객체 오류로 확인하지
+ * 못하면 false입니다.
  */
 export async function hasHfLfsObject(
   repoId: string,
@@ -914,15 +1004,20 @@ export async function checkHfFileUpdate(
       return undetermined('file_not_matched');
     }
 
-    const changedFiles: UpdateChangedFile[] = [
-      { fileName: successor.path, sizeBytes: successor.sizeBytes },
-    ];
+    // 판정은 등록한 조각으로 하고, 받을 파일은 분할 GGUF면 조각 전체다(명세 F4-3).
+    const changedFiles: UpdateChangedFile[] = collectSuccessorFiles(
+      files,
+      successor,
+    ).map((file) => ({ fileName: file.path, sizeBytes: file.sizeBytes }));
     return {
       installedRevision,
       latestRevision: successor.sha256.slice(0, REVISION_PREFIX_LENGTH),
       hasUpdate: true,
       changedFiles,
-      downloadSizeBytes: successor.sizeBytes,
+      downloadSizeBytes: changedFiles.reduce(
+        (total, file) => total + file.sizeBytes,
+        0,
+      ),
       undeterminedReason: null,
     };
   } catch (error: unknown) {

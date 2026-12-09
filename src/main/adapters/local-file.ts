@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, realpath as realpathJsCallback } from 'node:fs';
 import { realpath as realpathNative, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 
 /** 일반 파일이면 바이트 크기를, 없거나 읽을 수 없거나 일반 파일이 아니면 null을 돌려준다. */
@@ -37,24 +38,98 @@ export async function statFileForHash(
 const HASH_CHUNK_BYTES = 1024 * 1024;
 
 /**
+ * 해시 읽기가 이 시간 동안 한 덩어리도 나아가지 않으면 멈춘 것으로 본다(명세 F4-3).
+ * 전체 시간이 아니라 덩어리 사이의 시간이라 큰 파일도 읽는 동안은 끝나지 않는다.
+ */
+export const HASH_STALL_TIMEOUT_MS = 30_000;
+
+/** 파일 읽기가 정한 시간 동안 나아가지 않았다(끊긴 네트워크 드라이브, 멈춘 장치 등). */
+export class FileReadStalledError extends Error {
+  constructor(stallTimeoutMs: number) {
+    super(`파일 읽기가 ${stallTimeoutMs}ms 동안 나아가지 않았습니다`);
+    this.name = 'FileReadStalledError';
+  }
+}
+
+export type HashOptions = {
+  signal?: AbortSignal;
+  /** 덩어리 사이에 기다리는 최대 시간. 기본값은 `HASH_STALL_TIMEOUT_MS` */
+  stallTimeoutMs?: number;
+};
+
+/**
  * 파일 전체의 sha256(소문자 hex). GGUF는 수십 GB라 통째로 읽지 않고 덩어리로 흘려 해시한다.
  * 읽기는 비동기 스트림이라 덩어리 사이에 Main 프로세스가 다른 일을 한다.
- * 읽기 오류와 중단(signal)은 reject한다. 중단하면 스트림을 닫아 파일 핸들이 남지 않는다.
+ * 읽기 오류, 중단(signal), 읽기 멈춤(`FileReadStalledError`)은 reject한다(`sha256Stream`).
  */
 export async function sha256File(
   filePath: string,
-  options: { signal?: AbortSignal } = {},
+  options: HashOptions = {},
 ): Promise<string> {
-  const hash = createHash('sha256');
-  const stream = createReadStream(filePath, {
-    highWaterMark: HASH_CHUNK_BYTES,
-    signal: options.signal,
+  return sha256Stream(
+    createReadStream(filePath, { highWaterMark: HASH_CHUNK_BYTES }),
+    options,
+  );
+}
+
+/**
+ * 스트림 전체의 sha256(소문자 hex). 읽기 오류와 중단(signal)은 reject하고, 덩어리가
+ * `stallTimeoutMs` 동안 오지 않으면 `FileReadStalledError`로 reject한다.
+ *
+ * 멈춘 파일 읽기는 스트림을 닫아도 운영체제 읽기가 돌아올 때까지 오류가 오지 않는다.
+ * 그래서 반복이 끝나기를 기다리지 않고 직접 경주시켜 바로 끝낸다. 어느 쪽이든 스트림은
+ * 닫고, 파일 핸들은 걸려 있던 읽기가 돌아오면 닫힌다.
+ */
+export async function sha256Stream(
+  stream: Readable,
+  options: HashOptions = {},
+): Promise<string> {
+  const { signal } = options;
+  const stallTimeoutMs = options.stallTimeoutMs ?? HASH_STALL_TIMEOUT_MS;
+
+  let halt: (reason: unknown) => void = () => {};
+  const halted = new Promise<never>((_resolve, reject) => {
+    halt = (reason) => {
+      reject(reason);
+      stream.destroy();
+    };
   });
-  // for await는 오류나 중단으로 반복이 끝나면 스트림을 destroy한다.
-  for await (const chunk of stream) {
-    hash.update(chunk);
+  // 경주가 끝난 뒤에 나는 거부가 처리되지 않은 거부로 남지 않게 한다.
+  halted.catch(() => undefined);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const armStallTimer = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      halt(new FileReadStalledError(stallTimeoutMs));
+    }, stallTimeoutMs);
+  };
+  const onAbort = (): void => {
+    halt(signal?.reason);
+  };
+
+  const consume = async (): Promise<string> => {
+    const hash = createHash('sha256');
+    // for await는 오류나 destroy로 반복이 끝나면 스트림을 닫는다.
+    for await (const chunk of stream) {
+      hash.update(chunk as Buffer);
+      armStallTimer();
+    }
+    return hash.digest('hex');
+  };
+
+  // 파일 열기도 멈출 수 있어 첫 덩어리 전부터 잰다.
+  armStallTimer();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  try {
+    const consuming = consume();
+    consuming.catch(() => undefined);
+    return await Promise.race([consuming, halted]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
-  return hash.digest('hex');
 }
 
 export type RealFilePathDeps = {

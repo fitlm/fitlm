@@ -49,7 +49,7 @@ export type InstalledUpdateDeps = {
   statFile: (
     filePath: string,
   ) => Promise<{ sizeBytes: number; mtimeMs: number } | null>;
-  // 스트리밍 sha256(소문자 hex). 읽기 실패면 던진다(adapters/local-file.ts sha256File)
+  // 스트리밍 sha256(소문자 hex). 읽기가 실패하거나 멈추면 던진다(adapters/local-file.ts sha256File)
   hashFile: (filePath: string) => Promise<string>;
   // 저장소와 비교한다. 401·403·404는 판정 보류로 돌려주고, 연결 실패·한도는 HfHubError로 던진다
   checkHf: (input: HfFileCheckInput) => Promise<UpdateCheckResponse>;
@@ -70,8 +70,25 @@ export type InstalledUpdateService = ReturnType<
 >;
 
 export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
-  // 버튼을 연달아 눌러도 큰 파일의 해시는 한 번만 계산한다.
-  const inFlight = new Map<number, Promise<UpdateCheckResponse>>();
+  // 버튼을 연달아 눌러도 큰 파일의 해시는 한 번만 계산한다. 같이 쓰는 것은 해시뿐이고,
+  // 저장소 비교는 부를 때마다 그때의 설치 기록으로 한다. 확인 도중 다시 등록해 저장소를
+  // 바꾸면 그 뒤의 확인은 새 저장소와 비교해야 하기 때문이다.
+  const hashing = new Map<string, Promise<string>>();
+
+  // 경로와 크기·수정 시각이 모두 같을 때만 같은 내용으로 본다(해시 캐시와 같은 기준).
+  function hashOnce(
+    filePath: string,
+    stat: { sizeBytes: number; mtimeMs: number },
+  ): Promise<string> {
+    const key = JSON.stringify([filePath, stat.sizeBytes, stat.mtimeMs]);
+    const running = hashing.get(key);
+    if (running !== undefined) return running;
+    const current = deps.hashFile(filePath).finally(() => {
+      hashing.delete(key);
+    });
+    hashing.set(key, current);
+    return current;
+  }
 
   // 크기와 수정 시각이 저장한 값과 같으면 해시를 다시 계산하지 않는다.
   // 같은 경로에 새 파일을 받아 덮어쓰면 둘 중 하나는 바뀌므로 낡은 해시가 남지 않는다.
@@ -92,9 +109,9 @@ export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
 
     let sha256: string;
     try {
-      sha256 = await deps.hashFile(filePath);
+      sha256 = await hashOnce(filePath, before);
     } catch {
-      // stat 뒤에 지워졌거나 읽을 권한이 없다
+      // stat 뒤에 지워졌거나, 읽을 권한이 없거나, 읽기가 멈췄다
       throw new UpdateFileNotFoundError();
     }
     // 계산하는 동안 파일이 바뀌었으면(받는 중이거나 덮어씀) 어느 내용의 해시인지 알 수 없어 저장하지 않는다.
@@ -133,13 +150,7 @@ export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
 
   return {
     check(installedId: number): Promise<UpdateCheckResponse> {
-      const running = inFlight.get(installedId);
-      if (running !== undefined) return running;
-      const current = run(installedId).finally(() => {
-        inFlight.delete(installedId);
-      });
-      inFlight.set(installedId, current);
-      return current;
+      return run(installedId);
     },
   };
 }

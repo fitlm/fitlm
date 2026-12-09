@@ -4,6 +4,7 @@ import {
   HF_HUB_BASE_URL,
   HF_TREE_MAX_PAGES,
   HfHubError,
+  collectSuccessorFiles,
   hasHfLfsObject,
   listHfRepoFiles,
   matchesQuantization,
@@ -90,6 +91,16 @@ function lfsMissingResponse(sha256: string, sizeBytes: number): Response {
         size: sizeBytes,
         error: { code: 404, message: 'Object does not exist' },
       },
+    ],
+  });
+}
+
+// Git LFS 명세의 객체 오류(410 지워짐, 409 해시 알고리즘 불일치, 422 잘못된 객체 등)
+function lfsObjectErrorResponse(sha256: string, code: number): Response {
+  return createJsonResponse({
+    transfer: 'basic',
+    objects: [
+      { oid: sha256, error: { code, message: `object error ${code}` } },
     ],
   });
 }
@@ -183,6 +194,23 @@ describe('parseHfRepoInput', () => {
     expect(parseHfRepoInput(raw)).toBe(expected);
   });
 
+  it.each([
+    ['https://huggingface.co:443/owner/repo', 'owner/repo'],
+    ['http://huggingface.co:80/owner/repo/tree/main', 'owner/repo'],
+    ['huggingface.co:443/owner/repo', 'owner/repo'],
+    ['hf.co:80/owner/repo:Q4_K_M', 'owner/repo'],
+  ])('기본 포트를 적은 주소 %s도 %s로 읽는다', (raw, expected) => {
+    expect(parseHfRepoInput(raw)).toBe(expected);
+  });
+
+  it.each([
+    ['https://huggingface.co/owner/repo.git', 'owner/repo'],
+    ['owner/repo.git', 'owner/repo'],
+    ['owner/model-GGUF.git/', 'owner/model-GGUF'],
+  ])('git 주소의 .git을 떼고 %s를 %s로 읽는다', (raw, expected) => {
+    expect(parseHfRepoInput(raw)).toBe(expected);
+  });
+
   it('구간 길이는 96자까지 받는다', () => {
     const longSegment = 'a'.repeat(96);
     expect(parseHfRepoInput(`${longSegment}/${longSegment}`)).toBe(
@@ -212,6 +240,9 @@ describe('parseHfRepoInput', () => {
     'https://notahf.co/owner/repo',
     'https://user@huggingface.co/owner/repo',
     'https://huggingface.co:8443/owner/repo',
+    'huggingface.co:8443/owner/repo',
+    'https://huggingface.co:80/owner/repo',
+    'http://huggingface.co:443/owner/repo',
     'example.com/owner/repo',
   ])('Hub가 아니거나 http(s)가 아닌 주소 %s는 거절한다', (raw) => {
     expect(parseHfRepoInput(raw)).toBeNull();
@@ -258,6 +289,10 @@ describe('parseHfRepoInput', () => {
     `owner/${'a'.repeat(97)}`,
     `${'a'.repeat(97)}/repo`,
     'https://huggingface.co/owner/../repo',
+    'owner/re--po',
+    'ow--ner/repo',
+    'owner/repo.git.git',
+    'owner/.git',
   ])('구간 규칙을 어긴 값 %s는 거절한다', (raw) => {
     expect(parseHfRepoInput(raw)).toBeNull();
   });
@@ -437,6 +472,51 @@ describe('selectSuccessorFile', () => {
     expect(selectSuccessorFile(files, 'old-F16.gguf', 'F16')).toBe(files[1]);
     // 이름이 같아도 mmproj 파일은 후계가 아니다.
     expect(selectSuccessorFile(files, 'mmproj-F16.gguf', null)).toBeNull();
+  });
+});
+
+describe('collectSuccessorFiles', () => {
+  it('분할되지 않은 후속 파일은 그 파일 하나다', () => {
+    const files = [repoFile('model-Q4_K_M.gguf', SHA_NEW)];
+
+    expect(collectSuccessorFiles(files, files[0])).toEqual([files[0]]);
+  });
+
+  it('분할 GGUF의 한 조각이면 같은 폴더·이름·조각 수의 조각을 모두 경로 순으로 모은다', () => {
+    const files = [
+      repoFile('Q4_K_M/model-Q4_K_M-00003-of-00003.gguf', SHA_OTHER, 300),
+      repoFile('Q4_K_M/model-Q4_K_M-00001-of-00003.gguf', SHA_OTHER, 100),
+      repoFile('Q4_K_M/model-Q4_K_M-00002-of-00003.gguf', SHA_NEW, 200),
+      // 이름·폴더·조각 수가 다르거나 분할되지 않은 파일은 넣지 않는다
+      repoFile('Q4_K_M/model-Q8_0-00001-of-00003.gguf', SHA_OTHER),
+      repoFile('old/model-Q4_K_M-00001-of-00003.gguf', SHA_OTHER),
+      repoFile('Q4_K_M/model-Q4_K_M-00001-of-00002.gguf', SHA_OTHER),
+      repoFile('Q4_K_M/model-Q4_K_M.gguf', SHA_OTHER),
+      repoFile('Q4_K_M/mmproj-model-Q4_K_M-00001-of-00003.gguf', SHA_OTHER),
+    ];
+
+    expect(
+      collectSuccessorFiles(files, files[2]).map((file) => file.path),
+    ).toEqual([
+      'Q4_K_M/model-Q4_K_M-00001-of-00003.gguf',
+      'Q4_K_M/model-Q4_K_M-00002-of-00003.gguf',
+      'Q4_K_M/model-Q4_K_M-00003-of-00003.gguf',
+    ]);
+  });
+
+  it('최상위의 조각은 하위 폴더의 같은 이름 조각과 섞지 않는다', () => {
+    const files = [
+      repoFile('model-Q4_K_M-00001-of-00002.gguf', SHA_NEW),
+      repoFile('model-Q4_K_M-00002-of-00002.gguf', SHA_OTHER),
+      repoFile('sub/model-Q4_K_M-00002-of-00002.gguf', SHA_OTHER),
+    ];
+
+    expect(
+      collectSuccessorFiles(files, files[0]).map((file) => file.path),
+    ).toEqual([
+      'model-Q4_K_M-00001-of-00002.gguf',
+      'model-Q4_K_M-00002-of-00002.gguf',
+    ]);
   });
 });
 
@@ -687,6 +767,8 @@ describe('listHfRepoFiles', () => {
       'owner/repo/extra',
       'owner/..',
       'a b/c',
+      'owner/re--po',
+      'owner/repo.git',
     ]) {
       await expectHfHubError(
         listHfRepoFiles(repoId, { fetchFn }),
@@ -757,6 +839,51 @@ describe('hasHfLfsObject', () => {
     ).resolves.toBe(false);
   });
 
+  it('error.code가 410(소유자가 지운 객체)이면 올라온 적이 있으므로 true이다', async () => {
+    const fetchFn = vi.fn<HfFetchFn>(async () =>
+      lfsObjectErrorResponse(SHA_LOCAL, 410),
+    );
+
+    await expect(
+      hasHfLfsObject('owner/model-GGUF', SHA_LOCAL, 4_000, { fetchFn }),
+    ).resolves.toBe(true);
+  });
+
+  it.each([400, 403, 409, 422, 429])(
+    'error.code가 %i처럼 404가 아닌 4xx여도 다시 물어도 같으므로 오류 없이 false이다',
+    async (code) => {
+      const fetchFn = vi.fn<HfFetchFn>(async () =>
+        lfsObjectErrorResponse(SHA_LOCAL, code),
+      );
+
+      await expect(
+        hasHfLfsObject('owner/model-GGUF', SHA_LOCAL, 4_000, { fetchFn }),
+      ).resolves.toBe(false);
+    },
+  );
+
+  it('error.code가 5xx이면 일시적일 수 있어 NETWORK_UNAVAILABLE이고 메시지에 서명 주소가 없다', async () => {
+    const fetchFn = vi.fn<HfFetchFn>(async () =>
+      createJsonResponse({
+        objects: [
+          {
+            oid: SHA_LOCAL,
+            error: { code: 503, message: `서버 오류 ${SIGNED_HREF}` },
+          },
+        ],
+      }),
+    );
+
+    const error = await expectHfHubError(
+      hasHfLfsObject('owner/model-GGUF', SHA_LOCAL, 4_000, { fetchFn }),
+      'NETWORK_UNAVAILABLE',
+    );
+
+    expect(error.message).toContain('503');
+    expect(error.message).not.toContain('cdn.example.test');
+    expect(error.statusCode).toBeUndefined();
+  });
+
   it.each([
     ['객체가 아닌 응답', ['x']],
     ['objects가 없는 응답', { transfer: 'basic' }],
@@ -770,12 +897,23 @@ describe('hasHfLfsObject', () => {
       },
     ],
     [
-      '404가 아닌 객체 오류',
+      '숫자가 아닌 객체 오류 코드',
       {
         objects: [
           {
             oid: SHA_LOCAL,
-            error: { code: 500, message: `서버 오류 ${SIGNED_HREF}` },
+            error: { code: '404', message: `없음 ${SIGNED_HREF}` },
+          },
+        ],
+      },
+    ],
+    [
+      'HTTP 오류 범위 밖의 객체 오류 코드',
+      {
+        objects: [
+          {
+            oid: SHA_LOCAL,
+            error: { code: 302, message: `이동 ${SIGNED_HREF}` },
           },
         ],
       },
@@ -1052,6 +1190,64 @@ describe('checkHfFileUpdate', () => {
       undeterminedReason: 'file_not_matched',
     });
     expect(callUrls(fetchFn)).toEqual([TREE_URL, BATCH_URL]);
+  });
+
+  it('소유자가 옛 LFS 파일을 지웠어도(LFS 410) 이 저장소 출신이므로 새 버전이다', async () => {
+    const fetchFn = createRouterFetch({
+      tree: () =>
+        createJsonResponse([treeFile('model-Q4_K_M.gguf', SHA_NEW, 5_000)]),
+      batch: () => lfsObjectErrorResponse(SHA_LOCAL, 410),
+    });
+
+    const result = await checkHfFileUpdate(createInput(), { fetchFn });
+
+    expect(result.hasUpdate).toBe(true);
+    expect(result.latestRevision).toBe(SHA_NEW.slice(0, 12));
+    expect(result.undeterminedReason).toBeNull();
+  });
+
+  it('LFS가 다시 물어도 같은 객체 오류(422 등)를 주면 오류 대신 file_not_matched이다', async () => {
+    const fetchFn = createRouterFetch({
+      tree: () =>
+        createJsonResponse([treeFile('model-Q4_K_M.gguf', SHA_NEW, 5_000)]),
+      batch: () => lfsObjectErrorResponse(SHA_LOCAL, 422),
+    });
+
+    const result = await checkHfFileUpdate(createInput(), { fetchFn });
+
+    expect(result.hasUpdate).toBe(false);
+    expect(result.undeterminedReason).toBe('file_not_matched');
+  });
+
+  it('분할 GGUF는 등록한 조각으로 판정하고, 받을 파일은 같은 이름의 조각 전체와 그 크기 합이다', async () => {
+    const fetchFn = createRouterFetch({
+      tree: () =>
+        createJsonResponse([
+          treeFile('model-Q4_K_M-00001-of-00003.gguf', SHA_OTHER, 100),
+          treeFile('model-Q4_K_M-00002-of-00003.gguf', SHA_NEW, 200),
+          treeFile('model-Q4_K_M-00003-of-00003.gguf', SHA_OTHER, 300),
+          treeFile('model-Q8_0-00001-of-00002.gguf', SHA_OTHER, 900),
+        ]),
+      batch: () => lfsFoundResponse(SHA_LOCAL, 4_000),
+    });
+
+    const result = await checkHfFileUpdate(
+      createInput({ fileName: 'model-Q4_K_M-00002-of-00003.gguf' }),
+      { fetchFn },
+    );
+
+    expect(result).toEqual({
+      installedRevision: SHA_LOCAL.slice(0, 12),
+      latestRevision: SHA_NEW.slice(0, 12),
+      hasUpdate: true,
+      changedFiles: [
+        { fileName: 'model-Q4_K_M-00001-of-00003.gguf', sizeBytes: 100 },
+        { fileName: 'model-Q4_K_M-00002-of-00003.gguf', sizeBytes: 200 },
+        { fileName: 'model-Q4_K_M-00003-of-00003.gguf', sizeBytes: 300 },
+      ],
+      downloadSizeBytes: 600,
+      undeterminedReason: null,
+    });
   });
 
   it('목록이 잘렸으면 후계 파일을 단정하지 않고 file_not_matched이다', async () => {

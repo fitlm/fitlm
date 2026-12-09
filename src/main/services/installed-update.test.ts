@@ -204,7 +204,7 @@ describe('installed:checkUpdate 서비스 (명세 F4-3)', () => {
     );
   });
 
-  it('같은 id를 확인하는 중에 다시 부르면 해시를 한 번만 계산하고 같은 결과를 준다', async () => {
+  it('같은 파일을 확인하는 중에 다시 부르면 해시는 한 번만 계산하고, 저장소 비교는 부를 때마다 한다', async () => {
     let finishHash: (sha: string) => void = () => {};
     const hashFile = vi.fn(
       () =>
@@ -217,17 +217,104 @@ describe('installed:checkUpdate 서비스 (명세 F4-3)', () => {
 
     const first = service.check(HF.id);
     const second = service.check(HF.id);
-    await vi.waitFor(() => expect(hashFile).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(deps.getHfFileHash).toHaveBeenCalledTimes(2));
     finishHash(SHA_NEW);
 
     expect(await first).toEqual(UP_TO_DATE);
     expect(await second).toEqual(UP_TO_DATE);
-    expect(deps.checkHf).toHaveBeenCalledOnce();
+    expect(hashFile).toHaveBeenCalledOnce();
+    expect(deps.checkHf).toHaveBeenCalledTimes(2);
 
-    // 끝난 뒤에 부르면 새로 확인한다
+    // 끝난 뒤에 부르면 새로 계산한다(캐시는 makeDeps에서 늘 비어 있다)
     hashFile.mockResolvedValueOnce(SHA_NEW);
     await service.check(HF.id);
+    expect(hashFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('확인 도중 다시 등록해 저장소를 바꾸면, 그 뒤의 확인은 해시를 같이 쓰되 새 저장소와 비교한다', async () => {
+    let finishHash: (sha: string) => void = () => {};
+    const hashFile = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finishHash = resolve;
+        }),
+    );
+    const getActiveById = vi
+      .fn<InstalledUpdateDeps['getActiveById']>()
+      .mockReturnValueOnce(HF)
+      .mockReturnValueOnce({
+        ...HF,
+        hfRepoId: 'other/repo',
+        quantization: 'Q8_0',
+      });
+    const deps = makeDeps({ hashFile, getActiveById });
+    const service = createInstalledUpdateCheck(deps);
+
+    const first = service.check(HF.id);
+    const second = service.check(HF.id);
+    await vi.waitFor(() => expect(deps.getHfFileHash).toHaveBeenCalledTimes(2));
+    finishHash(SHA_NEW);
+    await Promise.all([first, second]);
+
+    expect(hashFile).toHaveBeenCalledOnce();
+    expect(deps.checkHf).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ repoId: 'owner/repo', quantization: 'Q4_K_M' }),
+    );
+    expect(deps.checkHf).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ repoId: 'other/repo', quantization: 'Q8_0' }),
+    );
+  });
+
+  it('계산하는 동안 파일이 바뀌어 크기나 수정 시각이 다르면 해시를 따로 계산한다', async () => {
+    const pending: Array<(sha: string) => void> = [];
+    const hashFile = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const statFile = vi
+      .fn<InstalledUpdateDeps['statFile']>()
+      .mockResolvedValueOnce(STAT)
+      .mockResolvedValue({ ...STAT, mtimeMs: STAT.mtimeMs + 5 });
+    const deps = makeDeps({ hashFile, statFile });
+    const service = createInstalledUpdateCheck(deps);
+
+    const first = service.check(HF.id);
+    const second = service.check(HF.id);
+    await vi.waitFor(() => expect(hashFile).toHaveBeenCalledTimes(2));
+    for (const resolve of pending) resolve(SHA_NEW);
+    await Promise.all([first, second]);
+
     expect(deps.checkHf).toHaveBeenCalledTimes(2);
+  });
+
+  it('같이 쓰던 해시 계산이 실패하면(읽기 멈춤 등) 기다리던 확인도 모두 FILE_NOT_FOUND이고, 다음 확인은 새로 계산한다', async () => {
+    let failHash: (error: Error) => void = () => {};
+    const hashFile = vi.fn(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          failHash = reject;
+        }),
+    );
+    const deps = makeDeps({ hashFile });
+    const service = createInstalledUpdateCheck(deps);
+
+    const first = service.check(HF.id).catch((e: unknown) => e);
+    const second = service.check(HF.id).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(deps.getHfFileHash).toHaveBeenCalledTimes(2));
+    failHash(new Error('파일 읽기가 멈췄습니다'));
+
+    expect(await first).toBeInstanceOf(UpdateFileNotFoundError);
+    expect(await second).toBeInstanceOf(UpdateFileNotFoundError);
+    expect(hashFile).toHaveBeenCalledOnce();
+    expect(deps.checkHf).not.toHaveBeenCalled();
+
+    hashFile.mockResolvedValueOnce(SHA_NEW);
+    expect(await service.check(HF.id)).toEqual(UP_TO_DATE);
+    expect(hashFile).toHaveBeenCalledTimes(2);
   });
 
   it('저장소 확인이 실패하면 오류를 그대로 던지고, 다음 요청은 다시 확인한다', async () => {
