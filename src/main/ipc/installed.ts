@@ -1,7 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { checkDiskSpaceForPull } from '../adapters/disk';
-import { resolveRealFilePath, statRegularFile } from '../adapters/local-file';
+import { checkHfFileUpdate, parseHfRepoInput } from '../adapters/hf-hub';
+import {
+  resolveRealFilePath,
+  sha256File,
+  statFileForHash,
+  statRegularFile,
+} from '../adapters/local-file';
 import { createOllamaClient } from '../adapters/ollama';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
@@ -12,6 +18,7 @@ import {
 } from '../services/installed-pull';
 import { createManualInstalled } from '../services/installed-manual';
 import { createInstalledRemove } from '../services/installed-remove';
+import { createInstalledUpdateCheck } from '../services/installed-update';
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
@@ -85,6 +92,7 @@ export function registerInstalledIpc(
               loadModels().find((m) => m.id === modelId)?.name ?? null,
             statFile: statRegularFile,
             resolveRealPath: (filePath) => resolveRealFilePath(filePath),
+            parseRepo: parseHfRepoInput,
             upsertManualHf: repository.upsertManualHf,
             getActiveById: repository.getActiveById,
             unregisterHf: (id) => repository.unregisterHf(id),
@@ -100,6 +108,16 @@ export function registerInstalledIpc(
           getSession: (id) => sessions.getSession(id),
           getActiveByTag: repository.getActiveByTag,
           markRemoved: (id) => repository.markRemoved(id),
+        })
+      : null,
+    repository
+      ? createInstalledUpdateCheck({
+          getActiveById: repository.getActiveById,
+          getHfFileHash: repository.getHfFileHash,
+          saveHfFileHash: repository.saveHfFileHash,
+          statFile: statFileForHash,
+          hashFile: (filePath) => sha256File(filePath),
+          checkHf: (input) => checkHfFileUpdate(input),
         })
       : null,
   );
@@ -131,6 +149,9 @@ export function registerInstalledIpc(
   );
   ipcMain.handle(IPC.installed.unregister, (_event, raw: unknown) =>
     handlers.unregister(raw),
+  );
+  ipcMain.handle(IPC.installed.checkUpdate, (_event, raw: unknown) =>
+    handlers.checkUpdate(raw),
   );
   ipcMain.handle(IPC.installed.pull, (_event, raw: unknown) =>
     handlers.pull(raw),

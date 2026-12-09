@@ -4,6 +4,7 @@ import {
   createManualInstalled,
   ManualFileNotFoundError,
   ManualInstalledNotFoundError,
+  ManualInvalidRepoError,
   ManualModelNotFoundError,
   ManualNotHfError,
   type ManualInstalledDeps,
@@ -29,6 +30,7 @@ const HF_RECORD: InstalledModelRecord = {
   filePath: '/models/a.gguf',
   removedAt: null,
   addedBySessionId: null,
+  hfRepoId: null,
 };
 
 function deps(overrides: Partial<ManualInstalledDeps> = {}) {
@@ -39,6 +41,9 @@ function deps(overrides: Partial<ManualInstalledDeps> = {}) {
     upsertManualHf: vi.fn(() => ({ record: HF_RECORD, created: true })),
     getActiveById: vi.fn(() => HF_RECORD),
     unregisterHf: vi.fn(() => true),
+    parseRepo: vi.fn((raw: string) =>
+      raw.includes('/') ? raw.replace('https://huggingface.co/', '') : null,
+    ),
     ...overrides,
   };
   return result;
@@ -58,7 +63,49 @@ describe('수동 등록 서비스(명세 F4-2)', () => {
       quantization: 'Q4_K_M',
       revisionSha: null,
       sizeBytes: 123,
+      hfRepoId: null,
     });
+  });
+
+  it('저장소 입력은 owner/repo로 바꿔 저장한다', async () => {
+    const d = deps();
+
+    await createManualInstalled(d).create({
+      ...INPUT,
+      hfRepoId: 'https://huggingface.co/owner/model-GGUF',
+    });
+
+    expect(d.upsertManualHf).toHaveBeenCalledWith(
+      expect.objectContaining({ hfRepoId: 'owner/model-GGUF' }),
+    );
+  });
+
+  it.each([
+    ['생략', undefined],
+    ['빈 문자열', ''],
+    ['공백', '   '],
+  ])(
+    '저장소가 %s이면 저장소 없음(null)으로 저장한다',
+    async (_label, hfRepoId) => {
+      const d = deps();
+
+      await createManualInstalled(d).create({ ...INPUT, hfRepoId });
+
+      expect(d.parseRepo).not.toHaveBeenCalled();
+      expect(d.upsertManualHf).toHaveBeenCalledWith(
+        expect.objectContaining({ hfRepoId: null }),
+      );
+    },
+  );
+
+  it('알아볼 수 없는 저장소는 파일을 보기 전에 VALIDATION_ERROR다', async () => {
+    const d = deps();
+
+    await expect(
+      createManualInstalled(d).create({ ...INPUT, hfRepoId: 'not a repo' }),
+    ).rejects.toBeInstanceOf(ManualInvalidRepoError);
+    expect(d.statFile).not.toHaveBeenCalled();
+    expect(d.upsertManualHf).not.toHaveBeenCalled();
   });
 
   it('revisionSha를 주면 그대로 저장한다', async () => {

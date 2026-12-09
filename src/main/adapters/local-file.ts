@@ -1,4 +1,5 @@
-import { realpath as realpathJsCallback } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, realpath as realpathJsCallback } from 'node:fs';
 import { realpath as realpathNative, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -13,6 +14,47 @@ export async function statRegularFile(
   } catch {
     return null;
   }
+}
+
+/**
+ * 해시 캐시(F4-3)의 유효 판정에 쓰는 파일 상태. 일반 파일이면 크기와 수정 시각(mtimeMs, 소수부 포함)을,
+ * 없거나 읽을 수 없거나 일반 파일이 아니면 null을 돌려주고 던지지 않는다.
+ */
+export async function statFileForHash(
+  filePath: string,
+): Promise<{ sizeBytes: number; mtimeMs: number } | null> {
+  try {
+    const info = await stat(filePath);
+    return info.isFile()
+      ? { sizeBytes: info.size, mtimeMs: info.mtimeMs }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// 해시 한 번에 읽는 덩어리. 기본값(64KiB)은 수십 GB 파일에서 이벤트 루프 왕복이 너무 잦다.
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * 파일 전체의 sha256(소문자 hex). GGUF는 수십 GB라 통째로 읽지 않고 덩어리로 흘려 해시한다.
+ * 읽기는 비동기 스트림이라 덩어리 사이에 Main 프로세스가 다른 일을 한다.
+ * 읽기 오류와 중단(signal)은 reject한다. 중단하면 스트림을 닫아 파일 핸들이 남지 않는다.
+ */
+export async function sha256File(
+  filePath: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<string> {
+  const hash = createHash('sha256');
+  const stream = createReadStream(filePath, {
+    highWaterMark: HASH_CHUNK_BYTES,
+    signal: options.signal,
+  });
+  // for await는 오류나 중단으로 반복이 끝나면 스트림을 destroy한다.
+  for await (const chunk of stream) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
 }
 
 export type RealFilePathDeps = {

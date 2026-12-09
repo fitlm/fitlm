@@ -79,6 +79,7 @@ export const IPC = {
     pullCancel: 'installed:pull:cancel',
     remove: 'installed:remove',
     unregister: 'installed:unregister',
+    checkUpdate: 'installed:checkUpdate',
   },
 } as const;
 
@@ -559,6 +560,9 @@ export type InstalledModel = {
   sizeBytes: number;
   // source가 hf일 때만 값이 있다
   filePath: string | null;
+  // source가 hf일 때 사용자가 넣은 Hugging Face 저장소(owner/repo). 넣지 않았거나 ollama면 null.
+  // 업데이트 확인(F4-3)이 이 저장소와 비교한다
+  hfRepoId: string | null;
   // 설치 중이면 null. installed:scan은 삭제되지 않은 항목만 돌려준다
   removedAt: string | null;
   // 저장하지 않고 응답할 때 계산한다. hf는 filePath가 지금 일반 파일인지, ollama는 null.
@@ -571,6 +575,9 @@ export type InstalledCreateRequest = {
   modelId: ModelId;
   quantization: string;
   revisionSha?: string;
+  // 파일을 받은 Hugging Face 저장소. 주소(https://huggingface.co/owner/repo/...)나 owner/repo를 그대로 보내면
+  // Main이 owner/repo로 바꾼다. 생략하거나 빈 문자열이면 저장소 없음(업데이트 확인은 판정하지 않음)
+  hfRepoId?: string;
   // 절대 경로. installed:selectFile이 돌려준 값을 그대로 쓴다
   filePath: string;
 };
@@ -585,6 +592,39 @@ export type InstalledCreateResponse = {
 // F4-2. installed:unregister 요청. hf 행의 id(InstalledModel.id)
 export type InstalledUnregisterRequest = {
   installedId: number;
+};
+
+// F4-3. installed:checkUpdate 요청. 설치 항목 id(InstalledModel.id)
+export type InstalledCheckUpdateRequest = {
+  installedId: number;
+};
+
+// F4-3. 업데이트를 판정하지 못한 이유. 판정했으면 null이다.
+// - no_source: hf 행에 저장소가 없다(등록 때 넣지 않음)
+// - source_not_found: 저장소·태그가 없거나 접근할 수 없다(삭제와 비공개를 구분할 수 없다)
+// - file_not_matched: 저장소에서 이 파일의 후속 파일을 하나로 정하지 못했거나,
+//   이 파일이 그 저장소에서 받은 것인지 확인하지 못했다
+export type UpdateUndeterminedReason =
+  | 'no_source'
+  | 'source_not_found'
+  | 'file_not_matched';
+
+export type UpdateChangedFile = {
+  fileName: string;
+  sizeBytes: number;
+};
+
+// F4-3. installed:checkUpdate 응답
+export type UpdateCheckResponse = {
+  // hf는 로컬 파일 sha256 앞 12자. 계산하지 않았으면(no_source) null
+  installedRevision: string | null;
+  // 최신 파일의 sha256 앞 12자. 판정하지 못했으면 null
+  latestRevision: string | null;
+  // 판정하지 못했으면 false
+  hasUpdate: boolean;
+  changedFiles: UpdateChangedFile[];
+  downloadSizeBytes: number;
+  undeterminedReason: UpdateUndeterminedReason | null;
 };
 
 // F4-4. installed:pull 요청. sessionId는 챗봇 비교 단계에서 받을 때만 보낸다
@@ -806,6 +846,14 @@ export type FitlmApi = {
     // 오류: VALIDATION_ERROR(형식 오류, ollama 행 id는 remove로 지움),
     // INSTALLED_NOT_FOUND(없거나 이미 뺀 id), INTERNAL_ERROR.
     unregister: (input: InstalledUnregisterRequest) => Promise<IpcResult<null>>;
+    // 설치 항목의 새 버전을 확인한다(F4-3). 지금은 hf 행만 판정하고 ollama 행은 VALIDATION_ERROR다.
+    // hf 행은 로컬 파일의 sha256을 계산해(크기·수정 시각이 같으면 저장한 값을 씀) 등록 때 넣은 저장소와 비교한다.
+    // 큰 파일의 첫 확인은 해시 계산만큼 걸린다. 판정하지 못하면 오류가 아니라 undeterminedReason으로 알린다.
+    // 오류: VALIDATION_ERROR, INSTALLED_NOT_FOUND(없거나 뺀 id), FILE_NOT_FOUND(로컬 파일이 없음),
+    // NETWORK_UNAVAILABLE, UPSTREAM_RATE_LIMITED, INTERNAL_ERROR.
+    checkUpdate: (
+      input: InstalledCheckUpdateRequest,
+    ) => Promise<IpcResult<UpdateCheckResponse>>;
     // 모델 받기를 시작하고 jobId를 바로 돌려준다(F4-4). 진행은 onPullProgress로 온다.
     // 받기 전에 compat:estimate로 판정하는 것은 화면 몫이다. 줄 서서 하나씩 받는다.
     // 같은 태그를 다시 부르면 진행 중인 jobId를 돌려준다.

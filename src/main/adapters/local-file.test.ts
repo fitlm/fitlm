@@ -1,15 +1,23 @@
+import { createHash } from 'node:crypto';
 import {
   mkdir,
   mkdtemp,
   realpath,
   rm,
+  stat,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveRealFilePath, statRegularFile } from './local-file';
+import {
+  resolveRealFilePath,
+  sha256File,
+  statFileForHash,
+  statRegularFile,
+} from './local-file';
 
 describe('statRegularFile', () => {
   let dir: string;
@@ -33,6 +41,120 @@ describe('statRegularFile', () => {
 
   it('디렉터리는 null이다', async () => {
     expect(await statRegularFile(dir)).toBeNull();
+  });
+});
+
+describe('statFileForHash', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'fitlm-stat-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('일반 파일은 크기와 소수부가 있는 수정 시각을 돌려준다', async () => {
+    const file = path.join(dir, 'a.gguf');
+    await writeFile(file, 'hello');
+    await utimes(file, 1_764_720_000, 1_764_720_000.123);
+
+    const result = await statFileForHash(file);
+
+    expect(result).toEqual({
+      sizeBytes: 5,
+      // 파일 시스템마다 소수부 정밀도가 달라 stat이 읽은 값과 비교한다
+      mtimeMs: (await stat(file)).mtimeMs,
+    });
+    expect(Math.round(result?.mtimeMs ?? 0)).toBe(1_764_720_000_123);
+  });
+
+  it('내용이 바뀌거나 수정 시각이 달라지면 돌려주는 값이 달라진다', async () => {
+    const file = path.join(dir, 'a.gguf');
+    await writeFile(file, 'hello');
+    await utimes(file, 1_764_720_000, 1_764_720_000);
+    const before = await statFileForHash(file);
+
+    await utimes(file, 1_764_720_000, 1_764_720_100);
+    const touched = await statFileForHash(file);
+    await writeFile(file, 'hello world');
+    const rewritten = await statFileForHash(file);
+
+    expect(touched?.sizeBytes).toBe(before?.sizeBytes);
+    expect(touched?.mtimeMs).not.toBe(before?.mtimeMs);
+    expect(rewritten?.sizeBytes).toBe(11);
+  });
+
+  it('없는 파일은 던지지 않고 null이다', async () => {
+    expect(await statFileForHash(path.join(dir, 'none.gguf'))).toBeNull();
+  });
+
+  it('디렉터리는 null이다', async () => {
+    expect(await statFileForHash(dir)).toBeNull();
+  });
+});
+
+describe('sha256File', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'fitlm-hash-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('빈 파일의 해시를 돌려준다', async () => {
+    const file = path.join(dir, 'empty.gguf');
+    await writeFile(file, '');
+
+    expect(await sha256File(file)).toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    );
+  });
+
+  it('작은 텍스트 파일의 해시를 소문자 hex로 돌려준다', async () => {
+    const file = path.join(dir, 'hello.gguf');
+    await writeFile(file, 'hello');
+
+    expect(await sha256File(file)).toBe(
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+    );
+  });
+
+  it('1MiB를 넘어 덩어리 여러 개에 걸친 파일도 전체 바이트의 해시와 같다', async () => {
+    // 덩어리 경계에 걸리도록 1MiB의 배수가 아닌 크기, 반복 패턴이 겹치지 않게 251(소수)로 채운다
+    const bytes = Buffer.alloc(2 * 1024 * 1024 + 4_321);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+    const file = path.join(dir, 'big.gguf');
+    await writeFile(file, bytes);
+
+    expect(await sha256File(file)).toBe(
+      createHash('sha256').update(bytes).digest('hex'),
+    );
+  });
+
+  it('없는 파일과 디렉터리는 reject한다', async () => {
+    await expect(sha256File(path.join(dir, 'none.gguf'))).rejects.toThrow();
+    await expect(sha256File(dir)).rejects.toThrow();
+  });
+
+  it('이미 중단된 signal이면 reject한다', async () => {
+    const file = path.join(dir, 'a.gguf');
+    await writeFile(file, 'hello');
+
+    await expect(
+      sha256File(file, { signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('읽는 도중 중단하면 reject한다', async () => {
+    const file = path.join(dir, 'big.gguf');
+    await writeFile(file, Buffer.alloc(8 * 1024 * 1024, 7));
+    const controller = new AbortController();
+
+    const result = sha256File(file, { signal: controller.signal });
+    controller.abort();
+
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

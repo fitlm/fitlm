@@ -1,6 +1,7 @@
 // installed:* 핸들러 본문. electron을 import하지 않아 IPC 없이 테스트한다.
 import path from 'node:path';
 import { z } from 'zod';
+import { HfHubError } from '../adapters/hf-hub';
 import { statRegularFile } from '../adapters/local-file';
 import { OllamaError } from '../adapters/ollama';
 import type { InstalledModelRecord } from '../db/installed-repository';
@@ -12,6 +13,7 @@ import { PullTagNotAllowedError } from '../services/installed-pull';
 import {
   ManualFileNotFoundError,
   ManualInstalledNotFoundError,
+  ManualInvalidRepoError,
   ManualModelNotFoundError,
   ManualNotHfError,
   type ManualInstalledService,
@@ -24,12 +26,19 @@ import {
   type InstalledRemoveService,
 } from '../services/installed-remove';
 import { normalizeOllamaTag } from '../services/installed-sync';
+import {
+  UpdateFileNotFoundError,
+  UpdateNotSupportedError,
+  UpdateTargetNotFoundError,
+  type InstalledUpdateService,
+} from '../services/installed-update';
 import { LocalModelBusyError } from '../services/local-model-lock';
 import type {
   InstalledCreateResponse,
   InstalledModel,
   InstalledRemoveResponse,
   IpcResult,
+  UpdateCheckResponse,
 } from '../../shared/ipc';
 import { fail, ok } from './result';
 
@@ -66,6 +75,8 @@ const CreateInputSchema = z.strictObject({
   modelId: z.string().trim().min(1).max(200),
   quantization: z.string().trim().min(1).max(50),
   revisionSha: z.string().trim().min(1).max(200).optional(),
+  // 형식(주소나 owner/repo) 검사는 서비스가 한다. 빈 값은 저장소를 넣지 않은 것이다.
+  hfRepoId: z.string().trim().max(500).optional(),
   filePath: z
     .string()
     .min(1)
@@ -78,7 +89,7 @@ const CreateInputSchema = z.strictObject({
     ),
 });
 
-const UnregisterInputSchema = z.strictObject({
+const InstalledIdInputSchema = z.strictObject({
   installedId: z.number().int().positive(),
 });
 
@@ -109,6 +120,7 @@ export function toInstalledModel(
     ollamaTag: record.ollamaTag,
     quantization: record.quantization,
     revisionSha: record.revisionSha,
+    hfRepoId: record.hfRepoId,
     installedAt: record.installedAt,
     source: record.source,
     sizeBytes: record.sizeBytes,
@@ -135,12 +147,13 @@ async function toInstalledModels(
   );
 }
 
-// user.db를 열지 못했으면 scanner·pullService·removeService가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
+// user.db를 열지 못했으면 scanner·pullService·removeService·updateService가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 export function createInstalledHandlers(
   scanner: InstalledScanner | null,
   pullService: InstalledPullService | null = null,
   manual: ManualInstalledDeps | null = null,
   removeService: InstalledRemoveService | null = null,
+  updateService: InstalledUpdateService | null = null,
   fileExists: FileExists = fileExistsOnDisk,
 ) {
   // 앱 시작 스캔과 탭 진입 스캔이 겹치면 새로 시작하지 않고 진행 중인 결과를 함께 쓴다.
@@ -275,7 +288,8 @@ export function createInstalledHandlers(
     } catch (e) {
       if (
         e instanceof ManualModelNotFoundError ||
-        e instanceof ManualFileNotFoundError
+        e instanceof ManualFileNotFoundError ||
+        e instanceof ManualInvalidRepoError
       ) {
         return fail(e.code, e.message);
       }
@@ -288,7 +302,7 @@ export function createInstalledHandlers(
   }
 
   async function unregister(raw: unknown): Promise<IpcResult<null>> {
-    const input = UnregisterInputSchema.safeParse(raw);
+    const input = InstalledIdInputSchema.safeParse(raw);
     if (!input.success) {
       return fail('VALIDATION_ERROR', z.prettifyError(input.error));
     }
@@ -310,12 +324,45 @@ export function createInstalledHandlers(
     }
   }
 
+  // 연결 실패·요청 한도는 그대로 알린다. 그 밖의 어댑터 오류는 저장한 값이 틀린 것이라 내부 오류다.
+  async function checkUpdate(
+    raw: unknown,
+  ): Promise<IpcResult<UpdateCheckResponse>> {
+    const input = InstalledIdInputSchema.safeParse(raw);
+    if (!input.success) {
+      return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+    }
+    if (updateService === null) {
+      return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+    }
+    try {
+      return ok(await updateService.check(input.data.installedId));
+    } catch (e) {
+      if (
+        e instanceof UpdateTargetNotFoundError ||
+        e instanceof UpdateNotSupportedError ||
+        e instanceof UpdateFileNotFoundError ||
+        (e instanceof HfHubError &&
+          (e.code === 'NETWORK_UNAVAILABLE' ||
+            e.code === 'UPSTREAM_RATE_LIMITED'))
+      ) {
+        return fail(e.code, e.message);
+      }
+      // 메시지에 파일 경로가 섞일 수 있어 오류 객체 대신 이름만 남긴다.
+      log.error(
+        `업데이트 확인 실패: ${e instanceof Error ? e.name : 'unknown'}`,
+      );
+      return fail('INTERNAL_ERROR', '업데이트를 확인하지 못했습니다');
+    }
+  }
+
   return {
     scan,
     list,
     selectFile,
     create,
     unregister,
+    checkUpdate,
     pull,
     cancel,
     remove,
