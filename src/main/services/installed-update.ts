@@ -73,6 +73,8 @@ export function createInstalledUpdateCheck(deps: InstalledUpdateDeps) {
   // 버튼을 연달아 눌러도 큰 파일의 해시는 한 번만 계산한다. 같이 쓰는 것은 해시뿐이고,
   // 저장소 비교는 부를 때마다 그때의 설치 기록으로 한다. 확인 도중 다시 등록해 저장소를
   // 바꾸면 그 뒤의 확인은 새 저장소와 비교해야 하기 때문이다.
+  // 멈춰서 먼저 끝낸 stat·해시는 여기서 지워도 된다. 운영체제 호출이 돌아올 때까지 같은 경로를
+  // 다시 열지 않는 것은 statFile·hashFile(adapters/local-file.ts createFileAccessGuard)이 맡는다.
   const hashing = new Map<string, Promise<string>>();
 
   // 경로와 크기·수정 시각이 모두 같을 때만 같은 내용으로 본다(해시 캐시와 같은 기준).

@@ -13,11 +13,13 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createFileAccessGuard,
+  FILE_STALL_TIMEOUT_MS,
   FileReadStalledError,
-  HASH_STALL_TIMEOUT_MS,
+  type FileStatInfo,
   resolveRealFilePath,
   sha256File,
   sha256Stream,
@@ -162,29 +164,6 @@ describe('sha256File', () => {
 
     await expect(result).rejects.toMatchObject({ name: 'AbortError' });
   });
-
-  // 열기에서 멈추는 실제 경우(쓰는 쪽이 없는 FIFO). 스트림을 닫아도 열기가 돌아오지 않으므로
-  // 경주로 끝내야 한다. Windows에는 mkfifo가 없다.
-  it.skipIf(process.platform === 'win32')(
-    '파일 열기가 멈추면 기다리지 않고 FileReadStalledError로 끝낸다',
-    async () => {
-      const fifo = path.join(dir, 'stalled.gguf');
-      execFileSync('mkfifo', [fifo]);
-
-      try {
-        await expect(
-          sha256File(fifo, { stallTimeoutMs: 50 }),
-        ).rejects.toBeInstanceOf(FileReadStalledError);
-      } finally {
-        // 걸려 있는 열기를 풀어 스레드 풀을 돌려준다. 읽는 쪽이 없으면 기다리지 않고 실패한다.
-        try {
-          closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
-        } catch {
-          // 이미 풀렸다
-        }
-      }
-    },
-  );
 });
 
 describe('sha256Stream', () => {
@@ -230,13 +209,13 @@ describe('sha256Stream', () => {
     },
   );
 
-  it('기본 제한 시간은 HASH_STALL_TIMEOUT_MS다', async () => {
+  it('기본 제한 시간은 FILE_STALL_TIMEOUT_MS다', async () => {
     vi.useFakeTimers();
     const stream = new PassThrough();
     const result = sha256Stream(stream);
     result.catch(() => undefined);
 
-    await vi.advanceTimersByTimeAsync(HASH_STALL_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(FILE_STALL_TIMEOUT_MS);
 
     await expect(result).rejects.toBeInstanceOf(FileReadStalledError);
   });
@@ -259,6 +238,193 @@ describe('sha256Stream', () => {
     stream.destroy(new Error('EIO'));
 
     await expect(result).rejects.toThrow('EIO');
+  });
+});
+
+describe('createFileAccessGuard', () => {
+  // 가공한 경로다. 실제 파일을 읽지 않는다.
+  const FILE = '/models/a.gguf';
+  const OTHER = '/models/b.gguf';
+  const INFO: FileStatInfo = { isFile: true, sizeBytes: 5, mtimeMs: 1 };
+  const HELLO_SHA =
+    '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+
+  // 운영체제 읽기가 걸린 파일 스트림처럼, 닫으라고 해도 release를 부를 때까지 닫히지 않는다
+  function stuckStream(): { stream: Readable; release: () => void } {
+    let finishDestroy: () => void = () => {};
+    const stream = new Readable({
+      read() {},
+      destroy(error, callback) {
+        finishDestroy = () => callback(error);
+      },
+    });
+    return { stream, release: () => finishDestroy() };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('같은 경로의 stat을 동시에 물으면 운영체제에는 한 번만 묻고 결과를 같이 쓴다', async () => {
+    let finish: (info: FileStatInfo | null) => void = () => {};
+    const statRaw = vi.fn(
+      () =>
+        new Promise<FileStatInfo | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const guard = createFileAccessGuard({ statRaw });
+
+    const first = guard.stat(FILE);
+    const second = guard.stat(FILE);
+    finish(INFO);
+
+    expect(await first).toEqual(INFO);
+    expect(await second).toEqual(INFO);
+    expect(statRaw).toHaveBeenCalledOnce();
+
+    // 끝난 뒤에는 다시 묻는다
+    statRaw.mockResolvedValueOnce(INFO);
+    expect(await guard.stat(FILE)).toEqual(INFO);
+    expect(statRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it('stat이 제한 시간에 돌아오지 않으면 null로 끝내고, 돌아올 때까지 그 경로는 운영체제에 묻지 않는다', async () => {
+    vi.useFakeTimers();
+    let finishStuck: (info: FileStatInfo | null) => void = () => {};
+    const statRaw = vi.fn((filePath: string) =>
+      filePath === FILE
+        ? new Promise<FileStatInfo | null>((resolve) => {
+            finishStuck = resolve;
+          })
+        : Promise.resolve(INFO),
+    );
+    const openReadStream = vi.fn(() => new PassThrough());
+    const guard = createFileAccessGuard({
+      statRaw,
+      openReadStream,
+      stallTimeoutMs: 1_000,
+    });
+
+    const first = guard.stat(FILE);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await first).toBeNull();
+
+    expect(await guard.stat(FILE)).toBeNull();
+    await expect(guard.sha256(FILE)).rejects.toBeInstanceOf(
+      FileReadStalledError,
+    );
+    expect(statRaw).toHaveBeenCalledOnce();
+    expect(openReadStream).not.toHaveBeenCalled();
+    // 다른 경로는 막지 않는다
+    expect(await guard.stat(OTHER)).toEqual(INFO);
+
+    finishStuck(INFO);
+    await vi.advanceTimersByTimeAsync(0);
+    statRaw.mockResolvedValueOnce(INFO);
+    expect(await guard.stat(FILE)).toEqual(INFO);
+    expect(statRaw).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['읽기가 멈춰', 'FileReadStalledError'],
+    ['중단해', 'AbortError'],
+  ])(
+    '%s 먼저 끝낸 해시는 스트림이 실제로 닫힐 때까지 그 경로를 열지도 stat하지도 않는다',
+    async (_label, errorName) => {
+      vi.useFakeTimers();
+      const { stream, release } = stuckStream();
+      const openReadStream = vi.fn((): Readable => stream);
+      const statRaw = vi.fn(async () => INFO);
+      const guard = createFileAccessGuard({
+        statRaw,
+        openReadStream,
+        stallTimeoutMs: 1_000,
+      });
+      const controller = new AbortController();
+
+      const first = guard.sha256(FILE, { signal: controller.signal });
+      first.catch(() => undefined);
+      if (errorName === 'AbortError') controller.abort();
+      else await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(first).rejects.toMatchObject({ name: errorName });
+      expect(stream.closed).toBe(false);
+      await expect(guard.sha256(FILE)).rejects.toThrow('아직 돌아오지');
+      expect(await guard.stat(FILE)).toBeNull();
+      expect(openReadStream).toHaveBeenCalledOnce();
+      expect(statRaw).not.toHaveBeenCalled();
+
+      // 걸린 읽기가 돌아와 스트림이 닫히면 다시 연다
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      openReadStream.mockReturnValueOnce(Readable.from([Buffer.from('hello')]));
+      expect(await guard.sha256(FILE)).toBe(HELLO_SHA);
+    },
+  );
+
+  it('끝까지 읽었거나 읽기 오류로 스트림이 닫혔으면 막지 않는다', async () => {
+    const statRaw = vi.fn(async () => INFO);
+    const openReadStream = vi
+      .fn((): Readable => Readable.from([Buffer.from('hello')]))
+      .mockReturnValueOnce(
+        new Readable({
+          read() {
+            this.destroy(new Error('EIO'));
+          },
+        }),
+      );
+    const guard = createFileAccessGuard({ statRaw, openReadStream });
+
+    await expect(guard.sha256(FILE)).rejects.toThrow('EIO');
+    expect(await guard.sha256(FILE)).toBe(HELLO_SHA);
+    expect(await guard.stat(FILE)).toEqual(INFO);
+    expect(statRaw).toHaveBeenCalledOnce();
+  });
+
+  describe('실제 파일 시스템', () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(tmpdir(), 'fitlm-guard-'));
+    });
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    // 열기에서 멈추는 실제 경우(쓰는 쪽이 없는 FIFO). 다시 열 때마다 스레드 풀(기본 4개)의
+    // 스레드가 하나씩 묶이면 다섯 번째부터 일반 파일 stat도 돌아오지 않는다. Windows에는 mkfifo가 없다.
+    it.skipIf(process.platform === 'win32')(
+      '열기가 멈춘 경로를 여러 번 확인해도 스레드를 하나만 묶어 다른 파일 작업이 멈추지 않는다',
+      async () => {
+        const fifo = path.join(dir, 'stalled.gguf');
+        execFileSync('mkfifo', [fifo]);
+        const normal = path.join(dir, 'normal.gguf');
+        await writeFile(normal, 'hello');
+        const guard = createFileAccessGuard({ stallTimeoutMs: 50 });
+
+        try {
+          for (let i = 0; i < 5; i++) {
+            await expect(guard.sha256(fifo)).rejects.toBeInstanceOf(
+              FileReadStalledError,
+            );
+          }
+          const normalStat = await Promise.race([
+            stat(normal).then(() => 'returned'),
+            new Promise((resolve) => setTimeout(resolve, 2_000, 'stuck')),
+          ]);
+          expect(normalStat).toBe('returned');
+        } finally {
+          // 걸려 있는 열기를 풀어 스레드 풀을 돌려준다. 읽는 쪽이 없으면 기다리지 않고 실패한다.
+          try {
+            closeSync(
+              openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK),
+            );
+          } catch {
+            // 이미 풀렸다
+          }
+        }
+      },
+    );
   });
 });
 
