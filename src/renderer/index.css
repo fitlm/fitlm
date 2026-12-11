@@ -569,6 +569,17 @@ button {
   gap: var(--space-xs);
 }
 
+/* 긴 모델 태그 옆에서 배지("우세" 등)가 눌려 두 줄로 깨지지 않게, 줄바꿈은 태그 쪽에서 한다 */
+.rec-head .chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rec-head > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .rec-reason {
   font-size: 12px;
   color: var(--color-text-sub);
