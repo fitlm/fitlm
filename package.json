@@ -47,6 +47,8 @@
     "electron-squirrel-startup": "^1.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "systeminformation": "^5.33.31",
     "zod": "^4.6.7"
   }

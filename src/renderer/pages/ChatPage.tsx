@@ -6,6 +6,7 @@ import { DecisionCard } from '../components/chat/DecisionCard';
 import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { SessionList } from '../components/chat/SessionList';
 import { ExplainPanel } from '../components/chat/ExplainPanel';
+import { MessageText } from '../components/chat/MessageText';
 import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
@@ -342,7 +343,7 @@ function MessageItem({
         </p>
       )}
       {/* 카드 메시지의 content는 가리키는 id의 JSON이라 보여 주지 않는다(db-schema 6.8) */}
-      {message.kind === 'text' && <p className="msg-text">{message.content}</p>}
+      {message.kind === 'text' && <MessageText text={message.content} />}
       {message.kind === 'recommendation' && message.recommendation && (
         <RecommendationCard
           recommendation={message.recommendation}

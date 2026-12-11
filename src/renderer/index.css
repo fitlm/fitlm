@@ -471,6 +471,67 @@ button {
   white-space: pre-wrap;
 }
 
+/* 마크다운 답은 블록 요소가 줄을 나누므로 pre-wrap을 끈다(코드 블록만 그대로 둔다) */
+.msg-markdown {
+  white-space: normal;
+}
+
+.msg-markdown > :first-child {
+  margin-top: 0;
+}
+
+.msg-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.msg-markdown :is(p, ul, ol, pre, table, blockquote) {
+  margin: var(--space-xs) 0;
+}
+
+.msg-markdown :is(h1, h2, h3, h4) {
+  margin: var(--space-sm) 0 var(--space-xs);
+  font-size: 1em;
+}
+
+.msg-markdown :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+.msg-markdown code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 28%);
+  font-size: 0.92em;
+}
+
+.msg-markdown pre {
+  overflow-x: auto;
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  background: rgb(0 0 0 / 28%);
+  white-space: pre;
+}
+
+.msg-markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.msg-markdown table {
+  border-collapse: collapse;
+}
+
+.msg-markdown :is(th, td) {
+  padding: 2px var(--space-sm);
+  border: 1px solid var(--color-border-strong);
+}
+
+.msg-markdown blockquote {
+  padding-left: var(--space-sm);
+  border-left: 3px solid var(--color-border-strong);
+  color: var(--color-text-sub);
+}
+
 .msg-user {
   align-self: flex-end;
   background: var(--color-primary-strong);
