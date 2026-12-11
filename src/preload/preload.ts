@@ -48,6 +48,8 @@ const api: FitlmApi = {
     detect: (input) => ipcRenderer.invoke(IPC.hardware.detect, input),
     saveOverride: (input) =>
       ipcRenderer.invoke(IPC.hardware.saveOverride, input),
+    getConsent: () => ipcRenderer.invoke(IPC.hardware.getConsent),
+    setConsent: (input) => ipcRenderer.invoke(IPC.hardware.setConsent, input),
   },
   compat: {
     estimate: (input) => ipcRenderer.invoke(IPC.compat.estimate, input),

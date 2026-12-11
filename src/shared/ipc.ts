@@ -32,6 +32,8 @@ export const IPC = {
   hardware: {
     detect: 'hardware:detect',
     saveOverride: 'hardware:saveOverride',
+    getConsent: 'hardware:getConsent',
+    setConsent: 'hardware:setConsent',
   },
   compat: {
     estimate: 'compat:estimate',
@@ -735,6 +737,11 @@ export type FitlmApi = {
     saveOverride: (
       input: HardwareOverrideInput | null,
     ) => Promise<IpcResult<HardwareProfile>>;
+    // F3-1 하드웨어 정보 수집 동의. null은 아직 묻지 않음. 동의하지 않으면 자동 감지(detect의 새 감지,
+    // saveOverride(null))는 HARDWARE_CONSENT_REQUIRED이고, 수동 보정은 OS·CPU·RAM 기본값으로 저장된다.
+    getConsent: () => Promise<IpcResult<{ granted: boolean | null }>>;
+    // false(거부·철회)면 저장된 사양(감지·보정 모두)을 지운다.
+    setConsent: (input: { granted: boolean }) => Promise<IpcResult<null>>;
   };
   compat: {
     // F3-4. 양자화×문맥 길이별 필요 메모리·판정·예상 속도.
