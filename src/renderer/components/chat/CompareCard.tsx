@@ -86,6 +86,12 @@ export function CompareCard({
           );
         })}
       </div>
+      {byTag.size > 0 && (
+        <p className="nav-desc">
+          응답 시간은 답 길이에 따라 달라져요. 짧게 답한 모델은 생성 속도가
+          느려도 응답 시간이 짧게 나올 수 있어요.
+        </p>
+      )}
 
       {result.items.length > 0 && <ItemsByQuestion items={result.items} />}
 
@@ -137,7 +143,9 @@ function Metrics({ summary: m }: { summary: TestModelSummary }) {
         </dd>
       </div>
       <div className="trace-row">
-        <dt>평균 응답 시간</dt>
+        <dt title="요청을 보낸 뒤 답이 끝날 때까지. 답이 짧을수록 짧아요">
+          평균 응답 시간 (전체)
+        </dt>
         <dd>
           {m.avgLatencyMs === null
             ? dash
@@ -145,7 +153,9 @@ function Metrics({ summary: m }: { summary: TestModelSummary }) {
         </dd>
       </div>
       <div className="trace-row">
-        <dt>토큰/초</dt>
+        <dt title="답을 만드는 동안의 속도. 답 길이와 관계없이 모델 자체의 빠르기예요">
+          생성 속도 (토큰/초)
+        </dt>
         <dd>{m.avgTokensPerSec ?? dash}</dd>
       </div>
     </dl>
