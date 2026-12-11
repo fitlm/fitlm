@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Card, PageHeader } from '../components/Page';
 import { fileName, guessQuantization } from '../components/quant';
 import { TestCard } from '../components/TestCard';
-import { formatGiB } from '../format';
+import { formatGiB, pullPercent } from '../format';
 import { useInstalled } from '../hooks/use-installed';
 import { useModels } from '../hooks/use-models';
 
@@ -60,10 +60,7 @@ export function InstalledPage() {
           </p>
         )}
         {installed.pulls.map((p) => {
-          const pct =
-            p.totalBytes && p.completedBytes !== undefined
-              ? Math.round((p.completedBytes / p.totalBytes) * 100)
-              : 0;
+          const pct = pullPercent(p);
           return (
             <div key={p.jobId} className="ollama-row">
               <div style={{ flex: 1 }}>
