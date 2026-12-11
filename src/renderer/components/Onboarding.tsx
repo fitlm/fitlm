@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useAppStatus } from '../hooks/app-status';
 import { GeminiKeyCard, OllamaCard } from '../pages/SettingsPage';
 import { HardwareCard } from './HardwareCard';
+import logo from '../assets/logo.png';
 
 // shortcut: 끝냈는지를 settings 채널이 아니라 렌더러 localStorage에 둔다(허용 키에 없음), 다른 기기와 맞춰야 하면 settings 키로 옮기기
 const DONE_KEY = 'fitlm.onboardingDone';
@@ -44,9 +45,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     <div className="onboarding">
       <div className="onboarding-body">
         <header className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            FL
-          </span>
+          <img className="brand-mark" src={logo} alt="" />
           <div>
             <h1>FitLM에 오신 걸 환영해요</h1>
             <p className="nav-desc">
@@ -105,9 +104,7 @@ export function ConsentGate({ onDone }: { onDone: () => void }) {
     <div className="onboarding">
       <div className="onboarding-body">
         <header className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            FL
-          </span>
+          <img className="brand-mark" src={logo} alt="" />
           <div>
             <h1>PC 사양 확인 전에 동의가 필요해요</h1>
             <p className="nav-desc">
