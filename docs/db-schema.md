@@ -192,7 +192,7 @@ CREATE TABLE settings (
 );
 ```
 
-예: `explainModel`(F1-4 설명용 Ollama 태그), `leaderboardAutoFetch`(F2-1).
+예: `explainModel`(F1-4 설명용 Ollama 태그), `leaderboardAutoFetch`(F2-1), `hardwareConsent`(F3-1 하드웨어 정보 수집 동의, boolean).
 
 ### 6.3 `recommendations`, `recommendation_candidates` (F1-3, F1-4)
 

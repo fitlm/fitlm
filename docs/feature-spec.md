@@ -142,7 +142,11 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ### F3-1 PC 사양 자동 감지
 
-- **트리거**: 앱 시작(매번, 백그라운드), 설정 화면의 "다시 감지" 버튼
+- **트리거**: 앱 시작(매번, 백그라운드), 설정 화면의 "다시 감지" 버튼. 둘 다 하드웨어 정보 수집에 동의했을 때만 감지한다.
+- **수집 동의**: 감지 전에 동의서(수집 항목·수집 방법·이용 목적·보관·외부 전송·거부 시 동작)를 보여 주고 동의를 받는다. 동의 여부는 `settings`의 `hardwareConsent`(boolean, 없으면 아직 묻지 않음)에 두고 `hardware:getConsent`·`hardware:setConsent`로만 읽고 쓴다.
+  - 묻는 곳: 첫 실행 온보딩 1단계. 이미 온보딩을 마쳤는데 답하지 않은 사용자(이전 버전)에게는 본 화면 전에 동의 화면을 한 번 띄운다.
+  - 동의하지 않으면 자동 감지(시스템 정보·`nvidia-smi`·Metal 조회)를 하지 않는다. 새 감지가 필요한 `hardware:detect`와 `hardware:saveOverride(null)`은 `HARDWARE_CONSENT_REQUIRED`다. 수동 보정(F3-3)은 그대로 쓸 수 있고, 저장된 프로필이 없으면 OS·CPU·RAM을 OS 기본 조회값으로 채운다.
+  - 철회(설정 > 내 PC)하면 `hardware_profile` 행(감지·보정 값 모두)을 지우고 기다리던 백그라운드 재감지를 버린다. 진행 중이던 감지 결과도 저장하지 않는다.
 - **처리**: `systeminformation` 패키지로 GPU(`graphics()`), RAM(`mem()`), CPU(`cpu()`)를 조회한다. NVIDIA는 `nvidia-smi`가 있으면 VRAM을 보조로 확인한다. Apple Silicon은 macOS 내장 `osascript`(JXA)로 Metal 기본 장치의 권장 작업 메모리 상한(`recommendedMaxWorkingSetSize`)을, `sysctl`로 `iogpu.wired_limit_mb`를 읽는다.
 - **memoryType 판정**
   - `unified`: Apple Silicon(arm64 macOS)
@@ -683,6 +687,8 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | --------------------------- | ------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `hardware:detect`           | invoke | `{ force?: boolean }`                                                                           | HardwareProfile                                                                  |
 | `hardware:saveOverride`     | invoke | `{ gpuId?, availableBytes? }` 또는 `null`(해제)                                                 | HardwareProfile                                                                  |
+| `hardware:getConsent`       | invoke | 없음                                                                                            | `{ granted: boolean \| null }`                                                   |
+| `hardware:setConsent`       | invoke | `{ granted: boolean }`                                                                          | `null` (false면 저장된 사양 삭제)                                                |
 | `gpus:list`                 | invoke | `{ q?: string }`                                                                                | `{ items: GpuInfo[] }`                                                           |
 | `compat:estimate`           | invoke | `{ modelId, quantizations, contextLengths, hardware? }`                                         | CompatibilityResponse                                                            |
 | `models:list`               | invoke | `{ purpose?, language? }`                                                                       | `{ items: ModelSummary[] }`                                                      |
@@ -836,6 +842,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `INSTALLED_NOT_FOUND`        | 없거나 삭제된 `installedId`, Ollama에 없는 삭제할 태그(F4-5) | 목록 새로고침                                        |
 | `FILE_NOT_FOUND`             | 없는 파일 경로·접근 불가                                     | 파일 경로 다시 선택 안내                             |
 | `HARDWARE_DETECT_FAILED`     | 사양 조회 실패                                               | GPU 직접 선택 화면                                   |
+| `HARDWARE_CONSENT_REQUIRED`  | 하드웨어 정보 수집에 동의하지 않아 자동 감지할 수 없음       | 동의 안내 또는 사양 직접 입력 화면                   |
 | `OLLAMA_UNAVAILABLE`         | Ollama 미실행·미설치                                         | 설치·실행 안내                                       |
 | `OLLAMA_TIMEOUT`             | Ollama 30초 무응답(첫 응답은 모델 로딩 포함 3분)             | 설명은 템플릿으로 대체, 테스트는 해당 문항 실패 처리 |
 | `NETWORK_UNAVAILABLE`        | 외부 요청 실패                                               | "오프라인" 표시, 재시도 버튼                         |
