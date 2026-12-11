@@ -6,6 +6,10 @@ import {
   readSystemHardware,
 } from '../adapters/system-info';
 import { createHardwareProfileRepository } from '../db/hardware-profile-repository';
+import {
+  createSettingsRepository,
+  SETTING_KEYS,
+} from '../db/settings-repository';
 import { loadGpus } from '../seed/gpus';
 import { createHardwareDetector } from '../services/hardware-detect';
 import { IPC } from '../../shared/ipc';
@@ -22,6 +26,7 @@ export function registerHardwareIpc(db: DatabaseSync | null) {
           loadCatalog: loadGpus,
           readFallbackSystem: () => readBasicSystemHardware(),
           repository: createHardwareProfileRepository(db),
+          consent: createConsentStore(db),
         })
       : null,
   );
@@ -31,5 +36,23 @@ export function registerHardwareIpc(db: DatabaseSync | null) {
   ipcMain.handle(IPC.hardware.saveOverride, (_event, raw: unknown) =>
     handlers.saveOverride(raw),
   );
+  ipcMain.handle(IPC.hardware.getConsent, () => handlers.getConsent());
+  ipcMain.handle(IPC.hardware.setConsent, (_event, raw: unknown) =>
+    handlers.setConsent(raw),
+  );
   return { detectInBackground: handlers.detectInBackground };
+}
+
+// 저장값이 boolean이 아니면(손상) 아직 묻지 않은 것으로 보고 다시 묻는다.
+function createConsentStore(db: DatabaseSync) {
+  const settings = createSettingsRepository(db);
+  return {
+    get() {
+      const value = settings.get(SETTING_KEYS.hardwareConsent);
+      return typeof value === 'boolean' ? value : null;
+    },
+    set(granted: boolean) {
+      settings.set(SETTING_KEYS.hardwareConsent, granted);
+    },
+  };
 }

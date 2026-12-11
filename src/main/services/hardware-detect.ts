@@ -48,6 +48,14 @@ export class HardwareDetectError extends Error {
   }
 }
 
+/** 하드웨어 정보 수집에 동의하지 않았는데 자동 감지가 필요할 때 던진다. IPC 핸들러가 `HARDWARE_CONSENT_REQUIRED`로 바꾼다. */
+export class HardwareConsentError extends Error {
+  constructor() {
+    super('하드웨어 정보 수집에 동의해야 자동 감지할 수 있습니다');
+    this.name = 'HardwareConsentError';
+  }
+}
+
 /** 수동 보정 입력이 잘못됐을 때 던진다. IPC 핸들러가 code 그대로 응답 코드로 쓴다. */
 export class HardwareOverrideError extends Error {
   readonly code: 'VALIDATION_ERROR' | 'GPU_NOT_FOUND';
@@ -69,8 +77,13 @@ export interface HardwareDetectDeps {
   loadCatalog: () => readonly GpuCatalogEntry<string>[];
   repository: Pick<
     HardwareProfileRepository,
-    'get' | 'saveDetected' | 'saveOverride' | 'clearOverride'
+    'get' | 'saveDetected' | 'saveOverride' | 'clearOverride' | 'delete'
   >;
+  /** F3-1 수집 동의. null은 아직 묻지 않음. true일 때만 자동 감지(GPU·드라이버·Metal 조회)를 한다. */
+  consent: {
+    get: () => boolean | null;
+    set: (granted: boolean) => void;
+  };
   /**
    * 저장된 프로필이 없고 자동 감지도 실패했을 때 보정 저장에 쓸 OS·CPU·RAM(GPU 없음) 조회. 없으면 감지 오류를 그대로 낸다.
    * 감지가 실패한 직후에도 사용자가 GPU를 직접 고를 수 있어야 한다(F3-3).
@@ -96,6 +109,9 @@ export interface HardwareDetector {
    * 기다리는 동안 사용자가 감지·보정으로 저장하면 그만둔다. 던지지 않는다.
    */
   refreshInBackground: () => Promise<void>;
+  getConsent: () => boolean | null;
+  /** false(거부·철회)면 저장된 사양을 지우고 기다리던 재감지를 버린다. */
+  setConsent: (granted: boolean) => void;
 }
 
 // 원인 메시지에는 어떤 값이 들어올지 알 수 없어(명령 출력, 경로 등) 우리가 만든 SystemInfoError만 그대로 쓴다.
@@ -255,22 +271,37 @@ export function createHardwareDetector(
     });
   }
 
+  const consented = () => deps.consent.get() === true;
+
   async function runDetection(): Promise<HardwareProfile> {
+    if (!consented()) {
+      throw new HardwareConsentError();
+    }
     const profile = await probeOnce();
+    // 조회 중에 철회했으면 지운 사양을 되살리지 않는다.
+    if (!consented()) {
+      throw new HardwareConsentError();
+    }
     const saved = deps.repository.saveDetected(profile);
     supersedeBackgroundRecheck();
     return toHardwareProfile(saved, deps.loadCatalog());
   }
 
   // 저장된 프로필이 없을 때 보정 행을 만들 기본값. 감지가 실패해도 가능한 범위(OS·CPU·RAM)로 채운다.
+  // 동의하지 않았으면 자동 감지 없이 OS 기본값(OS·CPU·RAM)만 읽는다.
   async function detectFallback(): Promise<NativeHardwareProfile<string>> {
     try {
+      if (!consented()) {
+        throw new HardwareConsentError();
+      }
       return await withTimeout(detectProfile(), timeoutMs);
     } catch (error: unknown) {
       if (!deps.readFallbackSystem) {
         throw error;
       }
-      log.warn('사양 감지에 실패해 기본 조회값으로 보정을 저장합니다', error);
+      if (!(error instanceof HardwareConsentError)) {
+        log.warn('사양 감지에 실패해 기본 조회값으로 보정을 저장합니다', error);
+      }
       try {
         return buildHardwareProfile({
           system: deps.readFallbackSystem(),
@@ -365,6 +396,10 @@ export function createHardwareDetector(
     input: HardwareOverrideInput | null,
   ): Promise<HardwareProfile> {
     if (input === null) {
+      // 다시 감지할 수 없으면 보정을 지우기 전에 멈춘다. 지우고 나면 감지되지 않은 기본값만 남는다.
+      if (!consented()) {
+        throw new HardwareConsentError();
+      }
       // saveDetected는 clearOverride 옵션이 없으면 보정 컬럼을 보존하므로, 먼저 지운 뒤 다시 감지한다.
       deps.repository.clearOverride();
       return detect({ force: true });
@@ -416,6 +451,10 @@ export function createHardwareDetector(
       log.warn('시작 재감지: 두 번의 결과가 달라 저장된 사양을 그대로 둡니다');
       return;
     }
+    if (!consented()) {
+      log.info('시작 재감지: 동의를 철회해 저장하지 않습니다');
+      return;
+    }
     // 사용자 감지가 이 조회를 함께 받았다면 여기가 먼저 같은 결과를 저장하고 사용자 저장이 뒤따른다.
     // 같은 값을 두 번 쓸 뿐 사용자 결과를 덮지는 않는다.
     deps.repository.saveDetected(second);
@@ -423,6 +462,12 @@ export function createHardwareDetector(
   }
 
   async function refreshInBackground(): Promise<void> {
+    if (!consented()) {
+      log.info(
+        '시작 감지: 하드웨어 정보 수집에 동의하지 않아 감지하지 않습니다',
+      );
+      return;
+    }
     const stored = readStored();
     if (stored === null) {
       // 첫 실행이거나 저장된 행이 깨졌다. 비교할 것이 없으니 감지해 바로 저장한다.
@@ -441,5 +486,19 @@ export function createHardwareDetector(
     }
   }
 
-  return { detect, saveOverride, refreshInBackground };
+  function setConsent(granted: boolean): void {
+    deps.consent.set(granted);
+    if (!granted) {
+      deps.repository.delete();
+      supersedeBackgroundRecheck();
+    }
+  }
+
+  return {
+    detect,
+    saveOverride,
+    refreshInBackground,
+    getConsent: deps.consent.get,
+    setConsent,
+  };
 }

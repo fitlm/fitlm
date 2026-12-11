@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '../logger';
 import {
+  HardwareConsentError,
   HardwareDetectError,
   HardwareOverrideError,
   type HardwareDetector,
@@ -48,6 +49,8 @@ function createDetector(
     refreshInBackground: vi.fn<HardwareDetector['refreshInBackground']>(
       async () => undefined,
     ),
+    getConsent: vi.fn<HardwareDetector['getConsent']>(() => true),
+    setConsent: vi.fn<HardwareDetector['setConsent']>(),
   };
 }
 
@@ -301,6 +304,47 @@ describe('hardware:saveOverride', () => {
       code: 'INTERNAL_ERROR',
     });
     expect(await handlers.saveOverride({})).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+});
+
+describe('hardware 수집 동의', () => {
+  it('동의하지 않아 감지할 수 없으면 HARDWARE_CONSENT_REQUIRED', async () => {
+    const handlers = createHardwareHandlers(
+      createDetector(async () => {
+        throw new HardwareConsentError();
+      }),
+    );
+
+    const result = await handlers.detect({ force: true });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'HARDWARE_CONSENT_REQUIRED',
+    });
+  });
+
+  it('getConsent는 저장된 동의 여부를 돌려준다', async () => {
+    const detector = createDetector();
+    detector.getConsent.mockReturnValue(null);
+
+    const result = await createHardwareHandlers(detector).getConsent();
+
+    expect(result).toEqual({ ok: true, data: { granted: null } });
+  });
+
+  it('setConsent는 granted를 넘기고, 형식이 틀리면 VALIDATION_ERROR', async () => {
+    const detector = createDetector();
+    const handlers = createHardwareHandlers(detector);
+
+    expect(await handlers.setConsent({ granted: false })).toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(detector.setConsent).toHaveBeenCalledWith(false);
+    expect(await handlers.setConsent({ granted: 'yes' })).toMatchObject({
       ok: false,
       code: 'VALIDATION_ERROR',
     });

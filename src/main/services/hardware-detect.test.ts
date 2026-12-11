@@ -17,6 +17,7 @@ import {
   createHardwareDetector,
   HARDWARE_DETECT_TIMEOUT_MS,
   HARDWARE_RECHECK_DELAY_MS,
+  HardwareConsentError,
   HardwareDetectError,
   HardwareOverrideError,
   isSameDetection,
@@ -55,6 +56,16 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function memoryConsent(initial: boolean | null) {
+  let granted = initial;
+  return {
+    get: () => granted,
+    set: (value: boolean) => {
+      granted = value;
+    },
+  };
 }
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -102,6 +113,7 @@ describe('createHardwareDetector (F3-1)', () => {
       probeNative,
       loadCatalog: loadGpus,
       repository,
+      consent: memoryConsent(true),
       platform: 'linux',
       arch: 'x64',
       ...rest,
@@ -1102,6 +1114,88 @@ describe('createHardwareDetector (F3-1)', () => {
 
       expect(repository.get()?.ramBytes).toBe(16 * GIB);
       expect(repository.get()?.override?.availableBytes).toBe(3 * GIB);
+    });
+  });
+
+  describe('수집 동의 (F3-1)', () => {
+    it('동의하지 않았으면 새 감지는 HardwareConsentError이고 시스템을 조회하지 않는다', async () => {
+      const { detector, readSystem, probeNative, repository } = setup({
+        consent: memoryConsent(null),
+      });
+
+      const error = await rejection(detector.detect({ force: true }));
+
+      expect(error).toBeInstanceOf(HardwareConsentError);
+      expect(readSystem).not.toHaveBeenCalled();
+      expect(probeNative).not.toHaveBeenCalled();
+      expect(repository.get()).toBeNull();
+    });
+
+    it('거부했으면 수동 보정은 자동 감지 없이 기본 조회값으로 저장하고, 저장본은 detect로 받는다', async () => {
+      const readFallbackSystem = vi.fn(() => cpuOnlySystem());
+      const { detector, readSystem } = setup({
+        consent: memoryConsent(false),
+        readFallbackSystem,
+      });
+
+      const saved = await detector.saveOverride({ availableBytes: 6 * GIB });
+
+      expect(readSystem).not.toHaveBeenCalled();
+      expect(readFallbackSystem).toHaveBeenCalledTimes(1);
+      expect(saved).toMatchObject({
+        availableBytes: 6 * GIB,
+        confidence: 'manual',
+      });
+      await expect(detector.detect()).resolves.toEqual(saved);
+    });
+
+    it('거부했으면 보정 지우기는 보정을 남긴 채 HardwareConsentError다', async () => {
+      const { detector, repository } = setup({
+        consent: memoryConsent(false),
+        readFallbackSystem: () => cpuOnlySystem(),
+      });
+      await detector.saveOverride({ availableBytes: 6 * GIB });
+
+      const error = await rejection(detector.saveOverride(null));
+
+      expect(error).toBeInstanceOf(HardwareConsentError);
+      expect(repository.get()?.override?.availableBytes).toBe(6 * GIB);
+    });
+
+    it('동의하지 않았으면 시작 감지를 하지 않는다', async () => {
+      const { detector, readSystem, repository } = setup({
+        consent: memoryConsent(null),
+      });
+
+      await detector.refreshInBackground();
+
+      expect(readSystem).not.toHaveBeenCalled();
+      expect(repository.get()).toBeNull();
+    });
+
+    it('철회하면 저장된 사양(보정 포함)을 지운다', async () => {
+      const { detector, repository } = setup();
+      await detector.detect();
+      await detector.saveOverride({ availableBytes: 6 * GIB });
+
+      detector.setConsent(false);
+
+      expect(detector.getConsent()).toBe(false);
+      expect(repository.get()).toBeNull();
+    });
+
+    it('감지 중에 철회하면 결과를 저장하지 않는다', async () => {
+      const system = deferred<SystemHardwareInput>();
+      const { detector, repository } = setup({
+        readSystem: () => system.promise,
+      });
+
+      const detecting = detector.detect();
+      detector.setConsent(false);
+      system.resolve(cpuOnlySystem());
+
+      expect(await rejection(detecting)).toBeInstanceOf(HardwareConsentError);
+      expect(repository.get()).toBeNull();
     });
   });
 });
