@@ -10,6 +10,7 @@ import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
 import { useCompare } from '../hooks/use-compare';
+import { pullPercent } from '../format';
 import type {
   ChatCompareStep,
   ChatMessage,
@@ -233,14 +234,16 @@ function CompareStatus({
       </div>
       {step === 'pull' &&
         pulls.map((p) => {
-          const pct =
-            p.totalBytes && p.completedBytes !== undefined
-              ? Math.round((p.completedBytes / p.totalBytes) * 100)
-              : 0;
+          const pct = pullPercent(p);
           return (
             <div key={p.ollamaTag}>
               <div className="nav-desc">
-                {p.ollamaTag} · {p.totalBytes ? `${pct}%` : p.status}
+                {p.ollamaTag} ·{' '}
+                {p.status === 'success'
+                  ? '완료'
+                  : p.totalBytes
+                    ? `${pct}%`
+                    : p.status}
               </div>
               <div
                 className="usage-bar"
