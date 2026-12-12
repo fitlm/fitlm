@@ -55,7 +55,7 @@ export function registerTestIpc(
       onProgress: broadcastProgress,
       localModelLock,
       custom: {
-        loadKey: () => gemini?.loadKey() ?? null,
+        loadKey: async () => (await gemini?.loadKey()) ?? null,
         getProblemSummary: createChatSessionRepository(db).getProblemSummary,
         generateJson: createGeminiClient().generateJson,
       },

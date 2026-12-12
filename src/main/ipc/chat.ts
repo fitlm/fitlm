@@ -85,7 +85,7 @@ export function registerChatIpc(
     const repo = createChatSessionRepository(db);
     service = new ChatService({
       repo,
-      loadKey: () => gemini?.loadKey() ?? null,
+      loadKey: async () => (await gemini?.loadKey()) ?? null,
       generateJson: createGeminiClient({ timeoutMs: CONSULT_TIMEOUT_MS })
         .generateJson,
       consultModel: GEMINI_DEFAULT_MODEL,

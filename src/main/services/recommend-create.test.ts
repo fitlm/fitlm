@@ -203,7 +203,7 @@ describe('createRecommendation', () => {
     const deps: RecommendCreateDeps = {
       models: MODELS,
       getLeaderboardScores: async () => new Map([['qwen-7b', 1300]]),
-      loadKey: () => 'AIzaKEY',
+      loadKey: async () => 'AIzaKEY',
       generateJson: async <T>(req: GeminiJsonRequest<T>) => {
         requests.push(req);
         return req.parse({
@@ -259,7 +259,7 @@ describe('createRecommendation', () => {
   });
 
   it('키가 없으면 Gemini를 부르지 않고 규칙으로 (NO_KEY)', async () => {
-    const { deps, requests } = setup({ loadKey: () => null });
+    const { deps, requests } = setup({ loadKey: async () => null });
 
     const res = await createRecommendation(deps, REQUEST);
 

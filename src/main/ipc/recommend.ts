@@ -57,7 +57,7 @@ export function createRecommendationCreator(
       {
         models: loadModels(),
         getLeaderboardScores: () => latestScoresByModel(leaderboard),
-        loadKey: () => gemini?.loadKey() ?? null,
+        loadKey: async () => (await gemini?.loadKey()) ?? null,
         generateJson: geminiClient.generateJson,
         saveRecommendation: recommendations.saveRecommendation,
       },
@@ -111,7 +111,7 @@ export function registerRecommendIpc(
             getRecommendation: recommendations.getRecommendation,
             getRun: testRuns.getRun,
             getResults: testRuns.getResults,
-            loadKey: () => gemini?.loadKey() ?? null,
+            loadKey: async () => (await gemini?.loadKey()) ?? null,
             generateJson: geminiClient.generateJson,
             saveDecision: (decision) => {
               saved.id = decisions.saveDecision(decision);
