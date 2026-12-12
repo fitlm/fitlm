@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { OllamaError } from '../adapters/ollama';
+import { OllamaLogUnavailableError } from '../adapters/ollama-logs';
+import type { OllamaLogs } from '../../shared/ipc';
 import { LocalModelLock } from '../services/local-model-lock';
 import { createOllamaHandlers } from './ollama-handlers';
+
+const LOGS: OllamaLogs = {
+  source: 'file',
+  path: '/home/u/.ollama/logs/server.log',
+  text: 'line\n',
+  nextOffset: 'f:1:5',
+  reset: false,
+};
 
 function setup(unload: (tag: string) => Promise<void> = async () => {}) {
   const lock = new LocalModelLock();
@@ -12,6 +22,7 @@ function setup(unload: (tag: string) => Promise<void> = async () => {}) {
       unloaded.push(tag);
       await unload(tag);
     },
+    readLogs: async () => LOGS,
   });
   return { lock, unloaded, handlers };
 }
@@ -65,5 +76,69 @@ describe('ollama:unload', () => {
     await expect(
       handlers.unload({ ollamaTag: 'qwen3:8b' }),
     ).resolves.toMatchObject({ ok: false, code });
+  });
+});
+
+describe('ollama:logs', () => {
+  function logsHandlers(
+    readLogs: (fromOffset?: string) => Promise<OllamaLogs>,
+  ) {
+    return createOllamaHandlers({
+      lock: new LocalModelLock(),
+      unload: async () => {},
+      readLogs,
+    });
+  }
+
+  it.each([
+    [undefined, undefined],
+    [{}, undefined],
+    [{ fromOffset: 'f:1:5' }, 'f:1:5'],
+  ])('입력 %j이면 fromOffset %s로 읽는다', async (raw, expected) => {
+    const calls: Array<string | undefined> = [];
+    const handlers = logsHandlers(async (fromOffset) => {
+      calls.push(fromOffset);
+      return LOGS;
+    });
+
+    await expect(handlers.logs(raw)).resolves.toEqual({ ok: true, data: LOGS });
+    expect(calls).toEqual([expected]);
+  });
+
+  it.each([
+    [{ fromOffset: '' }],
+    [{ fromOffset: 'x'.repeat(1001) }],
+    [{ fromOffset: 3 }],
+    [{ path: '/etc/passwd' }],
+  ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
+    await expect(
+      logsHandlers(async () => LOGS).logs(raw),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+
+  it('로그를 볼 수 없으면 안내 문구와 함께 LOG_UNAVAILABLE', async () => {
+    const handlers = logsHandlers(async () => {
+      throw new OllamaLogUnavailableError('권한 안내');
+    });
+
+    await expect(handlers.logs({})).resolves.toEqual({
+      ok: false,
+      code: 'LOG_UNAVAILABLE',
+      message: '권한 안내',
+    });
+  });
+
+  it('그 밖의 실패는 INTERNAL_ERROR', async () => {
+    const handlers = logsHandlers(async () => {
+      throw new Error('boom');
+    });
+
+    await expect(handlers.logs({})).resolves.toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
   });
 });

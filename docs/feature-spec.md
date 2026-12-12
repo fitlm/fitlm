@@ -667,11 +667,14 @@ DidimLLMOps의 "추론 모니터링(trace)"을 참고해, 어시스턴트 메시
 
 DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부족 등으로 뜨지 않을 때 원인은 Ollama 서버 로그에만 남으므로, 앱 안에서 바로 본다.
 
-- `ollama:logs`: `{ fromOffset? }` → `{ source, path, text, nextOffset }`. 처음 부르면 마지막 500줄을, `fromOffset`을 주면 그 뒤에 추가된 내용만 돌려준다. 화면은 로그 탭이 열려 있는 동안 2초마다 부른다(실시간 꼬리 보기).
+- `ollama:logs`: `{ fromOffset? }` → `{ source, path, text, nextOffset, reset }`. 처음 부르면 마지막 500줄을, `fromOffset`을 주면 그 뒤에 추가된 내용만 돌려준다. 화면은 로그 탭이 열려 있는 동안 2초마다 부른다(실시간 꼬리 보기).
+- **이어 읽기 위치** (2026-12-12 결정): `fromOffset`·`nextOffset`은 화면이 해석하지 않는 문자열이다. 받은 `nextOffset`을 다음 요청의 `fromOffset`으로 그대로 넘긴다. Main은 파일이면 파일 ID와 바이트 위치(`f:{ino}:{pos}`), 저널이면 journald 커서(`j:{cursor}`)를 담는다.
+- **`reset`**: 로그가 교체(Ollama는 시작할 때 `server.log`를 `server-1.log`로 돌린다)되거나 줄었거나, 커서가 사라졌거나, 한 번에 1MB보다 많이 밀렸으면 이어 읽지 않고 마지막 500줄을 `reset: true`로 돌려준다. 화면은 보여 주던 내용을 비우고 `text`로 바꾼다.
+- `text`는 끝난 줄만 담는다. 쓰는 중인 마지막 줄은 다음 요청에 나온다.
 - **로그 위치** (Main이 OS별로 정하며 렌더러는 경로를 넘기지 않는다)
   - `darwin`: `~/.ollama/logs/server.log`
   - `win32`: `%LOCALAPPDATA%\Ollama\server.log`
-  - `linux`: systemd 서비스로 설치했으면 `journalctl -u ollama --no-pager`로 읽고(`source: journal`), 권한이 없거나 서비스가 아니면 `LOG_UNAVAILABLE`과 함께 "터미널에서 `ollama serve`로 실행했다면 그 터미널에 로그가 나옵니다" 안내
+  - `linux`: systemd 서비스로 설치했으면 `journalctl -u ollama --no-pager`로 읽고(`source: journal`), 권한이 없거나 서비스가 아니면 `LOG_UNAVAILABLE`과 함께 "터미널에서 `ollama serve`로 실행했다면 그 터미널에 로그가 나옵니다" 안내. 권한이 없을 때(journalctl이 다른 사용자·시스템 메시지를 볼 수 없다고 알릴 때)는 `systemd-journal` 그룹에 추가하는 방법(`sudo usermod -aG systemd-journal $USER` 후 다시 로그인)도 메시지에 함께 담는다. 앱이 sudo나 권한 상승을 하지는 않는다(2026-12-12 결정)
 - **화면**: 대시보드의 "Ollama 로그" 탭. `ERROR`·`WARN` 줄 색 구분, 레벨 필터, 검색. 메모리 부족을 뜻하는 문구(`out of memory`, `cudaMalloc failed`, `insufficient memory` 등)가 보이면 위쪽에 "메모리가 부족해 모델을 올리지 못했어요. 실행 설정에서 GPU 레이어 수나 문맥 길이를 줄여 보세요"(F4-6 링크)를 띄운다.
 - 읽기만 한다. 로그를 지우거나 고치지 않고, 앱 밖으로 보내지 않는다.
 
@@ -755,7 +758,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `testSets:suggest`          | invoke | —                                                                                               | `{ items: TestSetSuggestion[] }`                                                 |
 | `modelSettings:get`         | invoke | `{ ollamaTag }`                                                                                 | ModelSettings                                                                    |
 | `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                                       | ModelSettings                                                                    |
-| `ollama:logs`               | invoke | `{ fromOffset? }`                                                                               | `{ source, path, text, nextOffset }`                                             |
+| `ollama:logs`               | invoke | `{ fromOffset? }`                                                                               | `{ source, path, text, nextOffset, reset }`                                      |
 
 **받기 진행 이벤트** (`installed:pull:progress`)
 
@@ -902,7 +905,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 해결 단계에서 다른 모델로 바꿀 때, 이전 모델이 쓴 답을 새 모델에 넘길지
 - [ ] 맞춤 테스트 채점 항목 4개(`accuracy`·`completeness`·`instruction`·`fluency`)와 항목별 채점 지시문 확정. 목적(코딩 등)에 따라 항목을 바꿀지
 - [ ] 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지
-- [ ] Linux에서 `journalctl` 권한이 없는 경우가 얼마나 흔한지 확인(F6-4)
+- [x] Linux에서 `journalctl` 권한이 없는 경우 → 공식 설치 스크립트는 시스템 서비스로 설치하므로 `adm`·`systemd-journal` 그룹이 아니면 읽지 못한다(Ubuntu 데스크톱 첫 사용자는 보통 `adm`이라 읽힘). `LOG_UNAVAILABLE`에 그룹 추가 방법과 `ollama serve` 안내를 담고 권한 상승은 하지 않는다(F6-4, 2026-12-12)
 - [x] `docs/db-schema.md`에 2차 추가분 DDL 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 마이그레이션은 한 번에 묶지 않고 기능 PR마다 따로 더한다(2026-12-08). 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
 - [x] 추천 후보 범위 → `models.json`은 20~30개를 넣어 오프라인·키 없음 대체용으로 두고, 챗봇에서 추천받을 때는 Hugging Face에서 후보를 넓혀 Gemini에게 준다(F1-3 "후보 넓히기", 발표 후 구현, 2026-12-03 결정)

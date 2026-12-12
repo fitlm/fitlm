@@ -21,6 +21,7 @@ export const IPC = {
     status: 'ollama:status',
     openDownload: 'ollama:openDownload',
     unload: 'ollama:unload',
+    logs: 'ollama:logs',
   },
   gpus: {
     list: 'gpus:list',
@@ -440,6 +441,22 @@ export type LeaderboardDiffResponse = {
   changed: ScoreChange[];
 };
 
+// F6-4. file: macOS·Windows의 server.log, journal: Linux systemd 저널
+export type OllamaLogSource = 'file' | 'journal';
+
+// nextOffset은 앱이 정한 이어 읽기 위치라 화면은 해석하지 않고 다음 요청의 fromOffset으로 그대로 넘긴다.
+// reset이 true면 로그가 바뀌어(파일 교체 등) 이어 읽지 못하고 마지막 500줄을 새로 담았으니
+// 화면은 보여 주던 내용을 비우고 text로 바꾼다.
+export type OllamaLogs = {
+  source: OllamaLogSource;
+  // 파일 경로나 읽은 명령. 화면에 "로그 위치"로 보여 준다
+  path: string;
+  // 끝난 줄만 담는다. 새 줄이 없으면 빈 문자열
+  text: string;
+  nextOffset: string;
+  reset: boolean;
+};
+
 // F1-5: running이 false일 때 installed로 '꺼짐'과 '미설치'를 구분한다.
 export type OllamaStatus = {
   installed: boolean;
@@ -787,6 +804,9 @@ export type FitlmApi = {
     openDownload: () => Promise<IpcResult<null>>;
     // 메모리에서 내린다(F6-2). 테스트·해결 대화가 이 모델로 생성 중이면 LOCAL_MODEL_BUSY.
     unload: (input: { ollamaTag: string }) => Promise<IpcResult<null>>;
+    // F6-4. 처음엔 마지막 500줄, fromOffset을 주면 그 뒤에 추가된 줄만. 볼 수 없으면 LOG_UNAVAILABLE
+    // (message에 로그 위치·권한 안내가 있다).
+    logs: (input?: { fromOffset?: string }) => Promise<IpcResult<OllamaLogs>>;
   };
   dashboard: {
     // 최근 30분 버퍼를 돌려주고 이후 intervalMs(1,000~10,000, 기본 2,000)마다 onMetrics로 보낸다.
