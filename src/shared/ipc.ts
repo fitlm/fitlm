@@ -15,6 +15,7 @@ export const IPC = {
   models: {
     list: 'models:list',
     get: 'models:get',
+    getCard: 'models:getCard',
   },
   ollama: {
     status: 'ollama:status',
@@ -435,6 +436,45 @@ export type ModelDetail = ModelSummary & {
   variants: ModelVariant[];
 };
 
+// F1-11. 기준 데이터 값에 Hugging Face config의 구조 이름을 더한다. 받지 못하면 architecture만 null이다.
+export type ModelCardConfig = {
+  paramsB: number;
+  architecture: string | null;
+  numLayers: number;
+  numKvHeads: number;
+  headDim: number;
+  maxContext: number;
+  license: string;
+};
+
+// Modelfile PARAMETER 값. 숫자로 읽히면 number, 같은 키가 여러 줄이면(stop 등) 배열이다.
+export type OllamaOptionValue = string | number | Array<string | number>;
+
+// F1-11. 이 모델의 양자화 중 Ollama에 설치된 첫 태그의 /api/show 정보
+export type ModelCardOllama = {
+  ollamaTag: string;
+  // Ollama 표기 그대로("8.2B")
+  parameterSize: string | null;
+  quantization: string | null;
+  template: string | null;
+  defaultOptions: Record<string, OllamaOptionValue>;
+};
+
+// F1-11. readme는 마크다운 원문(최대 200KB)이라 렌더러가 sanitize해서 보여 준다.
+// offline이면 Hugging Face에서 새로 받지 못해 지난 캐시나 기준 데이터 값만 담았다.
+export type ModelCard = {
+  modelId: ModelId;
+  hfRepoId: string | null;
+  hfUrl: string | null;
+  readme: string | null;
+  config: ModelCardConfig;
+  // Ollama가 꺼져 있거나 설치하지 않았으면 null
+  ollama: ModelCardOllama | null;
+  // Hugging Face에서 받은 시각(ISO). 한 번도 받지 못했으면 null
+  fetchedAt: string | null;
+  offline: boolean;
+};
+
 // 생략한 조건은 거르지 않는다.
 export type ModelListInput = {
   purpose?: string;
@@ -703,6 +743,8 @@ export type FitlmApi = {
       input?: ModelListInput,
     ) => Promise<IpcResult<{ items: ModelSummary[] }>>;
     get: (input: { modelId: ModelId }) => Promise<IpcResult<ModelDetail>>;
+    // 네트워크를 쓰므로 상세 화면의 "모델 카드" 탭을 열 때 따로 부른다.
+    getCard: (input: { modelId: ModelId }) => Promise<IpcResult<ModelCard>>;
   };
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { HfHubError } from '../adapters/hf-hub';
 import type { SeedModel } from '../seed/models';
-import { createModelsHandlers } from './models-handlers';
+import { createModelsHandlers, type ModelCardSources } from './models-handlers';
 
 const MODEL: SeedModel = {
   id: 'chat-3b',
@@ -106,6 +107,86 @@ describe('models:get', () => {
     });
 
     await expect(broken.get({ modelId: 'chat-3b' })).resolves.toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+  });
+});
+
+describe('models:getCard', () => {
+  function sources(
+    overrides: Partial<ModelCardSources> = {},
+  ): ModelCardSources {
+    return {
+      cache: { read: vi.fn(async () => null), write: vi.fn(async () => {}) },
+      fetchHfCard: vi.fn(async () => ({ architecture: null, readme: null })),
+      listOllamaModels: vi.fn(async () => []),
+      showOllamaModel: vi.fn(async () => null),
+      ...overrides,
+    };
+  }
+
+  it('기준 데이터로 카드를 돌려준다', async () => {
+    const handlers = createModelsHandlers(() => [MODEL], sources());
+
+    await expect(
+      handlers.getCard({ modelId: 'chat-3b' }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { modelId: 'chat-3b', config: { numLayers: 28 }, offline: false },
+    });
+  });
+
+  it.each([
+    [undefined],
+    [{}],
+    [{ modelId: '' }],
+    [{ modelId: 'chat-3b', x: 1 }],
+  ])('잘못된 입력 %j는 VALIDATION_ERROR', async (raw) => {
+    const handlers = createModelsHandlers(() => [MODEL], sources());
+    await expect(handlers.getCard(raw)).resolves.toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+
+  it('없는 모델은 MODEL_NOT_FOUND', async () => {
+    const handlers = createModelsHandlers(() => [MODEL], sources());
+    await expect(handlers.getCard({ modelId: 'none' })).resolves.toMatchObject({
+      ok: false,
+      code: 'MODEL_NOT_FOUND',
+    });
+  });
+
+  it('한도 초과이고 캐시가 없으면 UPSTREAM_RATE_LIMITED', async () => {
+    const handlers = createModelsHandlers(
+      () => [{ ...MODEL, hfRepoId: 'owner/repo' }],
+      sources({
+        fetchHfCard: vi.fn(async () => {
+          throw new HfHubError('UPSTREAM_RATE_LIMITED', 'x');
+        }),
+      }),
+    );
+    await expect(
+      handlers.getCard({ modelId: 'chat-3b' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: 'UPSTREAM_RATE_LIMITED',
+    });
+  });
+
+  it('그 밖의 실패는 INTERNAL_ERROR', async () => {
+    const handlers = createModelsHandlers(
+      () => [{ ...MODEL, hfRepoId: 'owner/repo' }],
+      sources({
+        fetchHfCard: vi.fn(async () => {
+          throw new Error('boom');
+        }),
+      }),
+    );
+    await expect(
+      handlers.getCard({ modelId: 'chat-3b' }),
+    ).resolves.toMatchObject({
       ok: false,
       code: 'INTERNAL_ERROR',
     });

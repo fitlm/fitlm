@@ -1218,3 +1218,68 @@ describe('createOllamaClient.pullStream', () => {
     ]);
   });
 });
+
+describe('createOllamaClient.showModel', () => {
+  it('POST /api/show로 세부 정보·템플릿·파라미터 원문을 읽는다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return jsonResponse({
+          template: '{{ .Prompt }}',
+          parameters: 'temperature 0.6\nstop "<|im_end|>"',
+          details: { parameter_size: '8.2B', quantization_level: 'Q4_K_M' },
+        });
+      },
+    });
+
+    await expect(client.showModel('qwen3:8b')).resolves.toEqual({
+      parameterSize: '8.2B',
+      quantization: 'Q4_K_M',
+      template: '{{ .Prompt }}',
+      parameters: 'temperature 0.6\nstop "<|im_end|>"',
+    });
+    expect(requests[0]?.url).toBe('http://ollama.test/api/show');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen3:8b',
+    });
+  });
+
+  it('빠진 필드는 null', async () => {
+    const client = createOllamaClient({ fetch: async () => jsonResponse({}) });
+
+    await expect(client.showModel('a:1b')).resolves.toEqual({
+      parameterSize: null,
+      quantization: null,
+      template: null,
+      parameters: null,
+    });
+  });
+
+  it('없는 모델(404)이면 null', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'not found' }, 404),
+    });
+
+    await expect(client.showModel('nothere:1b')).resolves.toBeNull();
+  });
+
+  it('연결 실패·그 밖의 HTTP 오류·형식 오류는 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({ fetch: async () => jsonResponse({}, 500) }),
+      createOllamaClient({ fetch: async () => jsonResponse([1, 2]) }),
+      createOllamaClient({
+        fetch: async () => new Response('not json', { status: 200 }),
+      }),
+    ]) {
+      await expectOllamaError(client.showModel('a:1b'), 'OLLAMA_UNAVAILABLE');
+    }
+  });
+});

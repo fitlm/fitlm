@@ -582,11 +582,35 @@ function malformedResponse(detail: string): HfHubError {
 async function requestJson(
   ctx: RequestContext,
   url: string,
-  init: {
-    method: 'GET' | 'POST';
-    headers: Record<string, string>;
-    body?: string;
-  },
+  init: RequestInitLite,
+): Promise<JsonResponse> {
+  return requestBody(ctx, url, init, 'json');
+}
+
+interface RequestInitLite {
+  method: 'GET' | 'POST';
+  headers: Record<string, string>;
+  body?: string;
+}
+
+/** 본문을 문자열로 받는 요청. 제한 시간·한도·오류 처리는 `requestJson`과 같습니다. */
+async function requestText(
+  ctx: RequestContext,
+  url: string,
+  init: RequestInitLite,
+): Promise<string> {
+  const { body } = await requestBody(ctx, url, init, 'text');
+  if (typeof body !== 'string') {
+    throw malformedResponse('본문이 문자열이 아닙니다.');
+  }
+  return body;
+}
+
+async function requestBody(
+  ctx: RequestContext,
+  url: string,
+  init: RequestInitLite,
+  read: 'json' | 'text',
 ): Promise<JsonResponse> {
   const controller = new AbortController();
   let timedOut = false;
@@ -671,7 +695,10 @@ async function requestJson(
 
     let body: unknown;
     try {
-      body = await Promise.race<unknown>([response.json(), abortPromise]);
+      body = await Promise.race<unknown>([
+        read === 'json' ? response.json() : response.text(),
+        abortPromise,
+      ]);
     } catch (error: unknown) {
       // 파싱 오류의 원인 메시지에는 응답 본문 조각(서명된 다운로드 주소 등)이
       // 들어갈 수 있어 cause로 남기지 않는다.
@@ -683,7 +710,9 @@ async function requestJson(
       }
       throw new HfHubError(
         'NETWORK_UNAVAILABLE',
-        'Hugging Face Hub 응답 JSON을 파싱할 수 없습니다.',
+        read === 'json'
+          ? 'Hugging Face Hub 응답 JSON을 파싱할 수 없습니다.'
+          : 'Hugging Face Hub 응답 본문을 읽을 수 없습니다.',
       );
     }
     return { headers: response.headers, body };
@@ -1029,4 +1058,80 @@ export async function checkHfFileUpdate(
     }
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 모델 카드 (F1-11)
+// ---------------------------------------------------------------------------
+
+/** 모델 카드에 쓰는 Hub 모델 정보. 저장소가 없거나 볼 수 없으면 모두 null입니다. */
+export interface HfModelCardInfo {
+  /** `config.architectures[0]`, 없으면 `config.model_type` */
+  architecture: string | null;
+  /** README.md 원문 그대로. 길이 제한은 호출자가 둡니다. */
+  readme: string | null;
+}
+
+function readArchitecture(body: unknown): string | null {
+  if (!isRecord(body) || !isRecord(body.config)) {
+    return null;
+  }
+  const { architectures, model_type: modelType } = body.config;
+  if (Array.isArray(architectures)) {
+    const first: unknown = architectures[0];
+    const name = typeof first === 'string' ? first.trim() : '';
+    if (name.length > 0) {
+      return name;
+    }
+  }
+  return typeof modelType === 'string'
+    ? normalizeOptionalNonEmpty(modelType)
+    : null;
+}
+
+// 저장소가 없거나 접근 제한이면 카드에서 그 부분만 비운다. 연결 실패·한도 초과는 던진다.
+async function nullIfSourceMissing<T>(promise: Promise<T>): Promise<T | null> {
+  try {
+    return await promise;
+  } catch (error: unknown) {
+    if (
+      error instanceof HfHubError &&
+      isSourceMissingStatus(error.statusCode)
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * 모델 카드용 정보(`/api/models/{repo}`의 구조)와 README 원문을 함께 받습니다.
+ * 둘 중 하나라도 연결 실패·한도 초과면 `HfHubError`를 던집니다.
+ */
+export async function fetchHfModelCardInfo(
+  repoId: string,
+  options?: HfHubAdapterOptions,
+): Promise<HfModelCardInfo> {
+  const validRepoId = validateRepoId(repoId);
+  const ctx = createRequestContext(options);
+  const encoded = encodeRepoId(validRepoId);
+
+  const [info, readme] = await Promise.all([
+    nullIfSourceMissing(
+      requestJson(ctx, `${ctx.baseUrl}/api/models/${encoded}`, {
+        method: 'GET',
+        headers: buildHeaders(ctx.token),
+      }),
+    ),
+    nullIfSourceMissing(
+      requestText(ctx, `${ctx.baseUrl}/${encoded}/raw/main/README.md`, {
+        method: 'GET',
+        headers: buildHeaders(ctx.token, { Accept: 'text/plain' }),
+      }),
+    ),
+  ]);
+  return {
+    architecture: info === null ? null : readArchitecture(info.body),
+    readme,
+  };
 }

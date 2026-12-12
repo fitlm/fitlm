@@ -5,6 +5,7 @@ import {
   HF_TREE_MAX_PAGES,
   HfHubError,
   collectSuccessorFiles,
+  fetchHfModelCardInfo,
   hasHfLfsObject,
   listHfRepoFiles,
   matchesQuantization,
@@ -1608,5 +1609,116 @@ describe('요청 시간 제한과 중단', () => {
     );
 
     expect(error.message).toContain('중단');
+  });
+});
+
+describe('fetchHfModelCardInfo', () => {
+  const INFO_URL = `${HF_HUB_BASE_URL}/api/models/owner/model`;
+  const README_URL = `${HF_HUB_BASE_URL}/owner/model/raw/main/README.md`;
+
+  function routes(
+    table: Record<string, () => Response | Promise<Response>>,
+  ): HfFetchFn {
+    return async (url) => {
+      const handler = table[url];
+      if (!handler) throw new Error(`예상하지 못한 주소: ${url}`);
+      return handler();
+    };
+  }
+
+  it('config.architectures 첫 값과 README 원문을 돌려준다', async () => {
+    const fetchFn = vi.fn(
+      routes({
+        [INFO_URL]: () =>
+          createJsonResponse({
+            config: {
+              architectures: ['Qwen3ForCausalLM'],
+              model_type: 'qwen3',
+            },
+          }),
+        [README_URL]: () => new Response('# 모델\n본문', { status: 200 }),
+      }),
+    );
+
+    await expect(
+      fetchHfModelCardInfo('owner/model', { fetchFn }),
+    ).resolves.toEqual({
+      architecture: 'Qwen3ForCausalLM',
+      readme: '# 모델\n본문',
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('architectures가 없으면 model_type, 둘 다 없으면 null', async () => {
+    const withType = await fetchHfModelCardInfo('owner/model', {
+      fetchFn: routes({
+        [INFO_URL]: () =>
+          createJsonResponse({ config: { model_type: 'gemma3' } }),
+        [README_URL]: () => new Response('x'),
+      }),
+    });
+    expect(withType.architecture).toBe('gemma3');
+
+    const none = await fetchHfModelCardInfo('owner/model', {
+      fetchFn: routes({
+        [INFO_URL]: () => createJsonResponse({ id: 'owner/model' }),
+        [README_URL]: () => new Response('x'),
+      }),
+    });
+    expect(none.architecture).toBeNull();
+  });
+
+  it.each([401, 403, 404])(
+    '저장소·README를 볼 수 없으면(HTTP %i) 그 값만 null',
+    async (status) => {
+      await expect(
+        fetchHfModelCardInfo('owner/model', {
+          fetchFn: routes({
+            [INFO_URL]: () => createJsonResponse({ error: 'x' }, status),
+            [README_URL]: () => new Response('x', { status }),
+          }),
+        }),
+      ).resolves.toEqual({ architecture: null, readme: null });
+    },
+  );
+
+  it('한도 초과는 UPSTREAM_RATE_LIMITED로 던진다', async () => {
+    const error = await fetchHfModelCardInfo('owner/model', {
+      fetchFn: routes({
+        [INFO_URL]: () => createJsonResponse({}),
+        [README_URL]: () => new Response('', { status: 429 }),
+      }),
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HfHubError);
+    expect(error).toMatchObject({ code: 'UPSTREAM_RATE_LIMITED' });
+  });
+
+  it('연결 실패·서버 오류는 NETWORK_UNAVAILABLE로 던진다', async () => {
+    for (const fetchFn of [
+      routes({
+        [INFO_URL]: () => {
+          throw new TypeError('fetch failed');
+        },
+        [README_URL]: () => new Response('x'),
+      }),
+      routes({
+        [INFO_URL]: () => createJsonResponse({}),
+        [README_URL]: () => new Response('x', { status: 500 }),
+      }),
+    ]) {
+      await expect(
+        fetchHfModelCardInfo('owner/model', { fetchFn }),
+      ).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    }
+  });
+
+  it('저장소 ID 형식이 틀리면 요청하지 않고 VALIDATION_ERROR', async () => {
+    const fetchFn = vi.fn<HfFetchFn>();
+
+    await expect(
+      fetchHfModelCardInfo('not-a-repo', { fetchFn }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
