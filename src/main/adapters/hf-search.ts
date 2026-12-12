@@ -12,9 +12,16 @@ export type HfSearchFetch = (
 ) => Promise<Response>;
 
 export class HfSearchError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  // HTTP 응답을 받았으면 그 상태 코드(429면 요청 한도). 연결 실패면 null
+  readonly status: number | null;
+
+  constructor(
+    message: string,
+    options?: { cause?: unknown; status?: number | null },
+  ) {
     super(message, options);
     this.name = 'HfSearchError';
+    this.status = options?.status ?? null;
   }
 }
 
@@ -33,6 +40,8 @@ export type HfSearchClient = {
     query: HfModelSearch,
     signal?: AbortSignal,
   ) => Promise<unknown[]>;
+  // 저장소 하나의 정보(검색 결과 한 줄과 같은 모양). 없거나 접근할 수 없으면(401·403·404) null.
+  getModelInfo: (repoId: string, signal?: AbortSignal) => Promise<unknown>;
   listFiles: (repoId: string, signal?: AbortSignal) => Promise<HfTreeEntry[]>;
   // 승인이 필요하거나(401·403) 없으면(404) null. 그 밖의 실패는 HfSearchError.
   getConfig: (repoId: string, signal?: AbortSignal) => Promise<unknown>;
@@ -52,6 +61,16 @@ function encodeRepoId(repoId: string): string {
   return repoId.split('/').map(encodeURIComponent).join('/');
 }
 
+// 검색과 저장소 정보 모두 같은 필드를 받아 같은 규칙(readRepoSummary)으로 읽는다.
+const EXPAND_FIELDS = [
+  'gguf',
+  'cardData',
+  'gated',
+  'private',
+  'downloads',
+  'tags',
+] as const;
+
 export function buildSearchUrl(baseUrl: string, query: HfModelSearch): string {
   const url = new URL('/api/models', baseUrl);
   url.searchParams.set('author', query.author);
@@ -61,14 +80,15 @@ export function buildSearchUrl(baseUrl: string, query: HfModelSearch): string {
   url.searchParams.set('direction', '-1');
   url.searchParams.set('limit', String(query.limit));
   if (query.search) url.searchParams.set('search', query.search);
-  for (const field of [
-    'gguf',
-    'cardData',
-    'gated',
-    'private',
-    'downloads',
-    'tags',
-  ]) {
+  for (const field of EXPAND_FIELDS) {
+    url.searchParams.append('expand[]', field);
+  }
+  return url.toString();
+}
+
+export function buildModelInfoUrl(baseUrl: string, repoId: string): string {
+  const url = new URL(`/api/models/${encodeRepoId(repoId)}`, baseUrl);
+  for (const field of EXPAND_FIELDS) {
     url.searchParams.append('expand[]', field);
   }
   return url.toString();
@@ -98,7 +118,11 @@ export function createHfSearchClient(
   }
 
   async function readJson(res: Response, what: string): Promise<unknown> {
-    if (!res.ok) throw new HfSearchError(`${what} HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new HfSearchError(`${what} HTTP ${res.status}`, {
+        status: res.status,
+      });
+    }
     try {
       return await res.json();
     } catch (e) {
@@ -114,6 +138,14 @@ export function createHfSearchClient(
       );
       if (!Array.isArray(body)) throw new HfSearchError('모델 검색 형식 다름');
       return body;
+    },
+
+    async getModelInfo(repoId, signal) {
+      const res = await get(buildModelInfoUrl(baseUrl, repoId), signal);
+      if (res.status === 401 || res.status === 403 || res.status === 404) {
+        return null;
+      }
+      return readJson(res, '모델 정보');
     },
 
     async listFiles(repoId, signal) {

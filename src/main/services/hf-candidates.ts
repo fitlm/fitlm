@@ -307,15 +307,19 @@ export function buildRepoSpec(
   };
 }
 
-// 추천 후보 계산(recommend-create)이 기준 데이터와 같은 모양으로 쓰게 바꾼다.
-export function toSeedModel(spec: HfRepoSpec, purpose: string): SeedModel {
+// 추천 후보 계산(recommend-create)·모델 상세·카드가 기준 데이터와 같은 모양으로 쓰게 바꾼다.
+// 용도는 검색할 때만 안다. 상세·카드에서 다시 읽을 때는 모르므로 빈 배열이다.
+export function toSeedModel(
+  spec: HfRepoSpec,
+  purpose: string | null,
+): SeedModel {
   return {
     id: `${HF_ID_PREFIX}${spec.repoId}`,
     name: spec.name,
     hfRepoId: spec.baseModel,
     paramsB: spec.paramsB,
     languages: spec.languages,
-    purposes: [purpose],
+    purposes: purpose ? [purpose] : [],
     maxContext: spec.maxContext,
     license: spec.license,
     numLayers: spec.numLayers,
@@ -476,4 +480,100 @@ async function specWithCache(
     }),
   );
   return spec;
+}
+
+// --- 모델 상세(F1-2)·카드(F1-11)·비교 디스크 확인(F5-3)에서 hf: 후보 하나를 다시 읽기 ---
+
+export type HfLookupDeps = {
+  client: {
+    getModelInfo: (repoId: string, signal?: AbortSignal) => Promise<unknown>;
+    listFiles: (repoId: string, signal?: AbortSignal) => Promise<HfTreeEntry[]>;
+    getConfig: (repoId: string, signal?: AbortSignal) => Promise<unknown>;
+  };
+  cache: HfCandidateCache;
+  now?: () => Date;
+};
+
+// hf: id에서 저장소 id를 꺼낸다. 형식이 아니면 null(조회하지 않는다).
+const HF_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function hfRepoIdOf(modelId: string): string | null {
+  if (!isHfModelId(modelId)) return null;
+  const repoId = modelId.slice(HF_ID_PREFIX.length);
+  return HF_REPO_ID.test(repoId) && !repoId.includes('..') ? repoId : null;
+}
+
+// hf.co/{저장소}:{양자화} → 저장소·양자화. 다른 태그면 null.
+export function parseHfTag(
+  ollamaTag: string,
+): { repoId: string; quantization: string } | null {
+  const match = /^hf\.co\/([^:]+):([^:/]+)$/i.exec(ollamaTag.trim());
+  if (!match?.[1] || !match[2]) return null;
+  const repoId = hfRepoIdOf(`${HF_ID_PREFIX}${match[1]}`);
+  return repoId ? { repoId, quantization: match[2] } : null;
+}
+
+/**
+ * hf: 후보 하나를 기준 데이터 모양으로 돌려준다. 추천 때 남긴 캐시를 먼저 쓰고(7일),
+ * 없거나 지났으면 저장소 하나만 다시 받는다. 판정 값을 채울 수 없거나 없는 저장소면 null.
+ * Hugging Face에 닿지 못했는데 쓸 캐시도 없으면 HfSearchError를 그대로 던진다.
+ */
+export async function lookupHfModel(
+  deps: HfLookupDeps,
+  modelId: string,
+): Promise<SeedModel | null> {
+  const repoId = hfRepoIdOf(modelId);
+  if (!repoId) return null;
+  const now = deps.now ?? (() => new Date());
+  const cached = await deps.cache.readRepo(repoId);
+  if (cached && isFresh(cached.fetchedAt, HF_REPO_TTL_MS, now())) {
+    return cached.spec ? toSeedModel(cached.spec, null) : null;
+  }
+  let spec: HfRepoSpec | null;
+  let reason: string | null;
+  try {
+    const summary = readRepoSummary(await deps.client.getModelInfo(repoId));
+    if (!summary || summary.rejected || !summary.baseModel) {
+      spec = null;
+      reason = summary?.rejected ?? '저장소 없음';
+    } else {
+      const [tree, config] = await Promise.all([
+        deps.client.listFiles(repoId),
+        deps.client.getConfig(summary.baseModel),
+      ]);
+      ({ spec, reason } = buildRepoSpec(summary, tree, config));
+    }
+  } catch (e) {
+    // 지난 캐시라도 있으면 그것을 쓴다(추천에 쓴 값과 같다)
+    if (cached) return cached.spec ? toSeedModel(cached.spec, null) : null;
+    throw e;
+  }
+  await tryWrite(() =>
+    deps.cache.writeRepo(repoId, {
+      version: 2,
+      fetchedAt: now().toISOString(),
+      spec,
+      reason,
+    }),
+  );
+  return spec ? toSeedModel(spec, null) : null;
+}
+
+// hf.co 태그의 파일 크기(비교 단계 디스크 확인용). 모르면 null(확인에서 뺀다), 던지지 않는다.
+export async function lookupHfFileSize(
+  deps: HfLookupDeps,
+  ollamaTag: string,
+): Promise<number | null> {
+  const parsed = parseHfTag(ollamaTag);
+  if (!parsed) return null;
+  try {
+    const model = await lookupHfModel(deps, `${HF_ID_PREFIX}${parsed.repoId}`);
+    const variant = model?.variants.find(
+      (v) => v.quantization.toLowerCase() === parsed.quantization.toLowerCase(),
+    );
+    return variant?.fileSizeBytes ?? null;
+  } catch (e) {
+    log.warn(`hf 모델 크기를 읽지 못함 ${ollamaTag}`, e);
+    return null;
+  }
 }

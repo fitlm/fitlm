@@ -168,7 +168,7 @@ describe('ChatCompareService', () => {
       getRecommendation: (id) =>
         id === recommendation.recommendationId ? recommendation : null,
       listInstalledModels: async () => installed ?? [],
-      getFileSizeBytes: (tag) => (tag === 'qwen3:8b' ? 5e9 : 3e9),
+      getFileSizeBytes: async (tag) => (tag === 'qwen3:8b' ? 5e9 : 3e9),
       checkDiskSpace: async (bytes) => {
         diskChecks.push(bytes);
         return { sufficient: true, availableBytes: 100e9 };
@@ -261,7 +261,8 @@ describe('ChatCompareService', () => {
           limit: 3,
           hardware: HARDWARE,
           problemSummary: '한국어 회의록을 세 줄로 요약',
-          expandCandidates: true,
+          // 후보 넓히기는 미래 확장으로 꺼 둔다(CHAT_EXPAND_CANDIDATES)
+          expandCandidates: false,
         },
       ]);
       const session = repo.getSession(id);

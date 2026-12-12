@@ -54,6 +54,18 @@ describe('createModelCardCache', () => {
     await expect(cache.read('old')).resolves.toBeNull();
   });
 
+  it('후보 넓히기 hf: id는 해시 파일 이름으로 쓰고 읽는다', async () => {
+    const cache = createModelCardCache(dir);
+
+    await cache.write('hf:bartowski/M-GGUF', ENTRY);
+
+    await expect(cache.read('hf:bartowski/M-GGUF')).resolves.toEqual(ENTRY);
+    await expect(cache.read('hf:bartowski/Other-GGUF')).resolves.toBeNull();
+    expect(await readdir(dir)).toEqual([
+      expect.stringMatching(/^hf-[0-9a-f]{32}\.json$/),
+    ]);
+  });
+
   it('slug가 아닌 modelId로는 쓰지 않는다', async () => {
     const cache = createModelCardCache(dir);
 
