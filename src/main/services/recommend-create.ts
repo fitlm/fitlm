@@ -41,7 +41,7 @@ export type RecommendCreateDeps = {
   models: SeedModel[];
   // 최신 리더보드 스냅샷의 modelId별 점수(F2). 매칭되지 않은 모델은 없다.
   getLeaderboardScores: () => Promise<Map<string, number>>;
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
   generateJson: <T>(request: GeminiJsonRequest<T>) => Promise<T>;
   saveRecommendation: (recommendation: NewRecommendation) => RecommendationId;
   // Ollama에 설치된 태그. 같은 판정이면 이미 받은 양자화를 고르려고 쓴다.
@@ -281,7 +281,7 @@ export async function createRecommendation(
 
   // 후보가 없으면 Gemini에 물을 것이 없다. 화면은 "문맥 길이를 줄이거나 더 작은 양자화" 안내를 보여 준다.
   if (candidates.length > 0) {
-    const apiKey = deps.loadKey();
+    const apiKey = await deps.loadKey();
     if (!apiKey) {
       fallbackReason = 'NO_KEY';
     } else {

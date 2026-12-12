@@ -609,7 +609,8 @@ describe('TestRunner 맞춤 테스트', () => {
   ) {
     const requests: { kind: 'generate' | 'grade'; input: unknown }[] = [];
     const custom: CustomTestDeps = {
-      loadKey: () => (options.key === undefined ? 'AIzaKEY' : options.key),
+      loadKey: async () =>
+        options.key === undefined ? 'AIzaKEY' : options.key,
       getProblemSummary: (id) =>
         id === 3
           ? options.summary === undefined
@@ -863,7 +864,7 @@ describe('TestRunner 맞춤 테스트', () => {
   it('출제 중에 취소하면 cancelled로 끝나고 기본 테스트로 바꾸지 않는다', async () => {
     let release: () => void = () => {};
     const custom: CustomTestDeps = {
-      loadKey: () => 'k',
+      loadKey: async () => 'k',
       getProblemSummary: () => SUMMARY,
       generateJson: (req) =>
         new Promise((_resolve, reject) => {

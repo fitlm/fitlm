@@ -93,7 +93,7 @@ export class ChatModelNotInstalledError extends Error {
 
 export type ChatServiceDeps = {
   repo: ChatSessionRepository;
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
   // 상담용 Gemini 호출(타임아웃 60초 클라이언트)
   generateJson: <T>(request: GeminiJsonRequest<T>) => Promise<T>;
   // 기록에 남길 상담 모델 이름
@@ -144,7 +144,7 @@ export class ChatService {
   }): Promise<ChatSessionDetail> {
     const createdAt = this.stamp();
     if (input.ollamaTag === undefined) {
-      if (!this.deps.loadKey()) throw new GeminiNotConfiguredError();
+      if (!(await this.deps.loadKey())) throw new GeminiNotConfiguredError();
       const id = this.deps.repo.createSession({
         stage: 'consult',
         chosenOllamaTag: null,
@@ -427,7 +427,12 @@ export class ChatService {
     };
 
     try {
-      const apiKey = this.deps.loadKey();
+      const apiKey = await this.deps.loadKey();
+      // 키를 읽는 사이에 취소·세션 삭제가 들어왔을 수 있다. 이미 중단된 신호로 Gemini를 부르지 않는다
+      if (controller.signal.aborted) {
+        finish({ finishReason: 'cancelled' });
+        return;
+      }
       if (!apiKey) {
         finish({ finishReason: 'error', error: 'NO_KEY' });
         return;

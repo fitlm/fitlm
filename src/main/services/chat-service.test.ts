@@ -66,7 +66,7 @@ describe('ChatService', () => {
     let clock = 0;
     return new ChatService({
       repo,
-      loadKey: () => 'AIzaKEY',
+      loadKey: async () => 'AIzaKEY',
       generateJson: async <T>(req: GeminiJsonRequest<T>) => {
         requests.push(req);
         return req.parse(await (generate ?? (async () => READY_REPLY))(req));
@@ -100,7 +100,7 @@ describe('ChatService', () => {
 
     it('Gemini 키가 없으면 상담 세션을 만들지 않는다', async () => {
       await expect(
-        service({ loadKey: () => null }).createSession({}),
+        service({ loadKey: async () => null }).createSession({}),
       ).rejects.toBeInstanceOf(GeminiNotConfiguredError);
       expect(repo.listSessions()).toEqual([]);
     });
@@ -109,7 +109,7 @@ describe('ChatService', () => {
       // llama3.1과 llama3.1:latest처럼 표기가 달라도 같은 모델로 본다
       const session = await service({
         listInstalledModels: async () => ['qwen3:8b', 'gemma4:latest'],
-        loadKey: () => null,
+        loadKey: async () => null,
       }).createSession({ ollamaTag: 'gemma4' });
 
       expect(session).toMatchObject({
@@ -334,7 +334,7 @@ describe('ChatService', () => {
 
     it('보내는 사이에 키를 지웠으면 NO_KEY로 남긴다', async () => {
       let key: string | null = 'AIzaKEY';
-      const chat = service({ loadKey: () => key });
+      const chat = service({ loadKey: async () => key });
       const { id } = await chat.createSession({});
       key = null;
 
@@ -346,10 +346,16 @@ describe('ChatService', () => {
 
     it('생성 중에 다시 보내면 CHAT_BUSY, 끝나면 다시 보낼 수 있다', async () => {
       let release: () => void = () => {};
+      let markCalled: () => void = () => {};
+      // 키를 비동기로 읽은 뒤에 Gemini를 부르므로, 불린 것을 기다렸다가 응답을 돌려준다
+      const called = new Promise<void>((resolve) => {
+        markCalled = resolve;
+      });
       const chat = service({
         generate: () =>
           new Promise((resolve) => {
             release = () => resolve(READY_REPLY);
+            markCalled();
           }),
       });
       const { id } = await chat.createSession({});
@@ -358,6 +364,7 @@ describe('ChatService', () => {
       expect(() => chat.send({ sessionId: id, text: '둘째' })).toThrow(
         ChatBusyError,
       );
+      await called;
       release();
       await first.done;
 

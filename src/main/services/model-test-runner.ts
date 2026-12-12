@@ -91,7 +91,7 @@ export type TestRunStore = {
 // 맞춤 테스트에 필요한 것. 주지 않으면 항상 기본 테스트다.
 export type CustomTestDeps = {
   // 저장된 Gemini 키. 없으면 null(NO_KEY로 기본 테스트)
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
   // 챗봇 세션의 문제 요약. 세션이 없거나 요약이 없으면 null
   getProblemSummary: (sessionId: number) => string | null;
   generateJson: GenerateJson;
@@ -290,7 +290,7 @@ export class TestRunner {
         input.purpose,
         input.itemCount,
       );
-      const plan = this.plan(input);
+      const plan = await this.plan(input);
       if (plan.mode === 'benchmark' && benchmarkItems.length === 0) {
         throw new TestRunInputError(`문항이 없는 목적: ${input.purpose}`);
       }
@@ -334,7 +334,7 @@ export class TestRunner {
 
   // 맞춤 테스트는 Gemini 키와 챗봇 세션의 문제 요약이 있을 때만 한다(F1-6 표).
   // 요약이 없어 기본 테스트로 정하는 것은 실패가 아니므로 fallbackReason을 남기지 않는다.
-  private plan(input: ValidatedInput): Plan {
+  private async plan(input: ValidatedInput): Promise<Plan> {
     const benchmark = (fallbackReason: FallbackReason | null = null): Plan => ({
       mode: 'benchmark',
       fallbackReason,
@@ -354,7 +354,7 @@ export class TestRunner {
       }
       return benchmark();
     }
-    const apiKey = custom.loadKey();
+    const apiKey = await custom.loadKey();
     if (!apiKey) return benchmark('NO_KEY');
     return { mode: 'custom', apiKey, problemSummary };
   }
