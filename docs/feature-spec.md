@@ -522,7 +522,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 | 키 (`ModelSettings`) | Ollama 옵션   | 범위                         | 기본값(null일 때)                         | 설명                                                               |
 | -------------------- | ------------- | ---------------------------- | ----------------------------------------- | ------------------------------------------------------------------ |
-| `numCtx`             | `num_ctx`     | 1,024 ~ 모델 `maxContext`    | 세션 `intake.contextLength`, 없으면 4,096 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다                          |
+| `numCtx`             | `num_ctx`     | 1,024 ~ 모델 `maxContext`    | 세션 `intake.contextLength`(최소 8,192), 없으면 8,192 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다                          |
 | `numPredict`         | `num_predict` | -1 또는 64~32,768            | Ollama 기본값                             | 한 번에 생성할 최대 토큰 수(-1은 제한 없음)                        |
 | `temperature`        | `temperature` | 0~2                          | Ollama 기본값                             | 답의 다양성                                                        |
 | `numGpu`             | `num_gpu`     | 0 ~ 모델 레이어 수           | Ollama 자동                               | GPU에 올릴 레이어 수. 판정이 `tight`이거나 VRAM이 모자랄 때 줄인다 |
@@ -569,7 +569,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 - `consult` 단계에서 `chat:send`(`{ sessionId, text }`, 1~8,000자)를 부르면 Gemini에 보낸다. 사용자 메시지를 먼저 저장하고 `{ userMessageId, assistantMessageId }`를 바로 돌려준다. Gemini 응답은 스트리밍이 아니므로 완성된 답을 `chat:send:chunk` 한 번(`done: true`)으로 보낸다.
 - **보내는 것**: 앱 고정 지시문 + 이 세션의 `consult` 단계 메시지 전체 + 선택지 목록(`models.json`에 있는 `purpose`·`language` 값). 내 PC 요약은 상담에는 보내지 않고 F1-3에서 보낸다. 대화가 길면 첫 사용자 메시지와 최근 40개만 보낸다.
 - **지시문 요지**: 사용자의 문제를 파악하는 것이 목표다. 필요한 것(목적, 언어, 다룰 글 길이)만 2~4턴 안에 묻는다. 특정 모델을 추천하지 않는다(추천은 F5-3에서 후보 안에서만 한다).
-- **응답 형식** (구조화 출력): `{ reply: string, intake: { ready: boolean, title, purpose, language, contextLength, problemSummary } }`. `purpose`·`language`는 보낸 선택지 안의 값만 허용하고, 밖이면 null로 바꾼다. `contextLength`는 1,024~1,048,576으로 자르고 없으면 4,096. `problemSummary`는 최대 2,000자.
+- **응답 형식** (구조화 출력): `{ reply: string, intake: { ready: boolean, title, purpose, language, contextLength, problemSummary } }`. `purpose`·`language`는 보낸 선택지 안의 값만 허용하고, 밖이면 null로 바꾼다. `contextLength`는 8,192~1,048,576으로 자르고 없으면 8,192. 해결 대화의 `num_ctx`에는 다룰 글뿐 아니라 지시문·문제 요약·이전 대화·답이 함께 들어가는데, Gemini는 글 길이만 어림해 작게 잡는 일이 많아(2026-12-12 실측: A4 두 장 → 3,000) 최소값을 8,192로 둔다. 이보다 작게 저장된 예전 세션도 추천(F5-3)과 해결(F5-4)에서 8,192로 올려 쓴다. `problemSummary`는 최대 2,000자.
 - `intake.ready`가 true이고 `purpose`가 있으면 세션의 `intake`·`problemSummary`를 갱신하고, 화면은 답 아래에 "이 내용으로 모델 추천 받기" 버튼을 띄운다. 사용자는 계속 대화해도 되고 최신 `intake`가 쓰인다.
 - **실패**: 오류를 IPC 응답이 아니라 어시스턴트 메시지의 `error`에 남긴다(값은 5장 `fallbackReason` 표: `NO_KEY`·`OFFLINE`·`KEY_INVALID`·`RATE_LIMITED`·`TIMEOUT`·`BAD_RESPONSE`). 화면은 "다시 시도"와 "추천 마법사로 계속" 버튼을 보여 준다.
 - 한 세션에서 생성 중에 다시 보내면 `CHAT_BUSY`. 취소는 `chat:send:cancel`(Gemini 요청은 응답을 버린다).
@@ -589,7 +589,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 - `chat:startSolve`: `{ sessionId, ollamaTag }`. 보통 F1-8이 고른 모델이지만, 이번에 테스트한 다른 모델을 골라도 된다. 설치되지 않았으면 `TEST_MODEL_NOT_INSTALLED`. 단계를 `solve`로 바꾸고 `chosenOllamaTag`를 저장한 뒤 구분선 메시지(`kind: handoff`)를 남긴다. 해결 중에 다시 불러 모델을 바꿀 수 있다(새 구분선).
 - **넘겨주는 것**: 상담 대화 전체가 아니라 `problemSummary`만 시스템 지시문에 넣는다. 로컬 모델은 문맥 길이가 짧아 긴 대화를 넣으면 느려지거나 잘리기 때문이다. 화면은 구분선에 "Gemini가 정리한 문제 요약을 넘겼습니다"와 요약 펼쳐 보기를 둔다.
-- `solve` 단계의 `chat:send`는 Ollama `POST /api/chat`을 `stream: true`로 부른다. 보내는 메시지는 시스템 지시문 + 이 세션의 해결 단계 메시지. 옵션 `num_ctx`는 세션 `intake.contextLength`(없으면 4,096)로 지정한다(Ollama 기본 문맥 길이가 작을 수 있다).
+- `solve` 단계의 `chat:send`는 Ollama `POST /api/chat`을 `stream: true`로 부른다. 보내는 메시지는 시스템 지시문 + 이 세션의 해결 단계 메시지. 옵션 `num_ctx`는 세션 `intake.contextLength`(없으면 8,192, 최소 8,192)로 지정한다(Ollama 기본 문맥 길이가 작을 수 있다).
 - **문맥 넘침**: 직전 응답의 `prompt_eval_count` + 새 메시지 길이로 어림해 `num_ctx`를 넘으면, 시스템 지시문은 두고 오래된 해결 단계 메시지부터 빼고 보낸다. 화면에 "앞 대화 일부를 모델이 보지 못합니다" 표시.
 - 조각은 `chat:send:chunk`(`sessionId`, `messageId`, `text`, `done`)로 보낸다. 토큰 사이 30초 무응답이면 멈추고 메시지 `error`를 `OLLAMA_TIMEOUT`으로 남긴다. 첫 토큰까지는 모델 로딩 때문에 3분까지 기다린다. 취소는 `chat:send:cancel`(받은 데까지 저장, `finishReason: cancelled`). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 테스트(F1-6)나 플레이그라운드(F1-10)가 생성 중이면 `LOCAL_MODEL_BUSY`.
 
