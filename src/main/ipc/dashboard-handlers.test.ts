@@ -92,3 +92,63 @@ describe('dashboard 핸들러', () => {
     });
   });
 });
+
+describe('dashboard:usage', () => {
+  const RESPONSE = {
+    range: '1h' as const,
+    buckets: [],
+    totals: {
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      avgTokensPerSec: null,
+      avgTtftMs: null,
+      truncated: 0,
+    },
+    byModel: [],
+  };
+
+  it('range를 넘겨 집계 결과를 돌려준다', async () => {
+    const ranges: string[] = [];
+    const handlers = createDashboardHandlers(fakeMonitor().monitor, (range) => {
+      ranges.push(range);
+      return { ...RESPONSE, range };
+    });
+
+    await expect(handlers.usage({ range: '7d' })).resolves.toEqual({
+      ok: true,
+      data: { ...RESPONSE, range: '7d' },
+    });
+    expect(ranges).toEqual(['7d']);
+  });
+
+  it.each([[undefined], [{}], [{ range: '30m' }], [{ range: '1h', x: 1 }]])(
+    '잘못된 입력 %j는 VALIDATION_ERROR',
+    async (raw) => {
+      const handlers = createDashboardHandlers(
+        fakeMonitor().monitor,
+        () => RESPONSE,
+      );
+      await expect(handlers.usage(raw)).resolves.toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+      });
+    },
+  );
+
+  it('DB가 없거나 집계가 실패하면 INTERNAL_ERROR', async () => {
+    const noDb = createDashboardHandlers(fakeMonitor().monitor, null);
+    await expect(noDb.usage({ range: '1h' })).resolves.toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+
+    const broken = createDashboardHandlers(fakeMonitor().monitor, () => {
+      throw new Error('boom');
+    });
+    await expect(broken.usage({ range: '1h' })).resolves.toMatchObject({
+      ok: false,
+      code: 'INTERNAL_ERROR',
+    });
+  });
+});

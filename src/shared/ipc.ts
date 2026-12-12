@@ -28,6 +28,7 @@ export const IPC = {
     start: 'dashboard:start',
     stop: 'dashboard:stop',
     metrics: 'dashboard:metrics',
+    usage: 'dashboard:usage',
   },
   hardware: {
     detect: 'hardware:detect',
@@ -108,6 +109,41 @@ export type FallbackReason =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
+
+// F6-3. 기간과 막대 하나의 크기: 15m=1분×15, 1h=5분×12, 24h=1시간×24, 7d=1일×7
+export type UsageRange = '15m' | '1h' | '24h' | '7d';
+
+// F6-3. 요청 수에는 오류·멈춘 응답도 들어간다. 평균은 값이 있는 응답만으로 내고, 하나도 없으면 null이다.
+// 토큰 수는 아는 응답만 더한다(Gemini 상담은 모를 수 있고, 테스트 결과는 저장하지 않는다).
+export type UsageStats = {
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  avgTokensPerSec: number | null;
+  avgTtftMs: number | null;
+  // finishReason이 length인 응답 수(F5-6). 테스트 결과는 아직 잘림을 저장하지 않아 채팅만 센다
+  truncated: number;
+};
+
+// at은 막대의 시작 시각(ISO). 내 PC 시간대 기준으로 맞춘다(1일 막대는 자정부터).
+export type UsageBucket = UsageStats & { at: string };
+
+export type UsageModelStats = {
+  provider: ChatProvider;
+  model: string;
+  requests: number;
+  completionTokens: number;
+  avgTokensPerSec: number | null;
+};
+
+// buckets는 오래된 순이고 빈 구간도 0으로 들어 있다. 마지막 막대는 진행 중인 구간이다.
+// byModel은 요청 수가 많은 순이다.
+export type UsageResponse = {
+  range: UsageRange;
+  buckets: UsageBucket[];
+  totals: UsageStats;
+  byModel: UsageModelStats[];
+};
 
 // F6-1. 측정할 수 없는 값은 0이 아니라 null이다(화면은 "이 PC에서는 측정할 수 없음").
 export type GpuSample = {
@@ -719,6 +755,8 @@ export type FitlmApi = {
     // 보내기를 멈추고 5초 수집으로 돌아간다.
     stop: () => Promise<IpcResult<null>>;
     onMetrics: (callback: (sample: ResourceSample) => void) => () => void;
+    // F6-3. 챗봇 메시지(F5-5)와 테스트 결과(F1-6)를 기간별로 모은다.
+    usage: (input: { range: UsageRange }) => Promise<IpcResult<UsageResponse>>;
   };
   gpus: {
     // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.
