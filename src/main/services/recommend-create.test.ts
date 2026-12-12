@@ -6,6 +6,7 @@ import {
   buildCandidates,
   buildRecommendInput,
   createRecommendation,
+  installedTagKey,
   pickVariant,
   rankByRule,
   type NewRecommendation,
@@ -95,6 +96,59 @@ describe('pickVariant', () => {
       status: 'tight',
     });
     expect(pickVariant(MODELS[2]!, HW, 4096)).toBeNull();
+  });
+});
+
+describe('pickVariant (설치된 양자화)', () => {
+  const installed = (...tags: string[]) => new Set(tags.map(installedTagKey));
+
+  it('같은 ok 판정이면 이미 설치된 작은 양자화를 고른다', () => {
+    expect(
+      pickVariant(MODELS[0]!, HW, 4096, installed('qwen-7b:q4_k_m')),
+    ).toMatchObject({
+      quantization: 'Q4_K_M',
+      status: 'ok',
+      ollamaTag: 'qwen-7b:q4_k_m',
+    });
+  });
+
+  it('설치 태그는 대소문자를 가리지 않는다', () => {
+    expect(
+      pickVariant(MODELS[0]!, HW, 4096, installed('QWEN-7B:Q4_K_M')),
+    ).toMatchObject({ quantization: 'Q4_K_M' });
+  });
+
+  it('여러 개가 설치돼 있으면 그중 가장 큰 것', () => {
+    expect(
+      pickVariant(
+        MODELS[0]!,
+        HW,
+        4096,
+        installed('qwen-7b:q4_k_m', 'qwen-7b:q8_0'),
+      ),
+    ).toMatchObject({ quantization: 'Q8_0' });
+  });
+
+  it('설치본이 tight이고 미설치본이 ok면 ok를 고른다', () => {
+    // Q4(8GB)는 ok, Q8(14GB)은 16GiB에서 tight
+    const twoTier = model('two-tier', {
+      sizes: [
+        ['Q4_K_M', 8_000_000_000],
+        ['Q8_0', 14_000_000_000],
+      ],
+    });
+
+    expect(
+      pickVariant(twoTier, HW, 4096, installed('two-tier:q8_0')),
+    ).toMatchObject({ quantization: 'Q4_K_M', status: 'ok' });
+  });
+
+  it('다른 모델의 태그나 :latest 생략 표기도 맞게 본다', () => {
+    expect(installedTagKey(' Phi4 ')).toBe('phi4:latest');
+    expect(installedTagKey('hf.co/owner/repo')).toBe('hf.co/owner/repo:latest');
+    expect(
+      pickVariant(MODELS[0]!, HW, 4096, installed('other:q4_k_m')),
+    ).toMatchObject({ quantization: 'Q8_0' });
   });
 });
 
@@ -336,5 +390,46 @@ describe('createRecommendation', () => {
 
     await expect(createRecommendation(deps, REQUEST)).rejects.toThrow('버그');
     expect(saved).toEqual([]);
+  });
+});
+
+describe('createRecommendation (설치된 양자화)', () => {
+  const base = (
+    overrides: Partial<RecommendCreateDeps>,
+  ): RecommendCreateDeps => ({
+    models: [MODELS[0]!],
+    getLeaderboardScores: async () => new Map(),
+    loadKey: () => null,
+    generateJson: async () => {
+      throw new Error('부르지 않는다');
+    },
+    saveRecommendation: () => 1,
+    now: () => new Date('2026-12-12T00:00:00.000Z'),
+    ...overrides,
+  });
+
+  it('Ollama에 설치된 양자화로 후보를 만든다', async () => {
+    const response = await createRecommendation(
+      base({ listInstalledTags: async () => ['qwen-7b:q4_K_M'] }),
+      REQUEST,
+    );
+
+    expect(response.candidates[0]).toMatchObject({
+      quantization: 'Q4_K_M',
+      ollamaTag: 'qwen-7b:q4_k_m',
+    });
+  });
+
+  it('설치 목록을 읽지 못해도(Ollama 꺼짐) 추천은 그대로 만든다', async () => {
+    const response = await createRecommendation(
+      base({
+        listInstalledTags: async () => {
+          throw new Error('OLLAMA_UNAVAILABLE');
+        },
+      }),
+      REQUEST,
+    );
+
+    expect(response.candidates[0]).toMatchObject({ quantization: 'Q8_0' });
   });
 });
