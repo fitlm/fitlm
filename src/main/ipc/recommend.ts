@@ -1,6 +1,5 @@
-import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain } from 'electron';
 import { createGeminiClient } from '../adapters/gemini';
 import { createHfCandidateCache } from '../adapters/hf-candidate-cache';
 import { createHfSearchClient } from '../adapters/hf-search';
@@ -38,6 +37,7 @@ import {
   type ExplanationChunk,
   type RecommendationResponse,
 } from '../../shared/ipc';
+import { hfCandidateCacheDir } from './hf-lookup';
 import { createRecommendHandlers } from './recommend-handlers';
 
 function broadcastChunk(chunk: ExplanationChunk) {
@@ -59,9 +59,7 @@ export function createRecommendationCreator(
   // 추천을 기다리게 하지 않도록 Ollama가 꺼져 있으면 빨리 포기한다(대시보드와 같은 1.5초).
   const ollama = createOllamaClient({ timeoutMs: 1_500 });
   const hfSearch = createHfSearchClient();
-  const hfCache = createHfCandidateCache(
-    path.join(app.getPath('userData'), 'cache', 'hf-candidates'),
-  );
+  const hfCache = createHfCandidateCache(hfCandidateCacheDir());
   return (request) =>
     createRecommendation(
       {

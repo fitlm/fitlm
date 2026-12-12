@@ -280,7 +280,7 @@ export type RecommendInput = {
   // 챗봇 상담(F5-3)이 정리한 사용자 문제 요약. Gemini 추천 근거로만 쓰고 저장하지 않는다(최대 2,000자)
   problemSummary?: string;
   // true면 Hugging Face에서 후보를 넓힌다(F1-3 "후보 넓히기"). Gemini 키가 있을 때만 하고 기본은 false.
-  // 챗봇 추천(chat:recommend)은 늘 true로 부른다
+  // 미래 확장으로 두어 지금은 챗봇 추천(chat:recommend)도 false로 부른다(2026-12-12)
   expandCandidates?: boolean;
 };
 
