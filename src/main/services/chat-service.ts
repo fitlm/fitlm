@@ -1,7 +1,11 @@
 // F5 챗봇 서비스. 세션(F5-1), Gemini 상담(F5-2), 해결 대화(F5-4), 메시지별 추론 기록(F5-5)을 맡는다.
 // 저장소·Gemini·Ollama 호출·설치 목록·이벤트 전송은 주입받아 Electron·네트워크 없이 테스트한다.
 // 추천·비교(F5-3)는 다음 단계에서 붙인다.
-import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
+import {
+  GeminiError,
+  type GeminiJsonRequest,
+  type GeminiUsage,
+} from '../adapters/gemini';
 import {
   OllamaError,
   type OllamaChatMessage,
@@ -435,6 +439,8 @@ export class ChatService {
       const history = this.deps.repo
         .listStageMessages(sessionId, 'consult')
         .filter((m) => m.id !== messageId);
+      // 콜백 안에서 채우므로 객체로 둔다(지역 변수면 TS가 null로 좁힌다)
+      const usage: { value: GeminiUsage | null } = { value: null };
       const reply = await this.deps.generateJson({
         apiKey,
         systemInstruction: CONSULT_SYSTEM_INSTRUCTION,
@@ -442,6 +448,9 @@ export class ChatService {
         schema: CONSULT_SCHEMA,
         parse: (value) => ConsultReplySchema.parse(value),
         signal: controller.signal,
+        onUsage: (value) => {
+          usage.value = value;
+        },
       });
       if (controller.signal.aborted) {
         finish({ finishReason: 'cancelled' });
@@ -466,7 +475,12 @@ export class ChatService {
           this.stamp(),
         );
       }
-      finish({ content: reply.reply, finishReason: 'stop' });
+      finish({
+        content: reply.reply,
+        finishReason: 'stop',
+        promptTokens: usage.value?.promptTokens ?? null,
+        completionTokens: usage.value?.completionTokens ?? null,
+      });
     } catch (e) {
       // 취소한 Gemini 요청은 응답을 버린다(F5-2)
       if (controller.signal.aborted) {
