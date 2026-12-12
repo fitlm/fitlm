@@ -23,6 +23,7 @@ const api: FitlmApi = {
   models: {
     list: (input) => ipcRenderer.invoke(IPC.models.list, input),
     get: (input) => ipcRenderer.invoke(IPC.models.get, input),
+    getCard: (input) => ipcRenderer.invoke(IPC.models.getCard, input),
   },
   ollama: {
     status: () => ipcRenderer.invoke(IPC.ollama.status),

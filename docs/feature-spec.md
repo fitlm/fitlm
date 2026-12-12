@@ -392,8 +392,9 @@ DidimLLMOps의 "모델 허브" 화면을 참고한다. 추천 카드와 모델 �
 
 - **입력**: `modelId`
 - **처리**: 기준 데이터의 `hfRepoId`로 Hugging Face Hub에서 모델 정보(`GET https://huggingface.co/api/models/{hfRepoId}`)와 README 원문(`/{hfRepoId}/raw/main/README.md`)을 받는다. 설치된 모델이면 Ollama `POST /api/show`로 로컬 정보(파라미터 수·양자화·템플릿·기본 옵션)를 더한다.
-- **캐시**: 받은 카드는 `userData/cache/model-cards/`에 파일로 7일간 보관하고, 그 안에는 다시 받지 않는다. 오프라인이면 캐시를 쓰고, 캐시도 없으면 기준 데이터 값만 채우고 `readme: null`, `offline: true`로 돌려준다(오류 아님).
-- **출력** (`ModelCard`): `modelId`, `hfRepoId`, `hfUrl`, `readme`(마크다운, null 가능, 최대 200KB), `config`(`paramsB`, `architecture`, `numLayers`, `numKvHeads`, `headDim`, `maxContext`, `license`), `ollama`(설치된 경우 `ollamaTag`, `parameterSize`, `quantization`, `template`, `defaultOptions`, 아니면 null), `fetchedAt`, `offline`
+- **캐시**: 받은 카드는 `userData/cache/model-cards/`에 파일로 7일간 보관하고, 그 안에는 다시 받지 않는다. 오프라인이면 캐시를 쓰고, 캐시도 없으면 기준 데이터 값만 채우고 `readme: null`, `offline: true`로 돌려준다(오류 아님). 캐시에는 Hugging Face에서 받은 부분(`architecture`·`readme`)만 두고, Ollama 정보는 설치 상태가 바뀌므로 매번 새로 읽는다. 기준 데이터의 `hfRepoId`가 바뀌었으면 예전 캐시는 쓰지 않는다. 저장소가 없거나 접근 제한(HTTP 401·403·404)이면 그 값만 null로 두고 오류로 보지 않는다.
+- **출력** (`ModelCard`): `modelId`, `hfRepoId`, `hfUrl`(`hfRepoId`가 없으면 null), `readme`(마크다운, null 가능, 최대 200KB, 넘으면 UTF-8 글자 단위로 자름), `config`(`paramsB`, `architecture`(HF `config.architectures[0]`, 없으면 `model_type`, 받지 못하면 null), `numLayers`, `numKvHeads`, `headDim`, `maxContext`, `license`), `ollama`(설치된 경우 `ollamaTag`, `parameterSize`, `quantization`, `template`, `defaultOptions`, 아니면 null), `fetchedAt`(HF에서 받은 시각, 받은 적 없으면 null), `offline`(HF에서 새로 받지 못해 지난 캐시나 기준 데이터만 담았으면 true)
+- **Ollama 정보**: 기준 데이터 `variants` 순서에서 처음 설치된 태그를 쓴다(대소문자 무시, 태그 생략은 `:latest`). Ollama가 꺼져 있으면 `ollama: null`이고 오류가 아니다. `defaultOptions`는 `/api/show`의 `parameters` 줄(`이름 값`)을 객체로 바꾼 것이다. 숫자는 number, 따옴표 문자열은 푼 값, 같은 이름이 여러 줄이면(`stop`) 배열이다.
 - **README 표시**: 렌더러는 마크다운을 HTML로 바꿀 때 원본 HTML 태그와 스크립트를 지우고(sanitize), 이미지는 Hugging Face 도메인만 불러오며, 링크는 `shell.openExternal`로 연다(12장 "보안").
 - 없는 `modelId`면 `MODEL_NOT_FOUND`. HF 요청 한도에 걸리면 캐시를 쓰고, 없으면 `UPSTREAM_RATE_LIMITED`.
 

@@ -65,6 +65,15 @@ export type OllamaRunningModel = {
   expiresAt: string | null;
 };
 
+// /api/show. 모델 카드(F1-11)에 쓰는 로컬 정보
+export type OllamaShowResult = {
+  parameterSize: string | null;
+  quantization: string | null;
+  template: string | null;
+  // Modelfile PARAMETER 줄 원문("stop \"<|im_end|>\"\ntemperature 0.6")
+  parameters: string | null;
+};
+
 export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
   onChunk: (text: string) => void;
 };
@@ -105,6 +114,8 @@ export type OllamaClient = {
   getVersion: () => Promise<string>;
   listModels: () => Promise<OllamaModelInfo[]>;
   listRunning: () => Promise<OllamaRunningModel[]>;
+  // 모델 정보(F1-11). Ollama에 없는 모델(404)이면 null.
+  showModel: (model: string) => Promise<OllamaShowResult | null>;
   // 메모리에서 내린다(F6-2). 올라가 있지 않거나 없는 모델이어도 성공이다.
   unload: (model: string) => Promise<void>;
   // 모델을 지운다(F4-5). 지웠으면 true, Ollama에 없는 모델(404)이면 false.
@@ -436,6 +447,58 @@ export function createOllamaClient(
           `${pathname} HTTP ${res.status}`,
         );
       }
+    },
+
+    async showModel(model) {
+      const pathname = '/api/show';
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}${pathname}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        if (e instanceof Error && e.name === 'TimeoutError') {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      }
+      // 목록을 읽은 뒤 지워진 모델은 404다. 연결 오류와 나눠 돌려준다(deleteModel과 같음).
+      if (res.status === 404) {
+        await res.body?.cancel().catch(() => {});
+        return null;
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch (e) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} JSON 아님`, {
+          cause: e,
+        });
+      }
+      if (!isRecord(body) || Array.isArray(body)) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 형식 다름`);
+      }
+      const details = isRecord(body.details) ? body.details : {};
+      return {
+        parameterSize: stringOrNull(details.parameter_size),
+        quantization: stringOrNull(details.quantization_level),
+        template: stringOrNull(body.template),
+        parameters: stringOrNull(body.parameters),
+      };
     },
 
     async deleteModel(model) {
