@@ -658,6 +658,10 @@ DidimLLMOps의 "추론 모니터링(trace)"을 참고해, 어시스턴트 메시
 - `dashboard:usage`: `{ range }`(`15m` / `1h` / `24h` / `7d`). F5-5 메시지 기록과 F1-6 테스트 결과를 시간 구간별로 모아 돌려준다.
 - **출력** (`UsageResponse`): `buckets[]`(`at`, `requests`, `promptTokens`, `completionTokens`, `avgTokensPerSec`, `avgTtftMs`, `truncated`(잘린 응답 수, F5-6)), `totals`(같은 필드), `byModel[]`(`provider`, `model`, `requests`, `completionTokens`, `avgTokensPerSec`). 구간 크기는 `15m`=1분, `1h`=5분, `24h`=1시간, `7d`=1일.
 - Gemini 요청은 `provider: gemini`로 따로 센다(토큰 수를 모르면 요청 수만).
+- **막대**: 내 PC 시간대 기준으로 구간 경계에 맞춘다(1일 막대는 자정부터). 막대 수는 15·12·24·7개이고, 마지막 막대는 지금이 들어 있는 진행 중 구간이다. 빈 구간도 0으로 넣는다. `at`은 구간 시작 시각이다.
+- **세는 방법**: `chat_messages`는 `provider`가 있는 행(답한 메시지)만, `test_results`는 문항 한 줄을 요청 하나(`provider: ollama`, `model`은 `ollama_tag`)로 센다. 오류·멈춘 응답도 요청 수에 들어간다. 토큰 수는 아는 값만 더하고, 평균(`avgTokensPerSec`, `avgTtftMs`)은 값이 있는 응답만으로 내며 없으면 null이다(소수 첫째 자리).
+- **한계**: 테스트 결과는 토큰 수·첫 토큰 시간·잘림(`finish_reason`, 6.9 마이그레이션 전)을 저장하지 않아 요청 수와 생성 속도만 들어간다. 맞춤 테스트의 Gemini 출제·채점과 추천(F1-3·F1-4·F1-8)의 Gemini 호출은 기록이 없어 세지 않는다.
+- `byModel`은 요청 수가 많은 순이다. user.db를 열지 못했으면 `INTERNAL_ERROR`.
 
 ### F6-4 Ollama 로그 보기
 

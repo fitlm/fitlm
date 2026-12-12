@@ -36,6 +36,7 @@ const api: FitlmApi = {
   dashboard: {
     start: (input) => ipcRenderer.invoke(IPC.dashboard.start, input),
     stop: () => ipcRenderer.invoke(IPC.dashboard.stop),
+    usage: (input) => ipcRenderer.invoke(IPC.dashboard.usage, input),
     onMetrics: (callback) => {
       const listener = (_event: IpcRendererEvent, sample: ResourceSample) =>
         callback(sample);

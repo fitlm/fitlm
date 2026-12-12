@@ -111,7 +111,7 @@ app.whenReady().then(async () => {
   registerModelsIpc();
   registerOllamaIpc(localModelLock);
   registerGpusIpc();
-  resourceMonitor = registerDashboardIpc();
+  resourceMonitor = registerDashboardIpc(userDb);
   const hardware = registerHardwareIpc(userDb);
   registerCompatIpc(userDb);
   registerLeaderboardIpc(userDb);
