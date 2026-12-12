@@ -210,7 +210,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ```
 목적·언어·문맥 길이 + 내 PC 사양      … 챗봇 상담(F5-3)이 채우고, 키가 없으면 추천 마법사가 채운다
-  → [앱] F3-4로 실행 가능한 후보 추림 (models.json + 챗봇·온라인이면 Hugging Face 후보, F1-3 "후보 넓히기")
+  → [앱] F3-4로 실행 가능한 후보 추림 (models.json. Hugging Face 후보 넓히기(F1-3)는 미래 확장으로 꺼 둠)
   → [Gemini] 후보 중 추천 순위·이유          … 실패 시 규칙: LMArena 점수 순
   → [앱] 후보 2개 설치 (F4-4)
   → [앱] 추천 모델 로컬 테스트 (F1-6)        … 키가 있으면 맞춤 테스트, 없으면 기본 테스트
@@ -253,10 +253,11 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - 상세(`ModelDetail`)는 여기에 `hfRepoId`와 `variants[]`(`quantization`, `fileSizeBytes`, `ollamaTag`)를 더한다. 화면에는 F3-4 판정 표를 함께 보여 준다. `variants`는 기준 데이터에 적힌 순서 그대로이고, `ollamaTag`는 Ollama 태그가 없는 양자화면 null이다. 판정 표는 화면이 `compat:estimate`(F3-4)로 따로 조회하므로 `models:get`은 F3-4에 의존하지 않는다. 없는 `modelId`면 `MODEL_NOT_FOUND`(F1-2).
 - 설치된 모델은 "설치됨" 배지를 붙인다(F4-1 결과 참조). `ModelSummary`에 설치 여부 필드가 없고 F4-1이 아직 없어, 필드 추가(`installed` 등)는 F4-1 구현 때 정한다.
 - 상세 화면의 "모델 카드" 탭은 F1-11로 따로 불러온다(네트워크가 필요해 `models:get`과 분리).
+- **후보 넓히기 모델(`hf:{저장소}`, F1-3)**: 목록(F1-1)에는 넣지 않는다. 상세(`models:get`)는 기준 데이터에 없고 `hf:` id면 후보 넓히기 캐시(7일)에서, 없거나 지났으면 Hugging Face에서 그 저장소 하나만 다시 받아(모델 정보·파일 목록·원본 `config.json`) 같은 규칙으로 만든다. `hfRepoId`는 원본 모델, `purposes`는 빈 배열(용도는 검색할 때만 안다), `languages`는 빈 배열이면 모름이다. 판정 값을 채울 수 없거나 없는 저장소면 `MODEL_NOT_FOUND`, Hugging Face에 닿지 못했는데 캐시도 없으면 `NETWORK_UNAVAILABLE`(요청 한도면 `UPSTREAM_RATE_LIMITED`). 지난 캐시가 있으면 그것을 쓴다(2026-12-12).
 
 ### F1-3 Gemini 후보 추천 (규칙 기반 대체)
 
-- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자), `expandCandidates`(선택, 기본 false. true면 아래 "후보 넓히기"를 한다. F5-3이 true로 부른다). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
+- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자), `expandCandidates`(선택, 기본 false. true면 아래 "후보 넓히기"를 한다. 미래 확장으로 두어 지금은 F5-3도 false로 부른다). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
 - **저장된 프로필이 없을 때**: `hardware`를 생략했는데 F3-1이 저장한 프로필이 없으면 `VALIDATION_ERROR`("hardware를 함께 보내야 합니다"). 수동 보정(F3-3)이 있으면 `availableBytes`는 보정 값을 쓴다.
 - **처리 순서**
   1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞고 `maxContext`가 요청 `contextLength` 이상인 모델만 남긴다. `expandCandidates`이면 아래 "후보 넓히기"로 받은 Hugging Face 후보를 같은 조건으로 더한다. Gemini는 앱이 판정한 후보 밖의 모델을 고르지 못한다(Ollama 태그·메모리 판정이 없는 모델 차단).
@@ -268,11 +269,13 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **출력**: `RecommendationResponse` — `recommendationId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `summary`(Gemini 요약, 규칙이면 null), `candidates[]`(`modelId`, `origin`(`catalog`: `models.json` / `hf`: 후보 넓히기), `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`, `reason`(Gemini가 준 이유, 규칙이면 null))
 - **후보 0개**: Gemini를 부르지 않고 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
 
-**후보 넓히기 (Hugging Face, 발표 후 구현)** (2026-12-03 결정)
+**후보 넓히기 (Hugging Face, 미래 확장)** (2026-12-03 결정, 2026-12-12 구현 후 꺼 둠)
+
+> **지금 상태(2026-12-12 결정)**: 백엔드는 구현돼 있고(`expandCandidates`, 모델 상세·카드의 `hf:` 처리 포함) 챗봇 추천은 넓히지 않는다(`CHAT_EXPAND_CANDIDATES = false`). 아래 "다른 기능에서"의 F3-4·F4-1·F4-4 처리가 없으면 `hf:` 후보가 상세 판정 표·설치 목록에서 덜 연결되기 때문이다. 그 셋이 준비되면 상수 하나를 `true`로 바꿔 켠다. `recommend:create`에 `expandCandidates: true`를 직접 보내면 지금도 동작한다.
 
 `models.json`(20~30개)은 오프라인·키 없음일 때의 대체 목록으로 두고, 챗봇에서 문제를 넘겨 추천을 받을 때(F5-3)는 Hugging Face에서 후보를 더 받아 Gemini가 고를 폭을 넓힌다. 상담이 이미 Gemini(온라인)를 쓰므로 네트워크를 전제한다.
 
-- **언제**: `expandCandidates: true`이고 Gemini 키가 있을 때만. 키가 없으면(`NO_KEY`) 넓히지 않고 `models.json`만 쓴다. 추천 마법사(키 없음)는 넓히지 않는다.
+- **언제** (켰을 때): `expandCandidates: true`이고 Gemini 키가 있을 때만. 키가 없으면(`NO_KEY`) 넓히지 않고 `models.json`만 쓴다. 추천 마법사(키 없음)는 넓히지 않는다.
 - **찾기**: Hugging Face Hub 모델 검색 API(`GET /api/models?author=…&filter=gguf&pipeline_tag=text-generation&sort=downloads&direction=-1&limit=10`, `expand[]`로 `gguf`·`cardData`·`gated`·`private`·`downloads`·`tags`)로 **믿을 만한 배포자**(`bartowski`, `unsloth`, `lmstudio-community`, `ggml-org`, 제작사 공식 `Qwen`)의 텍스트 생성 GGUF 저장소만 찾는다. 다운로드 순 전체 검색은 상위가 검열을 푼 병합 모델과 출처를 알 수 없는 파인튜닝으로 채워져 있어 쓰지 않는다(2026-12-12 실측·결정). 검색어는 앱 규칙으로만 만든다: `purpose`가 `coding`이면 `coder`, 그 밖에는 검색어 없이 다운로드 순. 언어로는 검색하지 않는다. 걸러낸 뒤 같은 원본 모델은 다운로드가 가장 많은 저장소 하나만 남기고 다운로드 순으로 최대 20개를 본다.
 - **걸러내기**: 승인이 필요한(gated) 저장소, 비공개 저장소, 라이선스가 없는 저장소, 원본 모델(`cardData.base_model`)이 없는 저장소, 이름·태그에 `uncensored`·`abliterated`·`heretic`·`nsfw`·`erotic`이 들어간 저장소, `models.json`에 이미 있는 모델(원본 모델이 `hfRepoId`와 같음)은 뺀다.
 - **언어**: Hugging Face 언어 정보는 믿기 어렵다(실측: 한국어를 잘하는 Qwen2.5가 `en`만, Qwen3·gpt-oss 등은 정보 없음). 언어 정보가 있는데 요청 `language`가 없으면 빼고, 정보가 없으면 `languages: []`(모름)로 통과시켜 Gemini가 모델 이름으로 판단하게 한다(2026-12-12 결정). 추천 지시문에 "빈 배열은 모름, 확신이 없으면 뒤에"를 넣는다.
@@ -287,6 +290,8 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **캐시**: `userData/cache/hf-candidates/`에 파일로 둔다. 검색 결과는 1일, 저장소별 판정 값은 7일 보관하고 그 안에는 다시 받지 않는다. 판정 값을 채울 수 없던 저장소도 이유와 함께 7일 캐시한다(다시 받아도 같다). 네트워크 실패는 캐시하지 않는다. 같은 문제로 다시 추천받으면 빠르게 쓴다(실측: 처음 3.4초, 캐시 뒤 1~2.5초, 대부분 Gemini 시간).
 - **보내는 정보**: Hugging Face에는 검색어와 저장소 id만 보낸다. PC 사양·상담 내용·문제 요약은 보내지 않는다.
 - **기록**: 넓힌 후보도 `recommendation_candidates`에 그대로 저장한다(`model_id`에 `hf:` id). DB 변경은 없다.
+- **챗봇 비교(F5-3) 디스크 확인**: 받을 `hf.co` 태그의 파일 크기도 후보 넓히기 캐시(없으면 저장소 하나 조회)에서 찾아 디스크 사전 확인에 넣는다. 찾지 못하면 그 태그만 확인에서 뺀다(2026-12-12).
+- **다른 기능에서 (켜기 전에 필요, F3·F4)**: 설치 목록(F4-1)은 `hf.co/{저장소}:{양자화}` 태그를 `modelId: hf:{저장소}`로 매칭한다(저장소 비교는 대소문자 무시). 호환 판정(`compat:estimate`, F3-4)은 기준 데이터에 없는 `hf:` id도 F1-2와 같은 방법으로 찾는다. 설치(F4-4)의 디스크 사전 확인도 위와 같이 `hf.co` 태그 크기를 쓴다. 지금은 셋 다 기준 데이터만 봐서 `hf:` 후보가 설치 목록에서 `modelId: null`, 판정 표에서 `MODEL_NOT_FOUND`이고, 설치 때 디스크 확인을 건너뛴다.
 
 ### F1-4 추천 이유
 
@@ -401,6 +406,7 @@ DidimLLMOps의 "모델 허브" 화면을 참고한다. 추천 카드와 모델 �
 - **Ollama 정보**: 기준 데이터 `variants` 순서에서 처음 설치된 태그를 쓴다(대소문자 무시, 태그 생략은 `:latest`). Ollama가 꺼져 있으면 `ollama: null`이고 오류가 아니다. `defaultOptions`는 `/api/show`의 `parameters` 줄(`이름 값`)을 객체로 바꾼 것이다. 숫자는 number, 따옴표 문자열은 푼 값, 같은 이름이 여러 줄이면(`stop`) 배열이다.
 - **README 표시**: 렌더러는 마크다운을 HTML로 바꿀 때 원본 HTML 태그와 스크립트를 지우고(sanitize), 이미지는 Hugging Face 도메인만 불러오며, 링크는 `shell.openExternal`로 연다(12장 "보안").
 - 없는 `modelId`면 `MODEL_NOT_FOUND`. HF 요청 한도에 걸리면 캐시를 쓰고, 없으면 `UPSTREAM_RATE_LIMITED`.
+- **후보 넓히기 모델(`hf:{저장소}`, F1-3)**: F1-2와 같은 방법으로 모델 값을 찾고, README·구조 이름은 **원본 모델**(`cardData.base_model`) 저장소에서 받는다(GGUF 저장소 README는 양자화 파일 표 위주라서, 2026-12-12 결정). `hfUrl`도 원본 모델이다. Ollama 정보는 설치된 `hf.co/{저장소}:{양자화}` 태그로 읽는다. 카드 캐시 파일 이름은 id를 해시해 만든다(`hf-{sha256 앞 32자}.json`).
 
 ### F1-12 테스트 문항 세트 저장·재사용 (선택)
 
@@ -917,7 +923,8 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] 후보 넓히기 검색어 → 앱 규칙만 쓴다(`coding` → `coder`, 그 밖에는 검색어 없음). 검색 대상은 믿을 만한 배포자로 한정한다(F1-3, 2026-12-12)
 - [x] `ollama pull hf.co/{저장소}:{양자화}` 동작 검증 → 양자화 이름 그대로(`:Q8_0`) 받히고 설치·테스트·삭제가 동작한다. 채팅 템플릿은 GGUF 것을 쓰고 `think: false`는 지원하지 않는다(F1-3 "Ollama 태그", 2026-12-12). 분할 GGUF 받기는 아직 실기 확인하지 않았다(합친 크기로 판정만 한다)
 - [ ] 기본 테스트(F1-6)가 `/api/generate` 단일 요청 시간 제한을 써서, 생각을 길게 하는 작은 모델(예: Qwen3 0.6B)은 문항이 `OLLAMA_TIMEOUT`이 될 수 있다(2026-12-12 실측 3문항 중 1). HF 후보만의 문제는 아니다. 스트리밍으로 바꿀지 시간 제한을 늘릴지
-- [ ] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)·설치 목록(F4-1 매칭)에서 어떻게 다룰지
+- [x] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)에서 어떻게 다룰지 → 후보 넓히기 캐시·저장소 하나 조회로 찾고, 카드는 원본 모델 README(F1-2·F1-11, 2026-12-12)
+- [ ] (미래 확장) 설치 목록(F4-1) 매칭·호환 판정(F3-4)·설치 디스크 확인(F4-4)에서 `hf:` 후보 처리 → 규칙은 F1-3 "다른 기능에서"에 적음. 준비되면 챗봇 후보 넓히기를 켠다(`CHAT_EXPAND_CANDIDATES`)
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
 - [ ] 새 버전 확인(F4-3)의 진행률·취소: hf 행은 해시 계산이 수십 초 걸리는데 지금은 `installed:checkUpdate` 요청 하나로 끝까지 기다린다(읽기가 30초 멈추면 끝낸다). 오래 걸리는 작업 규칙(`docs/agent-coding-rules.md` 6장)대로 id를 먼저 돌려주고 진행률은 이벤트, 취소는 `AbortController`로 바꿀지. ollama 행과 함께 정하고, 화면은 이 계약이 정해진 뒤에 붙인다
