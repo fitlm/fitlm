@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
+import {
+  GeminiError,
+  type GeminiJsonRequest,
+  type GeminiUsage,
+} from '../adapters/gemini';
 import {
   OllamaError,
   type OllamaChatResult,
@@ -53,10 +57,14 @@ describe('ChatService', () => {
     repo = createChatSessionRepository(await openUserDb(IN_MEMORY));
     chunks = [];
     requests = [];
+    usage = { promptTokens: 40, completionTokens: 12 };
     lock = new LocalModelLock();
   });
 
   // generate는 Gemini 응답(또는 예외)을 정한다. 실제 어댑터처럼 parse로 검증한다.
+  // 가짜 Gemini가 알릴 토큰 사용량. 테스트마다 beforeEach에서 되돌린다
+  let usage: GeminiUsage;
+
   function service(
     overrides: Partial<ChatServiceDeps> & {
       generate?: (req: GeminiJsonRequest<unknown>) => Promise<unknown>;
@@ -69,7 +77,11 @@ describe('ChatService', () => {
       loadKey: async () => 'AIzaKEY',
       generateJson: async <T>(req: GeminiJsonRequest<T>) => {
         requests.push(req);
-        return req.parse(await (generate ?? (async () => READY_REPLY))(req));
+        const parsed = req.parse(
+          await (generate ?? (async () => READY_REPLY))(req),
+        );
+        req.onUsage?.(usage);
+        return parsed;
       },
       consultModel: 'gemini-3.8-flash',
       getChoices: () => CHOICES,
@@ -260,6 +272,21 @@ describe('ChatService', () => {
         title: '회의록 요약',
         intake: READY_REPLY.intake,
         problemSummary: '한국어 회의록을 세 줄로 요약',
+      });
+    });
+
+    it('Gemini 토큰 사용량을 답 메시지에 남긴다(F5-5)', async () => {
+      usage = { promptTokens: 321, completionTokens: 54 };
+      const chat = service();
+      const { id } = await chat.createSession({});
+
+      await chat.send({ sessionId: id, text: '회의록 요약' }).done;
+
+      expect(chunks.at(-1)?.message).toMatchObject({
+        provider: 'gemini',
+        finishReason: 'stop',
+        promptTokens: 321,
+        completionTokens: 54,
       });
     });
 

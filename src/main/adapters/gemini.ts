@@ -54,6 +54,16 @@ export type GeminiJsonRequest<T> = {
   // 형식이 다르면 예외를 던진다. 예외는 BAD_RESPONSE로 바뀐다.
   parse: (value: unknown) => T;
   signal?: AbortSignal;
+  // 응답에 토큰 사용량이 있으면 parse가 성공한 뒤 한 번 부른다(F5-5).
+  onUsage?: (usage: GeminiUsage) => void;
+};
+
+// Interactions 응답 루트의 usage. 모르는 값은 null.
+// Gemini는 생각 토큰(total_thought_tokens)을 생성 토큰과 따로 주는데, 요금은 둘 다 출력이라
+// completionTokens에는 둘을 더한다(2026-12-12 결정).
+export type GeminiUsage = {
+  promptTokens: number | null;
+  completionTokens: number | null;
 };
 
 export type GeminiClient = {
@@ -86,6 +96,24 @@ function failureForStatus(
 }
 
 // model_output 단계의 텍스트 조각을 이어 붙인다(2026-05 이후 Interactions 응답 형식).
+function readTokenCount(usage: Record<string, unknown>, key: string) {
+  const value = usage[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
+export function readInteractionUsage(body: unknown): GeminiUsage | null {
+  if (!isRecord(body) || !isRecord(body.usage)) return null;
+  const promptTokens = readTokenCount(body.usage, 'total_input_tokens');
+  const output = readTokenCount(body.usage, 'total_output_tokens');
+  const thought = readTokenCount(body.usage, 'total_thought_tokens');
+  const completionTokens =
+    output === null && thought === null ? null : (output ?? 0) + (thought ?? 0);
+  if (promptTokens === null && completionTokens === null) return null;
+  return { promptTokens, completionTokens };
+}
+
 export function readInteractionText(body: unknown): string {
   if (!isRecord(body)) {
     throw new GeminiError('BAD_RESPONSE', 'Interaction 형식 다름');
@@ -174,6 +202,7 @@ export function createGeminiClient(
       schema,
       parse,
       signal,
+      onUsage,
     }) {
       const body = {
         model,
@@ -212,21 +241,27 @@ export function createGeminiClient(
       }
       await checkStatus(res, true);
       let text: string;
+      let usage: GeminiUsage | null;
       try {
-        text = readInteractionText(await res.json());
+        const json: unknown = await res.json();
+        text = readInteractionText(json);
+        usage = readInteractionUsage(json);
       } catch (e) {
         if (e instanceof GeminiError) throw e;
         throw new GeminiError('BAD_RESPONSE', 'Gemini 응답이 JSON 아님', {
           cause: e,
         });
       }
+      let parsed: ReturnType<typeof parse>;
       try {
-        return parse(JSON.parse(text));
+        parsed = parse(JSON.parse(text));
       } catch (e) {
         throw new GeminiError('BAD_RESPONSE', 'Gemini 응답 형식 다름', {
           cause: e,
         });
       }
+      if (usage) onUsage?.(usage);
+      return parsed;
     },
   };
 }
