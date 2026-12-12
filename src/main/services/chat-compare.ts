@@ -170,6 +170,8 @@ export class ChatCompareService {
       limit: input.limit ?? DEFAULT_LIMIT,
       hardware,
       problemSummary: session.problemSummary ?? intake.problemSummary,
+      // 상담이 이미 Gemini(온라인)를 쓰므로 Hugging Face에서 후보를 넓힌다(F1-3)
+      expandCandidates: true,
     });
 
     // 추천을 받는 사이에 세션이 지워졌으면 남길 곳이 없다

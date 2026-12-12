@@ -39,6 +39,7 @@ const HARDWARE: HardwareInput = {
 function candidate(ollamaTag: string): RecommendationCandidate {
   return {
     modelId: ollamaTag.replace(/[:.]/g, '-'),
+    origin: 'catalog',
     model: ollamaTag,
     quantization: 'Q4_K_M',
     requiredBytes: 6e9,
@@ -108,6 +109,7 @@ describe('ChatCompareService', () => {
       language: 'ko',
       contextLength: 8192,
       problemSummary: null,
+      expandCandidates: true,
       limit: 5,
       hardware: HARDWARE,
       source: 'gemini',
@@ -259,6 +261,7 @@ describe('ChatCompareService', () => {
           limit: 3,
           hardware: HARDWARE,
           problemSummary: '한국어 회의록을 세 줄로 요약',
+          expandCandidates: true,
         },
       ]);
       const session = repo.getSession(id);

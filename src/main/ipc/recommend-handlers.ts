@@ -50,6 +50,7 @@ export const RecommendInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(20).optional(),
   hardware: HardwareInputSchema.optional(),
   problemSummary: z.string().trim().min(1).max(PROBLEM_SUMMARY_MAX).optional(),
+  expandCandidates: z.boolean().optional(),
 });
 
 const DecideInputSchema = z.strictObject({
@@ -101,6 +102,7 @@ export function createRecommendHandlers(deps: RecommendHandlerDeps | null) {
             limit: input.data.limit ?? DEFAULT_LIMIT,
             hardware,
             problemSummary: input.data.problemSummary ?? null,
+            expandCandidates: input.data.expandCandidates ?? false,
           }),
         );
       } catch (e) {

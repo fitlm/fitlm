@@ -12,6 +12,7 @@ import type {
 } from '../../shared/ipc';
 import { estimateCompatibility } from './compat-service';
 import { summarizeHardwareForGemini } from './gemini-payload';
+import { isHfModelId, type HfExpandRequest } from './hf-candidates';
 
 export const DEFAULT_CONTEXT_LENGTH = 4096;
 export const DEFAULT_LIMIT = 5;
@@ -26,6 +27,8 @@ export type RecommendRequest = {
   hardware: HardwareInput;
   // 챗봇 상담 요약(F5-3). 추천 마법사에서 부르면 null
   problemSummary: string | null;
+  // Hugging Face에서 후보를 넓힌다(F1-3 "후보 넓히기"). Gemini 키가 있을 때만 한다
+  expandCandidates: boolean;
 };
 
 // 저장할 추천. 후보 순서가 곧 순위다.
@@ -47,6 +50,8 @@ export type RecommendCreateDeps = {
   // Ollama에 설치된 태그. 같은 판정이면 이미 받은 양자화를 고르려고 쓴다.
   // Ollama가 꺼져 있으면 던져도 되고, 그때는 설치된 것이 없다고 보고 추천을 이어 간다.
   listInstalledTags?: () => Promise<string[]>;
+  // Hugging Face 후보를 기준 데이터 모양으로. 오류를 던지지 않고 실패하면 빈 배열이다
+  expandCandidates?: (request: HfExpandRequest) => Promise<SeedModel[]>;
   now?: () => Date;
 };
 
@@ -110,6 +115,7 @@ export function pickVariant(
     );
     return {
       modelId: model.id,
+      origin: isHfModelId(model.id) ? 'hf' : 'catalog',
       model: model.name,
       quantization: best.quantization,
       requiredBytes: best.requiredBytes,
@@ -124,6 +130,7 @@ export function pickVariant(
 }
 
 // 목적·언어가 맞고, 요청 문맥 길이를 지원하며(maxContext), 내 PC에서 실행 가능한 모델만 남긴다.
+// 언어가 빈 배열이면 모르는 것이라(Hugging Face 후보) 언어로 거르지 않고 Gemini가 판단한다.
 export function buildCandidates(
   models: SeedModel[],
   request: RecommendRequest,
@@ -132,7 +139,12 @@ export function buildCandidates(
 ): Candidate[] {
   return models
     .filter((m) => m.purposes.includes(request.purpose))
-    .filter((m) => !request.language || m.languages.includes(request.language))
+    .filter(
+      (m) =>
+        !request.language ||
+        m.languages.length === 0 ||
+        m.languages.includes(request.language),
+    )
     .filter((m) => m.maxContext >= request.contextLength)
     .flatMap((m) => {
       const picked = pickVariant(
@@ -176,6 +188,7 @@ export function buildRecommendInput(
       modelId: c.modelId,
       name: c.model,
       paramsB: c.paramsB,
+      languages: c.languages,
       quantization: c.quantization,
       requiredBytes: c.requiredBytes,
       usagePct: c.usagePct,
@@ -192,6 +205,7 @@ export const RECOMMEND_SYSTEM_INSTRUCTION = [
   'summary에는 추천 전체를 한국어 2~4문장으로 설명하세요.',
   'request.problemSummary가 있으면 사용자가 풀려는 문제의 요약입니다. 그 문제에 맞는 모델을 앞에 두고 이유에 연결 지어 쓰세요. null이면 무시하세요.',
   '판정 tight는 메모리가 빠듯해 느려질 수 있다는 뜻입니다. leaderboardScore는 LMArena 사용자 투표 점수(Elo)이며 null이면 정보가 없습니다.',
+  'languages가 빈 배열이면 지원 언어 정보가 없다는 뜻입니다. 모델 이름으로 request.language를 잘 다룰지 판단하고, 확신이 없으면 뒤에 두세요.',
   '입력에 없는 수치를 지어내지 마세요.',
 ].join('\n');
 
@@ -263,12 +277,21 @@ export async function createRecommendation(
   deps: RecommendCreateDeps,
   request: RecommendRequest,
 ): Promise<RecommendationResponse> {
-  const [scores, installedKeys] = await Promise.all([
+  const apiKey = await deps.loadKey();
+  const [scores, installedKeys, hfModels] = await Promise.all([
     deps.getLeaderboardScores(),
     loadInstalledKeys(deps),
+    // 넓힌 후보는 Gemini만 고를 수 있게 키가 있을 때만 받는다(명세: 키가 없으면 models.json만)
+    request.expandCandidates && apiKey && deps.expandCandidates
+      ? deps.expandCandidates({
+          purpose: request.purpose,
+          language: request.language,
+          contextLength: request.contextLength,
+        })
+      : Promise.resolve([]),
   ]);
   const candidates = buildCandidates(
-    deps.models,
+    [...deps.models, ...hfModels],
     request,
     scores,
     installedKeys,
@@ -281,7 +304,6 @@ export async function createRecommendation(
 
   // 후보가 없으면 Gemini에 물을 것이 없다. 화면은 "문맥 길이를 줄이거나 더 작은 양자화" 안내를 보여 준다.
   if (candidates.length > 0) {
-    const apiKey = await deps.loadKey();
     if (!apiKey) {
       fallbackReason = 'NO_KEY';
     } else {

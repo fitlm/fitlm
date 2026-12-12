@@ -228,7 +228,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **보내는 정보** (이 목록 밖의 정보는 보내지 않는다)
   - 요청: `purpose`, `language`, `contextLength`
   - 내 PC 요약: `availableBytes`, `memoryType`, `ramBytes`, GPU 이름, `os`. CPU 모델명·사용자 경로·기기 식별자는 보내지 않는다
-  - 후보: `modelId`, 모델 이름, `paramsB`, 양자화, `requiredBytes`, `usagePct`, 판정(`ok`/`tight`), LMArena 점수(있을 때). Hugging Face에서 넓힌 후보(F1-3)도 같은 항목만 보낸다
+  - 후보: `modelId`, 모델 이름, `paramsB`, 지원 언어(`languages`, 빈 배열이면 모름), 양자화, `requiredBytes`, `usagePct`, 판정(`ok`/`tight`), LMArena 점수(있을 때). Hugging Face에서 넓힌 후보(F1-3)도 같은 항목만 보낸다
   - F1-8에서만 테스트 요약: 모델별 `correct`·`total`·`accuracyPct`·`avgScore`·`avgLatencyMs`·`avgTokensPerSec`. 문항 원문과 모델 응답 원문은 보내지 않는다
   - **상담 대화(F5-2·F5-3)**: 상담 단계에서 사용자가 쓴 메시지와 Gemini의 답 전체. 사용자가 상담 창에 직접 쓴 내용이므로 그대로 보낸다
   - **맞춤 테스트(F1-6, `mode: custom`)**: 출제 때는 상담에서 만든 문제 요약(`problemSummary`), 채점 때는 Gemini가 낸 문항과 그 문항에 대한 로컬 모델의 응답 원문
@@ -273,14 +273,18 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 `models.json`(20~30개)은 오프라인·키 없음일 때의 대체 목록으로 두고, 챗봇에서 문제를 넘겨 추천을 받을 때(F5-3)는 Hugging Face에서 후보를 더 받아 Gemini가 고를 폭을 넓힌다. 상담이 이미 Gemini(온라인)를 쓰므로 네트워크를 전제한다.
 
 - **언제**: `expandCandidates: true`이고 Gemini 키가 있을 때만. 키가 없으면(`NO_KEY`) 넓히지 않고 `models.json`만 쓴다. 추천 마법사(키 없음)는 넓히지 않는다.
-- **찾기**: Hugging Face Hub 모델 검색 API로 텍스트 생성용 GGUF 저장소를 다운로드 수 순으로 찾아 최대 20개를 본다. 검색어는 `purpose`·`language`로 앱이 정한 규칙으로 만든다(Gemini가 검색 키워드를 줄지는 13장 미결). 정확한 검색 파라미터는 구현 때 확인한다.
-- **걸러내기**: 승인이 필요한(gated) 저장소, 비공개 저장소, 라이선스가 없는 저장소, `models.json`에 이미 있는 모델(`hfRepoId` 또는 GGUF 저장소가 같음)은 뺀다.
-- **판정 값 채우기**: `npm run seed:models`와 같은 방법을 앱 안에서 쓴다([`docs/db-schema.md`](db-schema.md) 5.5). GGUF 파일 목록에서 양자화별 파일 크기(분할 파일은 합침)를, GGUF 저장소의 원본 모델(`cardData.base_model`)의 `config.json`에서 레이어 수·KV 헤드 수·헤드 차원·최대 문맥 길이를, 모델 정보에서 파라미터 수·라이선스·언어를 읽는다. **하나라도 없으면 그 후보는 뺀다**(판정을 할 수 없으면 추천하지 않는다).
-- **Ollama 태그**: `hf.co/{GGUF 저장소}:{양자화}`. Ollama가 Hugging Face의 GGUF를 바로 받는 형식이라 F4-4 설치를 그대로 쓴다(동작 검증은 13장 미결).
+- **찾기**: Hugging Face Hub 모델 검색 API(`GET /api/models?author=…&filter=gguf&pipeline_tag=text-generation&sort=downloads&direction=-1&limit=10`, `expand[]`로 `gguf`·`cardData`·`gated`·`private`·`downloads`·`tags`)로 **믿을 만한 배포자**(`bartowski`, `unsloth`, `lmstudio-community`, `ggml-org`, 제작사 공식 `Qwen`)의 텍스트 생성 GGUF 저장소만 찾는다. 다운로드 순 전체 검색은 상위가 검열을 푼 병합 모델과 출처를 알 수 없는 파인튜닝으로 채워져 있어 쓰지 않는다(2026-12-12 실측·결정). 검색어는 앱 규칙으로만 만든다: `purpose`가 `coding`이면 `coder`, 그 밖에는 검색어 없이 다운로드 순. 언어로는 검색하지 않는다. 걸러낸 뒤 같은 원본 모델은 다운로드가 가장 많은 저장소 하나만 남기고 다운로드 순으로 최대 20개를 본다.
+- **걸러내기**: 승인이 필요한(gated) 저장소, 비공개 저장소, 라이선스가 없는 저장소, 원본 모델(`cardData.base_model`)이 없는 저장소, 이름·태그에 `uncensored`·`abliterated`·`heretic`·`nsfw`·`erotic`이 들어간 저장소, `models.json`에 이미 있는 모델(원본 모델이 `hfRepoId`와 같음)은 뺀다.
+- **언어**: Hugging Face 언어 정보는 믿기 어렵다(실측: 한국어를 잘하는 Qwen2.5가 `en`만, Qwen3·gpt-oss 등은 정보 없음). 언어 정보가 있는데 요청 `language`가 없으면 빼고, 정보가 없으면 `languages: []`(모름)로 통과시켜 Gemini가 모델 이름으로 판단하게 한다(2026-12-12 결정). 추천 지시문에 "빈 배열은 모름, 확신이 없으면 뒤에"를 넣는다.
+- **판정 값 채우기**: `npm run seed:models`와 같은 방법을 앱 안에서 쓴다([`docs/db-schema.md`](db-schema.md) 5.5). GGUF 파일 목록에서 양자화별 파일 크기(분할 파일은 합침)를, GGUF 저장소의 원본 모델(`cardData.base_model`)의 `config.json`에서 레이어 수·KV 헤드 수·헤드 차원을, 검색 결과의 `gguf.total`에서 파라미터 수를, `gguf.context_length`(없으면 `config.json`의 `max_position_embeddings`)에서 최대 문맥 길이를, `cardData`에서 라이선스·언어를 읽는다. **하나라도 없으면 그 후보는 뺀다**(판정을 할 수 없으면 추천하지 않는다). 원본 모델이 승인이 필요하면(예: `meta-llama`) `config.json`이 401이라 빠진다.
+  - 양자화는 `Q3_K_M`·`Q4_K_M`·`Q5_K_M`·`Q6_K`·`Q8_0`만 본다. 같은 양자화 파일 묶음이 여럿이면 그 양자화는 뺀다(Ollama가 어느 것을 받을지 모름).
+  - 모델 본체가 아닌 GGUF(추측 디코딩용 초안 모델 `eagle`·`dflash`·`draft`·`mtp`, `imatrix`)가 같은 양자화 이름을 쓰면 그 양자화를 뺀다. 비전 인코더(`mmproj`)는 보지 않는다. 실측: `ggml-org/gpt-oss-120b-GGUF`의 `Q8_0`은 0.85GB 초안 모델뿐이라, 거르지 않으면 120B 모델이 8GB PC에 맞는다고 판정됐다.
+  - 크기 확인: 파일 크기 ÷ (파라미터 수 × 양자화별 비트 수 ÷ 8)가 0.6~1.6을 벗어나면 그 양자화를 뺀다(비트 수: Q3_K_M 3.9, Q4_K_M 4.85, Q5_K_M 5.7, Q6_K 6.6, Q8_0 8.5).
+- **Ollama 태그**: `hf.co/{GGUF 저장소}:{양자화}`. Ollama가 Hugging Face의 GGUF를 바로 받는 형식이라 F4-4 설치를 그대로 쓴다. 2026-12-12 실기 확인(Ollama 0.40.22): `installed:pull`로 `hf.co/Qwen/Qwen3-0.6B-GGUF:Q8_0`을 받으면 예측한 크기(0.64GB)로 설치되고, 설치 목록(F4-1) 스캔·기본 테스트(F1-6)·삭제(F4-5)가 그대로 동작한다. 채팅 템플릿은 GGUF에 든 것을 써서 생각(thinking)이 `thinking` 필드로 분리된다. 단 `think: false`는 GGUF 템플릿이 지원하지 않아 생각 글이 답에 섞이므로 보내지 않는다(앱은 지금 보내지 않는다).
 - **후보 id**: `hf:{GGUF 저장소 id}`(예: `hf:bartowski/Qwen3-8B-GGUF`), `origin: 'hf'`. 기준 데이터 slug와 겹치지 않게 접두사를 붙인다. LMArena 매칭 이름이 없어 `score`는 null이다.
 - **이후는 같다**: 받은 후보도 2단계 F3-4 판정을 거쳐 `models.json` 후보와 합친 뒤 Gemini에 보낸다. Gemini를 못 쓰면 합친 목록으로 대체 규칙을 쓴다(점수가 없는 HF 후보는 `paramsB` 순으로 뒤에 온다).
 - **시간 제한**: 넓히기 전체 15초. 넘거나 Hugging Face 요청이 실패하면(요청 한도 포함) 그때까지 받은 후보만, 없으면 `models.json`만으로 계속한다. 오류가 아니다.
-- **캐시**: `userData/cache/hf-candidates/`에 파일로 둔다. 검색 결과는 1일, 저장소별 판정 값은 7일 보관하고 그 안에는 다시 받지 않는다. 같은 문제로 다시 추천받으면 빠르게 쓴다.
+- **캐시**: `userData/cache/hf-candidates/`에 파일로 둔다. 검색 결과는 1일, 저장소별 판정 값은 7일 보관하고 그 안에는 다시 받지 않는다. 판정 값을 채울 수 없던 저장소도 이유와 함께 7일 캐시한다(다시 받아도 같다). 네트워크 실패는 캐시하지 않는다. 같은 문제로 다시 추천받으면 빠르게 쓴다(실측: 처음 3.4초, 캐시 뒤 1~2.5초, 대부분 Gemini 시간).
 - **보내는 정보**: Hugging Face에는 검색어와 저장소 id만 보낸다. PC 사양·상담 내용·문제 요약은 보내지 않는다.
 - **기록**: 넓힌 후보도 `recommendation_candidates`에 그대로 저장한다(`model_id`에 `hf:` id). DB 변경은 없다.
 
@@ -520,13 +524,13 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별로 Ollama 실행 옵션을 저장해 두고 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)에 적용한다.
 
-| 키 (`ModelSettings`) | Ollama 옵션   | 범위                         | 기본값(null일 때)                         | 설명                                                               |
-| -------------------- | ------------- | ---------------------------- | ----------------------------------------- | ------------------------------------------------------------------ |
+| 키 (`ModelSettings`) | Ollama 옵션   | 범위                         | 기본값(null일 때)                                     | 설명                                                               |
+| -------------------- | ------------- | ---------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
 | `numCtx`             | `num_ctx`     | 1,024 ~ 모델 `maxContext`    | 세션 `intake.contextLength`(최소 8,192), 없으면 8,192 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다                          |
-| `numPredict`         | `num_predict` | -1 또는 64~32,768            | Ollama 기본값                             | 한 번에 생성할 최대 토큰 수(-1은 제한 없음)                        |
-| `temperature`        | `temperature` | 0~2                          | Ollama 기본값                             | 답의 다양성                                                        |
-| `numGpu`             | `num_gpu`     | 0 ~ 모델 레이어 수           | Ollama 자동                               | GPU에 올릴 레이어 수. 판정이 `tight`이거나 VRAM이 모자랄 때 줄인다 |
-| `keepAlive`          | `keep_alive`  | `0`, `5m`, `30m`, `-1`(계속) | `5m`                                      | 마지막 요청 뒤 모델을 메모리에 남겨 두는 시간                      |
+| `numPredict`         | `num_predict` | -1 또는 64~32,768            | Ollama 기본값                                         | 한 번에 생성할 최대 토큰 수(-1은 제한 없음)                        |
+| `temperature`        | `temperature` | 0~2                          | Ollama 기본값                                         | 답의 다양성                                                        |
+| `numGpu`             | `num_gpu`     | 0 ~ 모델 레이어 수           | Ollama 자동                                           | GPU에 올릴 레이어 수. 판정이 `tight`이거나 VRAM이 모자랄 때 줄인다 |
+| `keepAlive`          | `keep_alive`  | `0`, `5m`, `30m`, `-1`(계속) | `5m`                                                  | 마지막 요청 뒤 모델을 메모리에 남겨 두는 시간                      |
 
 - `modelSettings:get`: `{ ollamaTag }` → `ModelSettings`(저장 안 된 키는 null). `modelSettings:set`: `{ ollamaTag, settings }`(부분 업데이트, 값이 null이면 기본값으로). 범위를 벗어나면 `VALIDATION_ERROR`. `user.db`의 `model_settings`에 저장한다.
 - **적용 순서**: 모델 설정 → (없으면) 세션 값 → Ollama 기본값. F5-4의 `num_ctx` 규칙도 이 순서를 따른다.
@@ -910,8 +914,9 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
 - [x] 추천 후보 범위 → `models.json`은 20~30개를 넣어 오프라인·키 없음 대체용으로 두고, 챗봇에서 추천받을 때는 Hugging Face에서 후보를 넓혀 Gemini에게 준다(F1-3 "후보 넓히기", 발표 후 구현, 2026-12-03 결정)
 - [ ] `models.json`에 넣을 모델 20~30개 선정(목적·언어·크기별). 발표 전에 필요
-- [ ] 후보 넓히기 검색어: 앱 규칙(`purpose`·`language` → 검색어)만 쓸지, 상담(F5-2) 응답에 Gemini가 검색 키워드를 함께 주게 할지
-- [ ] `ollama pull hf.co/{저장소}:{양자화}` 동작 검증(양자화 이름 표기, 분할 GGUF, 채팅 템플릿)
+- [x] 후보 넓히기 검색어 → 앱 규칙만 쓴다(`coding` → `coder`, 그 밖에는 검색어 없음). 검색 대상은 믿을 만한 배포자로 한정한다(F1-3, 2026-12-12)
+- [x] `ollama pull hf.co/{저장소}:{양자화}` 동작 검증 → 양자화 이름 그대로(`:Q8_0`) 받히고 설치·테스트·삭제가 동작한다. 채팅 템플릿은 GGUF 것을 쓰고 `think: false`는 지원하지 않는다(F1-3 "Ollama 태그", 2026-12-12). 분할 GGUF 받기는 아직 실기 확인하지 않았다(합친 크기로 판정만 한다)
+- [ ] 기본 테스트(F1-6)가 `/api/generate` 단일 요청 시간 제한을 써서, 생각을 길게 하는 작은 모델(예: Qwen3 0.6B)은 문항이 `OLLAMA_TIMEOUT`이 될 수 있다(2026-12-12 실측 3문항 중 1). HF 후보만의 문제는 아니다. 스트리밍으로 바꿀지 시간 제한을 늘릴지
 - [ ] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)·설치 목록(F4-1 매칭)에서 어떻게 다룰지
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)

@@ -279,17 +279,25 @@ export type RecommendInput = {
   hardware?: HardwareInput;
   // 챗봇 상담(F5-3)이 정리한 사용자 문제 요약. Gemini 추천 근거로만 쓰고 저장하지 않는다(최대 2,000자)
   problemSummary?: string;
+  // true면 Hugging Face에서 후보를 넓힌다(F1-3 "후보 넓히기"). Gemini 키가 있을 때만 하고 기본은 false.
+  // 챗봇 추천(chat:recommend)은 늘 true로 부른다
+  expandCandidates?: boolean;
 };
+
+// catalog: 기준 데이터(models.json), hf: 후보 넓히기로 Hugging Face에서 찾은 모델(modelId가 "hf:{저장소}")
+export type RecommendationOrigin = 'catalog' | 'hf';
 
 export type RecommendationCandidate = {
   modelId: ModelId;
+  origin: RecommendationOrigin;
   model: string;
   quantization: string;
   requiredBytes: number;
   usagePct: number;
   status: 'ok' | 'tight';
+  // 빈 배열이면 지원 언어를 모른다(hf 후보)
   languages: string[];
-  // 최신 LMArena 점수. 리더보드에 없으면 null.
+  // 최신 LMArena 점수. 리더보드에 없으면 null(hf 후보는 늘 null).
   score: number | null;
   ollamaTag: string | null;
   // Gemini가 준 이유. 규칙 추천이면 null.

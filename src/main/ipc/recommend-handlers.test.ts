@@ -272,8 +272,34 @@ describe('recommend:create', () => {
           contextLength: 4096,
           limit: 5,
           hardware: HW,
+          expandCandidates: false,
         },
       },
+    });
+  });
+
+  it('expandCandidates를 그대로 넘기고, 불리언이 아니면 VALIDATION_ERROR', async () => {
+    const handlers = createRecommendHandlers(deps());
+
+    await expect(
+      handlers.create({
+        purpose: 'coding',
+        hardware: HW,
+        expandCandidates: true,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { echoed: { expandCandidates: true } },
+    });
+    await expect(
+      handlers.create({
+        purpose: 'coding',
+        hardware: HW,
+        expandCandidates: 'yes',
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
     });
   });
 

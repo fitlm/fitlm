@@ -79,6 +79,7 @@ const REQUEST: RecommendRequest = {
   limit: 5,
   hardware: HW,
   problemSummary: null,
+  expandCandidates: false,
 };
 
 describe('pickVariant', () => {
@@ -224,6 +225,7 @@ describe('buildRecommendInput', () => {
       problemSummary: null,
     });
     expect(Object.keys(parsed.candidates[0]).sort()).toEqual([
+      'languages',
       'leaderboardScore',
       'modelId',
       'name',
@@ -431,5 +433,117 @@ describe('createRecommendation (설치된 양자화)', () => {
     );
 
     expect(response.candidates[0]).toMatchObject({ quantization: 'Q8_0' });
+  });
+});
+
+describe('createRecommendation (후보 넓히기)', () => {
+  const HF_MODEL = model('hf:bartowski/Tiny-1B-GGUF', {
+    name: 'Tiny-1B (bartowski)',
+    paramsB: 1.2,
+    languages: [],
+    sizes: [['Q8_0', 1_300_000_000]],
+  });
+  // model()은 slug 태그를 만들므로 hf.co 태그로 바꾼다
+  HF_MODEL.variants = [
+    {
+      quantization: 'Q8_0',
+      fileSizeBytes: 1_300_000_000,
+      ollamaTag: 'hf.co/bartowski/Tiny-1B-GGUF:Q8_0',
+    },
+  ];
+
+  function setup(overrides: Partial<RecommendCreateDeps> = {}) {
+    const expandCalls: unknown[] = [];
+    const inputs: string[] = [];
+    const deps: RecommendCreateDeps = {
+      models: [MODELS[0]!],
+      getLeaderboardScores: async () => new Map(),
+      loadKey: async () => 'AIzaKEY',
+      generateJson: async <T>(req: GeminiJsonRequest<T>) => {
+        inputs.push(req.input);
+        return req.parse({
+          summary: '요약',
+          ranking: [
+            { modelId: 'hf:bartowski/Tiny-1B-GGUF', reason: '가볍다' },
+            { modelId: 'qwen-7b', reason: '여유' },
+          ],
+        });
+      },
+      saveRecommendation: () => 7,
+      expandCandidates: async (req) => {
+        expandCalls.push(req);
+        return [HF_MODEL];
+      },
+      now: () => new Date('2026-12-12T00:00:00.000Z'),
+      ...overrides,
+    };
+    return { deps, expandCalls, inputs };
+  }
+
+  it('요청하고 키가 있으면 넓힌 후보를 합쳐 Gemini에 보내고 origin을 붙인다', async () => {
+    const { deps, expandCalls, inputs } = setup();
+
+    const response = await createRecommendation(deps, {
+      ...REQUEST,
+      expandCandidates: true,
+    });
+
+    expect(expandCalls).toEqual([
+      { purpose: 'coding', language: 'ko', contextLength: 4096 },
+    ]);
+    // 언어를 모르는 후보도 언어로 거르지 않고 빈 배열로 보낸다
+    expect(JSON.parse(inputs[0]!).candidates).toContainEqual(
+      expect.objectContaining({
+        modelId: 'hf:bartowski/Tiny-1B-GGUF',
+        languages: [],
+      }),
+    );
+    expect(response.candidates).toMatchObject([
+      {
+        modelId: 'hf:bartowski/Tiny-1B-GGUF',
+        origin: 'hf',
+        ollamaTag: 'hf.co/bartowski/Tiny-1B-GGUF:Q8_0',
+        score: null,
+        languages: [],
+      },
+      { modelId: 'qwen-7b', origin: 'catalog' },
+    ]);
+  });
+
+  it('요청하지 않았거나 키가 없으면 넓히지 않는다', async () => {
+    const off = setup();
+    await createRecommendation(off.deps, REQUEST);
+    expect(off.expandCalls).toEqual([]);
+
+    const noKey = setup({ loadKey: async () => null });
+    const response = await createRecommendation(noKey.deps, {
+      ...REQUEST,
+      expandCandidates: true,
+    });
+    expect(noKey.expandCalls).toEqual([]);
+    expect(response).toMatchObject({
+      source: 'rule',
+      fallbackReason: 'NO_KEY',
+    });
+    expect(response.candidates.every((c) => c.origin === 'catalog')).toBe(true);
+  });
+
+  it('Gemini가 실패하면 합친 목록으로 규칙 대체(점수 없는 후보는 paramsB 순)', async () => {
+    const { deps } = setup({
+      generateJson: async () => {
+        throw new GeminiError('RATE_LIMITED', '429');
+      },
+    });
+
+    const response = await createRecommendation(deps, {
+      ...REQUEST,
+      expandCandidates: true,
+    });
+
+    expect(response.source).toBe('rule');
+    expect(response.candidates.map((c) => c.modelId)).toEqual([
+      'qwen-7b',
+      'hf:bartowski/Tiny-1B-GGUF',
+    ]);
   });
 });
