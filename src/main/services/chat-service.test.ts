@@ -536,14 +536,14 @@ describe('ChatService', () => {
       });
     });
 
-    it('바로 해결 단계로 만든 세션은 num_ctx 4,096', async () => {
+    it('바로 해결 단계로 만든 세션은 num_ctx 8,192', async () => {
       const seen: OllamaChatStreamRequest[] = [];
       const chat = service({ chatStream: streaming([], RESULT, seen) });
       const { id } = await chat.createSession({ ollamaTag: 'qwen3:8b' });
 
       await chat.send({ sessionId: id, text: '안녕' }).done;
 
-      expect(seen[0]?.options).toEqual({ num_ctx: 4096 });
+      expect(seen[0]?.options).toEqual({ num_ctx: 8192 });
       expect(seen[0]?.messages[0]).toEqual({
         role: 'system',
         content: buildSolveInstruction(null),
