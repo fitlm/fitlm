@@ -28,6 +28,7 @@ const api: FitlmApi = {
     status: () => ipcRenderer.invoke(IPC.ollama.status),
     openDownload: () => ipcRenderer.invoke(IPC.ollama.openDownload),
     unload: (input) => ipcRenderer.invoke(IPC.ollama.unload, input),
+    logs: (input) => ipcRenderer.invoke(IPC.ollama.logs, input),
   },
   gpus: {
     list: (input) => ipcRenderer.invoke(IPC.gpus.list, input),
