@@ -399,7 +399,7 @@ describe('createRecommendation (설치된 양자화)', () => {
   ): RecommendCreateDeps => ({
     models: [MODELS[0]!],
     getLeaderboardScores: async () => new Map(),
-    loadKey: () => null,
+    loadKey: async () => null,
     generateJson: async () => {
       throw new Error('부르지 않는다');
     },
