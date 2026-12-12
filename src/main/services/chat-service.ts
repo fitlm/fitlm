@@ -21,6 +21,7 @@ import type { ChatSessionRepository } from '../db/chat-session-repository';
 import {
   buildConsultInput,
   CONSULT_SCHEMA,
+  chatContextLength,
   CONSULT_SYSTEM_INSTRUCTION,
   ConsultReplySchema,
   isIntakeReady,
@@ -28,7 +29,7 @@ import {
   titleFromMessage,
   type ConsultChoices,
 } from './chat-consult';
-import { buildSolveRequest, SOLVE_DEFAULT_NUM_CTX } from './chat-solve';
+import { buildSolveRequest } from './chat-solve';
 import type { LocalModelLock } from './local-model-lock';
 import { tokensPerSec } from './model-test-metrics';
 import { normalizeOllamaTag } from './model-test-runner';
@@ -352,7 +353,7 @@ export class ChatService {
     try {
       const createdAt = this.stamp();
       const history = this.deps.repo.listStageMessages(session.id, 'solve');
-      const numCtx = session.intake?.contextLength ?? SOLVE_DEFAULT_NUM_CTX;
+      const numCtx = chatContextLength(session.intake);
       const request = buildSolveRequest({
         problemSummary: session.problemSummary,
         history,

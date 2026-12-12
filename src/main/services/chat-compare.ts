@@ -12,7 +12,7 @@ import type {
   RecommendationResponse,
   TestRunId,
 } from '../../shared/ipc';
-import { isIntakeReady } from './chat-consult';
+import { chatContextLength, isIntakeReady } from './chat-consult';
 import {
   ChatBusyError,
   ChatSessionNotFoundError,
@@ -166,7 +166,7 @@ export class ChatCompareService {
     const response = await this.deps.createRecommendation({
       purpose: intake.purpose,
       language: intake.language,
-      contextLength: intake.contextLength,
+      contextLength: chatContextLength(intake),
       limit: input.limit ?? DEFAULT_LIMIT,
       hardware,
       problemSummary: session.problemSummary ?? intake.problemSummary,

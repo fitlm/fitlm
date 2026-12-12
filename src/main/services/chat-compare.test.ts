@@ -234,6 +234,15 @@ describe('ChatCompareService', () => {
   }
 
   describe('recommend', () => {
+    it('예전에 작게 저장된 문맥 길이는 8192로 올려 추천을 부른다', async () => {
+      const chat = service();
+      const id = consultSession({ ...READY_INTAKE, contextLength: 3000 });
+
+      await chat.recommend({ sessionId: id });
+
+      expect(requests[0]).toMatchObject({ contextLength: 8192 });
+    });
+
     it('intake로 F1-3을 부르고 비교 단계로 넘어가며 추천 카드를 남긴다', async () => {
       const chat = service();
       const id = consultSession();
