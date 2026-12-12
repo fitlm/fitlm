@@ -52,6 +52,8 @@ export function createRecommendationCreator(
   const recommendations = createRecommendationRepository(db);
   const leaderboard = createLeaderboardRepository(db);
   const geminiClient = createGeminiClient();
+  // 추천을 기다리게 하지 않도록 Ollama가 꺼져 있으면 빨리 포기한다(대시보드와 같은 1.5초).
+  const ollama = createOllamaClient({ timeoutMs: 1_500 });
   return (request) =>
     createRecommendation(
       {
@@ -60,6 +62,8 @@ export function createRecommendationCreator(
         loadKey: () => gemini?.loadKey() ?? null,
         generateJson: geminiClient.generateJson,
         saveRecommendation: recommendations.saveRecommendation,
+        listInstalledTags: async () =>
+          (await ollama.listModels()).map((m) => m.name),
       },
       request,
     );

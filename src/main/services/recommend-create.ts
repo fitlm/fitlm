@@ -44,17 +44,31 @@ export type RecommendCreateDeps = {
   loadKey: () => string | null;
   generateJson: <T>(request: GeminiJsonRequest<T>) => Promise<T>;
   saveRecommendation: (recommendation: NewRecommendation) => RecommendationId;
+  // Ollama에 설치된 태그. 같은 판정이면 이미 받은 양자화를 고르려고 쓴다.
+  // Ollama가 꺼져 있으면 던져도 되고, 그때는 설치된 것이 없다고 보고 추천을 이어 간다.
+  listInstalledTags?: () => Promise<string[]>;
   now?: () => Date;
 };
+
+// Ollama는 태그를 생략하면 :latest로 보고, 이름은 대소문자를 가리지 않는다.
+export function installedTagKey(tag: string): string {
+  const lower = tag.trim().toLowerCase();
+  const name = lower.slice(lower.lastIndexOf('/') + 1);
+  return name.includes(':') ? lower : `${lower}:latest`;
+}
 
 type Candidate = RecommendationCandidate & { paramsB: number };
 
 // F3-4 판정에서 ok가 있으면 ok 중, 없으면 tight 중 파일이 가장 큰(품질이 가장 높은) 양자화를 고른다.
+// 같은 판정 안에 이미 설치된 양자화가 있으면 그중 가장 큰 것을 먼저 고른다. 이미 받은 모델로 바로
+// 비교할 수 있는데 더 큰 양자화를 또 받게 하지 않으려는 것이다(2026-12-12 실기 점검: Q4_K_M이 있는데
+// Q8_0을 골라 2.2GB를 더 받음). 판정이 더 나쁜 설치본보다 판정이 좋은 미설치본이 먼저다.
 // no뿐이면 후보에서 뺀다.
 export function pickVariant(
   model: SeedModel,
   hardware: HardwareInput,
   contextLength: number,
+  installedKeys: ReadonlySet<string> = new Set(),
 ): Omit<Candidate, 'score' | 'reason'> | null {
   const { estimates } = estimateCompatibility({
     model: {
@@ -74,13 +88,21 @@ export function pickVariant(
   const fileSize = new Map(
     model.variants.map((v) => [v.quantization, v.fileSizeBytes]),
   );
+  const isInstalled = (quantization: string) => {
+    const tag = model.variants.find(
+      (v) => v.quantization === quantization,
+    )?.ollamaTag;
+    return tag != null && installedKeys.has(installedTagKey(tag));
+  };
   for (const status of ['ok', 'tight'] as const) {
     const best = estimates
       .filter((e) => e.status === status)
       .sort(
         (a, b) =>
+          Number(isInstalled(b.quantization)) -
+            Number(isInstalled(a.quantization)) ||
           (fileSize.get(b.quantization) ?? 0) -
-          (fileSize.get(a.quantization) ?? 0),
+            (fileSize.get(a.quantization) ?? 0),
       )[0];
     if (!best) continue;
     const variant = model.variants.find(
@@ -106,13 +128,19 @@ export function buildCandidates(
   models: SeedModel[],
   request: RecommendRequest,
   scores: Map<string, number>,
+  installedKeys: ReadonlySet<string> = new Set(),
 ): Candidate[] {
   return models
     .filter((m) => m.purposes.includes(request.purpose))
     .filter((m) => !request.language || m.languages.includes(request.language))
     .filter((m) => m.maxContext >= request.contextLength)
     .flatMap((m) => {
-      const picked = pickVariant(m, request.hardware, request.contextLength);
+      const picked = pickVariant(
+        m,
+        request.hardware,
+        request.contextLength,
+        installedKeys,
+      );
       return picked
         ? [{ ...picked, score: scores.get(m.id) ?? null, reason: null }]
         : [];
@@ -219,12 +247,32 @@ function toResponseCandidate(c: Candidate): RecommendationCandidate {
   return rest;
 }
 
+// 설치 여부는 양자화를 고르는 데만 쓰므로, 읽지 못해도 추천은 그대로 만든다.
+async function loadInstalledKeys(
+  deps: RecommendCreateDeps,
+): Promise<Set<string>> {
+  if (!deps.listInstalledTags) return new Set();
+  try {
+    return new Set((await deps.listInstalledTags()).map(installedTagKey));
+  } catch {
+    return new Set();
+  }
+}
+
 export async function createRecommendation(
   deps: RecommendCreateDeps,
   request: RecommendRequest,
 ): Promise<RecommendationResponse> {
-  const scores = await deps.getLeaderboardScores();
-  const candidates = buildCandidates(deps.models, request, scores);
+  const [scores, installedKeys] = await Promise.all([
+    deps.getLeaderboardScores(),
+    loadInstalledKeys(deps),
+  ]);
+  const candidates = buildCandidates(
+    deps.models,
+    request,
+    scores,
+    installedKeys,
+  );
 
   let source: RecommendationResponse['source'] = 'rule';
   let fallbackReason: FallbackReason | null = null;
