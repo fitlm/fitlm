@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { ResourceSample } from '../../shared/ipc';
+import type {
+  ResourceSample,
+  UsageRange,
+  UsageResponse,
+} from '../../shared/ipc';
 import { errorMessage } from '../error-messages';
 
 // Main이 들고 있는 버퍼와 같은 길이(최근 30분)만 화면에 남긴다
@@ -75,4 +79,26 @@ export function useDashboardCounts() {
   }, []);
 
   return counts;
+}
+
+// F6-3 추론 사용량. 기간을 바꿀 때마다 다시 읽는다
+export function useUsage(range: UsageRange) {
+  const [usage, setUsage] = useState<UsageResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    void (async () => {
+      const res = await window.fitlm.dashboard.usage({ range });
+      // 기간을 빠르게 바꾸면 늦게 온 이전 응답을 버린다
+      if (stale) return;
+      setUsage(res.ok ? res.data : null);
+      setError(res.ok ? null : errorMessage(res.code));
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [range]);
+
+  return { usage: usage?.range === range ? usage : null, error };
 }
