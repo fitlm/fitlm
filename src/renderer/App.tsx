@@ -13,7 +13,6 @@ import { InstalledPage } from './pages/InstalledPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { SettingsPage } from './pages/SettingsPage';
-import logo from './assets/logo.png';
 
 // 라우터 없이 상태 하나로 화면을 바꾼다. 데스크탑 앱이라 URL이 필요 없다
 const NAV_ITEMS = [
@@ -81,7 +80,9 @@ function Shell() {
     <div className="app">
       <header className="app-header">
         <div className="brand">
-          <img className="brand-mark" src={logo} alt="" />
+          <span className="brand-mark" aria-hidden="true">
+            FL
+          </span>
           <div>
             <div className="brand-name">FitLM</div>
             <div className="brand-desc">

@@ -107,10 +107,18 @@ button {
 }
 
 .brand-mark {
-  display: block;
-  flex-shrink: 0;
+  display: grid;
+  place-items: center;
   width: 32px;
   height: 32px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    135deg,
+    var(--color-primary),
+    var(--color-accent)
+  );
+  font-weight: 700;
+  font-size: 13px;
 }
 
 .brand-name {
