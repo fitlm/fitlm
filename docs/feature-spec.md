@@ -115,7 +115,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 | F1-9  | Gemini API 키 설정                                          | 필수     | 발표 전    | `gemini:status`, `gemini:setKey`, `gemini:clearKey`                                  | 신규                                     |
 | F1-10 | 비교 플레이그라운드 (같은 질문을 두 모델에)                 | 선택     | 발표 후    | `compare:send`, `compare:send:cancel`                                                | 신규                                     |
 | F1-11 | 모델 카드 (README·구성 정보)                                | 필수     | 발표 후    | `models:getCard`                                                                     | 신규                                     |
-| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | 발표 후    | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`              | 신규                                     |
+| F1-12 | 테스트 문항 세트 저장·재사용 (리더보드 새 모델과 다시 비교) | 선택     | 미래 확장  | `testSets:save`, `testSets:list`, `testSets:delete`, `testSets:suggest`              | 신규                                     |
 | F2-1  | 리더보드 스냅샷 수집                                        | 필수     | 발표 전    | `leaderboard:fetch`                                                                  | 신규 (웹은 서버 배치)                    |
 | F2-2  | 스냅샷 목록                                                 | 필수     | 여유 시    | `leaderboard:listSnapshots`                                                          | `GET /leaderboards/snapshots`            |
 | F2-3  | 두 스냅샷 비교                                              | 필수     | 여유 시    | `leaderboard:diff`                                                                   | `GET /leaderboards/diff`                 |
@@ -417,6 +417,11 @@ DidimLLMOps의 "모델 허브" 화면을 참고한다. 추천 카드와 모델 �
 - **후보 넓히기 모델(`hf:{저장소}`, F1-3)**: F1-2와 같은 방법으로 모델 값을 찾고, README·구조 이름은 **원본 모델**(`cardData.base_model`) 저장소에서 받는다(GGUF 저장소 README는 양자화 파일 표 위주라서, 2026-12-12 결정). `hfUrl`도 원본 모델이다. Ollama 정보는 설치된 `hf.co/{저장소}:{양자화}` 태그로 읽는다. 카드 캐시 파일 이름은 id를 해시해 만든다(`hf-{sha256 앞 32자}.json`).
 
 ### F1-12 테스트 문항 세트 저장·재사용 (선택)
+
+> **지금 상태(2026-12-13 결정)**: 미래 확장으로 미루고 구현하지 않는다. 채널(`testSets:*`)·테이블(`test_sets`·`test_set_items`, `test_runs.test_set_id`, `test_results.rubric`)·`test:run`의 `testSetId`는 아직 없다.
+>
+> - **미루는 이유**: 핵심인 "새 모델 제안"은 리더보드에 새로 올라온 모델이 기준 데이터(`models.json`)에 있어야 하는데, 새 모델은 대부분 없어 제안이 거의 뜨지 않는다. 이를 메울 Hugging Face 후보 넓히기(F1-3)도 미래 확장으로 꺼 두었다. 선택 기능이고 "상담 → 비교 → 해결" 흐름이 의존하지 않는다.
+> - **다시 꺼낼 때**: 후보 넓히기를 켤 때 함께 본다. 그 전에 정할 것: ① 제안 대상을 `added`보다 점수가 오른 `changed` 위주로 할지 ② "점수가 올랐다"의 기준(예: Elo +10 이상) ③ 맞춤 테스트 채점 기준(`rubric`)을 지금은 저장하지 않으므로, 열을 더하기 전 실행을 세트로 저장하려 할 때의 처리 ④ F1-8 결정이 없을 때 비교 기준 모델(예: 원래 실행의 첫 모델) ⑤ 아래 "채점은 키를 넣은 뒤 다시 할 수 있어요"에 필요한 다시 채점 채널이 정의돼 있지 않음 ⑥ 제안 모델의 양자화 선택 규칙(예: 추천과 같은 규칙).
 
 DidimLLMOps의 "학습 데이터 관리"를 테스트 문항용으로 가볍게 줄인 것이다. 맞춤 테스트(F1-6)로 만든 문항을 저장해 두고, **리더보드(F2)에 새 모델이 올라오면 같은 문항으로 지금 쓰는 모델과 다시 비교**한다. 같은 문항으로 재야 결과를 비교할 수 있기 때문이다.
 
@@ -922,7 +927,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 상담 응답 스트리밍: Interactions API 스트리밍을 쓸지(지금은 완성된 답을 한 번에 표시)
 - [ ] 해결 단계에서 다른 모델로 바꿀 때, 이전 모델이 쓴 답을 새 모델에 넘길지
 - [ ] 맞춤 테스트 채점 항목 4개(`accuracy`·`completeness`·`instruction`·`fluency`)와 항목별 채점 지시문 확정. 목적(코딩 등)에 따라 항목을 바꿀지
-- [ ] 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지
+- [ ] (미래 확장) 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지 → F1-12를 미래 확장으로 미룸(2026-12-13). 다시 꺼낼 때 정할 것은 F1-12 "지금 상태"
 - [x] Linux에서 `journalctl` 권한이 없는 경우 → 공식 설치 스크립트는 시스템 서비스로 설치하므로 `adm`·`systemd-journal` 그룹이 아니면 읽지 못한다(Ubuntu 데스크톱 첫 사용자는 보통 `adm`이라 읽힘). `LOG_UNAVAILABLE`에 그룹 추가 방법과 `ollama serve` 안내를 담고 권한 상승은 하지 않는다(F6-4, 2026-12-12)
 - [x] `docs/db-schema.md`에 2차 추가분 DDL 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 마이그레이션은 한 번에 묶지 않고 기능 PR마다 따로 더한다(2026-12-08). 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
