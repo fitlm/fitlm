@@ -359,8 +359,8 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - `models`는 실행 순서대로 문항 결과에서 계산한다. 실행 중이면 지금까지의 결과로 계산한다. `avgLatencyMs`·`avgTokensPerSec`는 응답을 하나도 받지 못하면 null이다. 타임아웃 문항은 오답으로 `total`에 넣되 평균에서는 뺀다.
 - `avgScore`는 0~10 평균(소수 첫째 자리)이다. 기본 테스트는 정답 10점·오답 0점으로 계산해 두 방식을 같은 칸에 보여 줄 수 있게 한다. 맞춤 테스트에서 채점을 받지 못한 문항은 평균에서 뺀다. `correct`·`accuracyPct`는 맞춤 테스트에서 7점 이상을 정답으로 센다.
 - `criteria`는 문항별 `{ accuracy, completeness, instruction, fluency }`(각 0~10), `avgCriteria`는 모델별 항목 평균이다. 기본 테스트이거나 채점을 받지 못하면 null이다.
-- 맞춤 테스트의 `itemId`는 `custom-{순번}`, 기본 테스트는 기준 데이터의 문항 id다. `question`은 두 방식 모두 문항 원문이다. `isCorrect`·`answer`는 기본 테스트에서, `score`는 두 방식 모두, `judgeReason`은 맞춤 테스트에서만 값이 있다. `finishReason`은 `stop` / `length` / `error`(타임아웃 포함)이며 F5-6 "잘림" 표시와 결과 화면의 "잘린 응답 n개"에 쓴다. 이 필드를 더하면 `src/shared/ipc.ts`의 `TestItemResult` 타입도 바뀌므로 프론트엔드 담당자에게 알린다.
-- `TestItemResult.answer`는 응답에서 뽑은 답(객관식은 선택지 문자)이고 뽑지 못하면 null이다. `responseText`는 모델 응답 원문, `error`는 타임아웃이면 `OLLAMA_TIMEOUT`, 아니면 null이다. 타임아웃 문항은 `latencyMs`·`tokensPerSec`·`responseText`가 null이다.
+- 맞춤 테스트의 `itemId`는 `custom-{순번}`, 기본 테스트는 기준 데이터의 문항 id다. `question`은 두 방식 모두 문항 원문이다. `isCorrect`·`answer`는 기본 테스트에서, `score`는 두 방식 모두, `judgeReason`은 맞춤 테스트에서만 값이 있다. `finishReason`은 `stop` / `length` / `error`(타임아웃 포함)이며 F5-6 "잘림" 표시와 결과 화면의 "잘린 응답 n개"에 쓴다. 구현됨(2026-12-13, 마이그레이션 `0006-test-finish-reason`): `TestItemResult.finishReason`은 0006 이전에 돌린 문항이면 null이고, 모델 요약 `TestModelSummary.truncated`가 `length`인 문항 수다(결과 화면의 "잘린 응답 n개").
+- `TestItemResult.answer`는 응답에서 뽑은 답(객관식은 선택지 문자)이고 뽑지 못하면 null이다. `responseText`는 모델 응답 원문, `error`는 타임아웃이면 `OLLAMA_TIMEOUT`, 아니면 null이다. 타임아웃 문항은 `latencyMs`·`tokensPerSec`·`responseText`가 null이다. 타임아웃은 토큰 사이 무응답 30초다(스트리밍으로 받는다). 전체 생성 시간에는 제한이 없어 생각을 길게 하는 모델도 끝까지 받고, 취소는 그대로 된다(2026-12-13).
 - `test:run:progress`의 `done`/`total`은 해당 `ollamaTag` 모델의 진행 문항 수다.
 - `test:run:cancel`은 이미 끝난 실행이면 그대로 성공(`null`)을 돌려주고, 없는 `runId`면 `TEST_RUN_NOT_FOUND`다.
 - 앱이 실행 중 종료돼 `running`으로 남은 실행은 다음 시작 때 `failed`로 바꾼다.
@@ -386,10 +386,18 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 DidimLLMOps의 "모델 비교 플레이그라운드"를 참고한다. 자동 테스트(F1-6)와 별개로, 사용자가 직접 쓴 질문 하나를 두 모델에 보내 답을 나란히 본다.
 
-- **입력**: `modelTags`(설치된 모델 정확히 2개), `prompt`(1~8,000자), `system`(선택, 시스템 지시문), `sessionId`(선택)
+- **입력**: `modelTags`(설치된 모델 정확히 2개), `prompt`(1~8,000자), `system`(선택, 시스템 지시문)
 - **처리**: 두 모델에 순서대로 Ollama `POST /api/chat`(`stream: true`)을 보내고, 조각을 이벤트 `compare:send:chunk`(`compareId`, `ollamaTag`, `text`)로 보낸다. 메모리 때문에 동시에 돌리지 않는다. 화면은 두 번째 모델 칸에 "앞 모델 생성이 끝나면 시작" 상태를 보여 준다.
 - **출력**: `{ compareId }`를 바로 돌려준다. 모델별 결과는 끝날 때 `compare:send:chunk`의 마지막 조각(`done: true`)에 토큰 수·TTFT·응답 시간·토큰/초를 담아 보낸다. 결과는 저장하지 않는다(테스트 기록은 F1-6).
 - 취소는 `compare:send:cancel`. 테스트(F1-6)나 해결 대화(F5-4)가 로컬 모델로 생성 중이면 `LOCAL_MODEL_BUSY`.
+- **구현 세부 (2026-12-13)**:
+  - 입력 검증: 두 태그는 서로 달라야 한다(태그 생략은 `:latest`로 보고 비교). `prompt`·`system`은 앞뒤 공백을 지우고, 빈 `system`은 보내지 않는다(`system`도 최대 8,000자). 어기면 `VALIDATION_ERROR`.
+  - 설치되지 않은 모델이 있으면 `TEST_MODEL_NOT_INSTALLED`, Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 둘 다 시작 전에 확인해 응답으로 돌려준다.
+  - 잠금은 시작할 때 두 모델로 잡고 두 모델이 모두 끝나면 푼다. 그동안 두 모델은 메모리에서 내리기(F6-2)·삭제(F4-5)가 막힌다.
+  - Ollama `options`는 `num_ctx: 8192`만 보낸다(질문이 최대 8,000자라 기본 문맥으로는 잘릴 수 있어서, 해결 대화의 최소 문맥과 같게). 모델 실행 설정(F4-6)이 생기면 그 값을 더한다.
+  - 시간 제한은 해결 대화와 같다(첫 토큰까지 3분, 그 뒤 토큰 사이 30초).
+  - 모델마다 마지막에 `done: true` 조각이 한 번 오고 `result`(`content`, `finishReason`(`stop`/`length`/`cancelled`/`error`), `error`, `promptTokens`, `completionTokens`, `loadMs`, `ttftMs`, `latencyMs`, `tokensPerSec`)를 담는다. 취소·실패해도 받은 데까지 `content`에 담는다. 한 모델이 실패해도(`OLLAMA_TIMEOUT` 등) 다음 모델은 생성한다. 취소하면 아직 시작하지 않은 모델도 `cancelled`로 `done` 조각을 보낸다.
+  - 취소는 끝났거나 없는 `compareId`여도 `ok`다. 입력의 `sessionId`는 지금은 받지 않는다(쓸 곳이 정해지면 더한다).
 
 **화면**: 챗봇 비교 단계(8장)가 기본 진입점이다. 후보 카드 목록(사용률 막대, `ok`/`tight` 배지, Gemini 이유, 규칙 대체 시 `fallbackReason` 안내) → 2개 선택(기본: 1·2순위) → 설치 진행률(F4-4) → 테스트 진행률 → A/B 비교 화면(F1-7) → "최종 결정"(F1-8) → 삭제 확인(F4-5) → 해결 단계로 이동. 비교 화면 옆 탭에 비교 플레이그라운드(F1-10).
 
@@ -670,7 +678,7 @@ DidimLLMOps의 "추론 모니터링(trace)"을 참고해, 어시스턴트 메시
 - Gemini 요청은 `provider: gemini`로 따로 센다(토큰 수를 모르면 요청 수만).
 - **막대**: 내 PC 시간대 기준으로 구간 경계에 맞춘다(1일 막대는 자정부터). 막대 수는 15·12·24·7개이고, 마지막 막대는 지금이 들어 있는 진행 중 구간이다. 빈 구간도 0으로 넣는다. `at`은 구간 시작 시각이다.
 - **세는 방법**: `chat_messages`는 `provider`가 있는 행(답한 메시지)만, `test_results`는 문항 한 줄을 요청 하나(`provider: ollama`, `model`은 `ollama_tag`)로 센다. 오류·멈춘 응답도 요청 수에 들어간다. 토큰 수는 아는 값만 더하고, 평균(`avgTokensPerSec`, `avgTtftMs`)은 값이 있는 응답만으로 내며 없으면 null이다(소수 첫째 자리).
-- **한계**: 테스트 결과는 토큰 수·첫 토큰 시간·잘림(`finish_reason`, 6.9 마이그레이션 전)을 저장하지 않아 요청 수와 생성 속도만 들어간다. 맞춤 테스트의 Gemini 출제·채점과 추천(F1-3·F1-4·F1-8)의 Gemini 호출은 기록이 없어 세지 않는다.
+- **한계**: 테스트 결과는 토큰 수·첫 토큰 시간을 저장하지 않아 요청 수·생성 속도·잘림(`finish_reason`, 0006부터)만 들어간다. 맞춤 테스트의 Gemini 출제·채점과 추천(F1-3·F1-4·F1-8)의 Gemini 호출은 기록이 없어 세지 않는다.
 - `byModel`은 요청 수가 많은 순이다. user.db를 열지 못했으면 `INTERNAL_ERROR`.
 
 ### F6-4 Ollama 로그 보기
@@ -851,7 +859,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | `MODEL_NOT_FOUND`            | 없는 `modelId`                                               | 목록으로 돌아감                                      |
 | `GPU_NOT_FOUND`              | 없는 `gpuId`                                                 | GPU 목록 새로고침 후 다시 선택                       |
 | `RECOMMENDATION_NOT_FOUND`   | 없는 `recommendationId`                                      | 다시 추천                                            |
-| `TEST_MODEL_NOT_INSTALLED`   | 테스트할 모델이 Ollama에 없음                                | 설치(F4-4) 버튼 표시                                 |
+| `TEST_MODEL_NOT_INSTALLED`   | 테스트·비교(F1-10)할 모델이 Ollama에 없음                    | 설치(F4-4) 버튼 표시                                 |
 | `TEST_RUN_NOT_FOUND`         | 없는 `runId`                                                 | 실행 목록 새로고침                                   |
 | `TEST_RUN_IN_PROGRESS`       | 다른 테스트가 이미 실행 중                                   | 실행 중인 테스트로 이동하거나 취소 후 재시도         |
 | `GEMINI_KEY_INVALID`         | Gemini가 입력한 키를 거부                                    | 키 다시 입력 안내                                    |
@@ -922,7 +930,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] `models.json`에 넣을 모델 20~30개 선정(목적·언어·크기별). 발표 전에 필요
 - [x] 후보 넓히기 검색어 → 앱 규칙만 쓴다(`coding` → `coder`, 그 밖에는 검색어 없음). 검색 대상은 믿을 만한 배포자로 한정한다(F1-3, 2026-12-12)
 - [x] `ollama pull hf.co/{저장소}:{양자화}` 동작 검증 → 양자화 이름 그대로(`:Q8_0`) 받히고 설치·테스트·삭제가 동작한다. 채팅 템플릿은 GGUF 것을 쓰고 `think: false`는 지원하지 않는다(F1-3 "Ollama 태그", 2026-12-12). 분할 GGUF 받기는 아직 실기 확인하지 않았다(합친 크기로 판정만 한다)
-- [ ] 기본 테스트(F1-6)가 `/api/generate` 단일 요청 시간 제한을 써서, 생각을 길게 하는 작은 모델(예: Qwen3 0.6B)은 문항이 `OLLAMA_TIMEOUT`이 될 수 있다(2026-12-12 실측 3문항 중 1). HF 후보만의 문제는 아니다. 스트리밍으로 바꿀지 시간 제한을 늘릴지
+- [x] 기본 테스트(F1-6)가 `/api/generate` 단일 요청 시간 제한을 써서, 생각을 길게 하는 작은 모델(예: Qwen3 0.6B)은 문항이 `OLLAMA_TIMEOUT`이 될 수 있다(2026-12-12 실측 3문항 중 1). HF 후보만의 문제는 아니다. 스트리밍으로 바꿀지 시간 제한을 늘릴지 → 스트리밍으로 받고 토큰 사이 무응답 30초만 본다(2026-12-13)
 - [x] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)에서 어떻게 다룰지 → 후보 넓히기 캐시·저장소 하나 조회로 찾고, 카드는 원본 모델 README(F1-2·F1-11, 2026-12-12)
 - [ ] (미래 확장) 설치 목록(F4-1) 매칭·호환 판정(F3-4)·설치 디스크 확인(F4-4)에서 `hf:` 후보 처리 → 규칙은 F1-3 "다른 기능에서"에 적음. 준비되면 챗봇 후보 넓히기를 켠다(`CHAT_EXPAND_CANDIDATES`)
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지

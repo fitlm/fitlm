@@ -141,6 +141,7 @@ describe('createOllamaClient.generate', () => {
       response: 'B',
       evalCount: 3,
       evalDurationNs: 150_000_000,
+      doneReason: null,
     });
     expect(requests[0]?.url).toBe('http://ollama.test/api/generate');
     expect(requests[0]?.init?.method).toBe('POST');
@@ -158,7 +159,12 @@ describe('createOllamaClient.generate', () => {
     });
 
     await expect(client.generate({ model: 'm', prompt: 'Q' })).resolves.toEqual(
-      { response: 'B', evalCount: null, evalDurationNs: null },
+      {
+        response: 'B',
+        evalCount: null,
+        evalDurationNs: null,
+        doneReason: null,
+      },
     );
   });
 
@@ -564,6 +570,7 @@ describe('createOllamaClient.generateStream', () => {
       response: '안녕하세요',
       evalCount: 2,
       evalDurationNs: 1e8,
+      doneReason: null,
     });
     expect(JSON.parse(String(requests[0]?.body))).toEqual({
       model: 'm',

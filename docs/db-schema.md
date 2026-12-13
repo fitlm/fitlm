@@ -538,6 +538,7 @@ ALTER TABLE test_results ADD COLUMN finish_reason TEXT
 - `criteria_json`은 맞춤 테스트에서 채점을 받은 행만 채운다. 기본 테스트이거나 채점을 받지 못하면 NULL이다(F1-7). 항목 키와 0~10 범위는 조회 조건에 쓰지 않으므로 JSON으로 두고(4장) `db/` 계층에서 zod로 검증한다. `score`는 네 항목 평균(소수 첫째 자리)이다.
 - `rubric`은 맞춤 테스트 행만 채운다. 모델이 2개면 같은 문항의 rubric이 행마다 들어가지만 문항이 10개 안팎이라 따로 테이블을 두지 않는다(`question`과 같은 방식).
 - `finish_reason`은 Ollama `done_reason`이다. 타임아웃 문항은 `error`. 테스트 결과 화면의 "잘린 응답 n개"(F5-6)와 F6-3의 잘린 응답 수(`truncated`)를 셀 때 `'length'`를 센다. 채팅은 0003의 `chat_messages.finish_reason`을 쓴다.
+- 구현: `0006-test-finish-reason`(2026-12-13). 0006 이전 행은 끝난 이유를 몰라 NULL이고(잘림으로 세지 않는다), `error`가 남은 타임아웃 행만 `'error'`로 채운다.
 
 **`test_sets`, `test_set_items`** (F1-12)
 
@@ -603,19 +604,20 @@ CREATE TABLE model_settings (
 - 이미 배포한 마이그레이션 파일은 고치지 않는다(코딩 규칙 7장). 바꿀 것이 생기면 새 마이그레이션을 더한다.
 - 앱이 아는 버전보다 `user_version`이 크면(구버전 앱으로 되돌린 경우) 열지 않고 오류로 안내한다.
 
-| 버전 | 파일                      | 내용                                                                                                   | 문서    |
-| ---: | ------------------------- | ------------------------------------------------------------------------------------------------------ | ------- |
-|    1 | `0001-init.ts`            | 6.1~6.6 테이블 9개                                                                                     | 6.1~6.6 |
-|    2 | `0002-gemini.ts`          | `recommendations`·`recommendation_candidates` 컬럼 추가, `recommendation_decisions`                    | 6.7     |
-|    3 | `0003-chat.ts`            | `chat_sessions`, `chat_messages`, `test_runs`·`installed_models` 컬럼 추가, `test_results` 다시 만들기 | 6.8     |
-|    4 | `0004-hf-active-file.ts`  | 같은 `file_path`의 활성 hf 행 정리, `installed_models_active_file`                                     | 6.6     |
-|    5 | `0005-hf-update-check.ts` | `installed_models`에 `hf_repo_id`와 파일 sha256 캐시 컬럼 추가                                         | 6.6     |
+| 버전 | 파일                         | 내용                                                                                                   | 문서    |
+| ---: | ---------------------------- | ------------------------------------------------------------------------------------------------------ | ------- |
+|    1 | `0001-init.ts`               | 6.1~6.6 테이블 9개                                                                                     | 6.1~6.6 |
+|    2 | `0002-gemini.ts`             | `recommendations`·`recommendation_candidates` 컬럼 추가, `recommendation_decisions`                    | 6.7     |
+|    3 | `0003-chat.ts`               | `chat_sessions`, `chat_messages`, `test_runs`·`installed_models` 컬럼 추가, `test_results` 다시 만들기 | 6.8     |
+|    4 | `0004-hf-active-file.ts`     | 같은 `file_path`의 활성 hf 행 정리, `installed_models_active_file`                                     | 6.6     |
+|    5 | `0005-hf-update-check.ts`    | `installed_models`에 `hf_repo_id`와 파일 sha256 캐시 컬럼 추가                                         | 6.6     |
+|    6 | `0006-test-finish-reason.ts` | `test_results.finish_reason` 추가, 타임아웃이 남은 예전 행은 `error`로 채움                            | 6.9     |
 
 - `0003-chat`은 `test_results`를 다시 만드므로 `migrate.test.ts`에서 0002까지 적용한 DB에 기존 행(정답·오답·타임아웃)을 넣고 0003 뒤 `score`·`is_correct`·`id`가 맞게 옮겨졌는지, `PRAGMA foreign_key_check`가 비어 있는지 확인한다.
 - 5번부터는 6.9의 묶음과 이후 기능이 병합 순서대로 쓴다. 같은 번호를 쓴 두 PR은 `index.ts` 충돌로 드러나므로 둘째로 병합하는 PR이 번호를 바꾼다.
 - 실행기는 번호만 기록한다. 다른 브랜치에서 같은 번호의 다른 마이그레이션을 이미 적용한 개발 DB는 그 번호를 건너뛰므로 지운다.
 - `0004-hf-active-file`은 기존 행을 바꾸므로 0003까지 적용한 DB에 같은 경로의 활성 hf 행 여럿을 넣고, 가장 큰 id만 남는지와 이미 뺀 행·다른 경로·ollama 행이 그대로인지 확인한다.
-- 6.9의 마이그레이션은 `ALTER TABLE ADD COLUMN`과 새 테이블만 있어 기존 행을 바꾸지 않는다. 테스트에서는 기존 행의 새 컬럼이 NULL인지, 세트를 지우면 `test_set_items`는 지워지고 `test_runs.test_set_id`는 NULL이 되는지, `model_settings`의 CHECK가 범위 밖 값을 막는지 확인한다.
+- 6.9의 마이그레이션은 `ALTER TABLE ADD COLUMN`과 새 테이블만 있어 기존 행을 바꾸지 않는다. 예외로 `0006-test-finish-reason`은 타임아웃 행의 `finish_reason`을 `'error'`로 채우므로, 0005까지 적용한 DB에 정상·타임아웃 행을 넣고 0006 뒤 NULL·`error`인지 확인한다. 테스트에서는 기존 행의 새 컬럼이 NULL인지, 세트를 지우면 `test_set_items`는 지워지고 `test_runs.test_set_id`는 NULL이 되는지, `model_settings`의 CHECK가 범위 밖 값을 막는지 확인한다.
 
 ## 8. 코드 구조
 

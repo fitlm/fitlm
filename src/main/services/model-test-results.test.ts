@@ -44,6 +44,7 @@ function item(
     tokensPerSec: latencyMs === null ? null : 10,
     responseText: null,
     error: latencyMs === null ? 'OLLAMA_TIMEOUT' : null,
+    finishReason: latencyMs === null ? 'error' : 'stop',
   };
 }
 
@@ -80,6 +81,7 @@ describe('buildTestRunResult', () => {
       avgScore: null,
       avgLatencyMs: null,
       avgTokensPerSec: null,
+      truncated: 0,
     });
   });
 });

@@ -91,6 +91,7 @@ function result(
     tokensPerSec,
     responseText: '모델 응답 원문(보내면 안 됨)',
     error: latencyMs === null ? 'OLLAMA_TIMEOUT' : null,
+    finishReason: latencyMs === null ? 'error' : 'stop',
   };
 }
 
@@ -119,6 +120,7 @@ function summary(
     avgScore: total === 0 ? null : accuracyPct / 10,
     avgLatencyMs,
     avgTokensPerSec,
+    truncated: 0,
     ...overrides,
   };
 }

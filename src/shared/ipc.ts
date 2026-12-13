@@ -86,6 +86,12 @@ export const IPC = {
     unregister: 'installed:unregister',
     checkUpdate: 'installed:checkUpdate',
   },
+  // F1-10 비교 플레이그라운드
+  compare: {
+    send: 'compare:send',
+    sendChunk: 'compare:send:chunk',
+    sendCancel: 'compare:send:cancel',
+  },
 } as const;
 
 // F1-4. 추천 id는 user.db 자동 증가 정수다(docs/db-schema.md 3장).
@@ -123,7 +129,7 @@ export type UsageStats = {
   completionTokens: number;
   avgTokensPerSec: number | null;
   avgTtftMs: number | null;
-  // finishReason이 length인 응답 수(F5-6). 테스트 결과는 아직 잘림을 저장하지 않아 채팅만 센다
+  // finishReason이 length인 응답 수(F5-6). 채팅과 테스트 문항을 함께 센다
   truncated: number;
 };
 
@@ -372,7 +378,12 @@ export type TestItemResult = {
   tokensPerSec: number | null;
   responseText: string | null;
   error: 'OLLAMA_TIMEOUT' | null;
+  // 응답이 끝난 이유. length는 길이 제한으로 잘린 답(F5-6 "잘림"), error는 타임아웃.
+  // 끝난 이유를 저장하기 전(0006 이전)에 돌린 문항이면 null
+  finishReason: TestFinishReason | null;
 };
+
+export type TestFinishReason = 'stop' | 'length' | 'error';
 
 export type TestModelSummary = {
   ollamaTag: string;
@@ -385,6 +396,8 @@ export type TestModelSummary = {
   // 응답을 하나도 받지 못하면 null
   avgLatencyMs: number | null;
   avgTokensPerSec: number | null;
+  // 길이 제한으로 잘린 응답 수(F5-6, 결과 화면의 "잘린 응답 n개")
+  truncated: number;
 };
 
 export type TestRunResult = {
@@ -782,6 +795,44 @@ export type ChatSendChunk = {
   message?: ChatMessage;
 };
 
+// F1-10. 설치된 두 모델에 같은 질문을 순서대로 보낸다. 결과는 저장하지 않는다.
+export type CompareSendInput = {
+  // 설치된 Ollama 태그 정확히 2개(서로 달라야 한다). 이 순서대로 생성한다
+  modelTags: [string, string];
+  // 1~8,000자
+  prompt: string;
+  // 시스템 지시문(선택, 최대 8,000자)
+  system?: string;
+};
+
+// 모델 하나의 결과. 취소·실패해도 받은 데까지 content에 담는다.
+export type CompareModelResult = {
+  content: string;
+  // length는 길이 제한으로 잘린 답(F5-6 "잘림" 표시)
+  finishReason: 'stop' | 'length' | 'cancelled' | 'error';
+  // finishReason이 error일 때 OLLAMA_TIMEOUT·OLLAMA_UNAVAILABLE·INTERNAL_ERROR, 아니면 null
+  error: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  // 모델을 메모리에 올린 시간(Ollama load_duration)
+  loadMs: number | null;
+  // 요청부터 첫 토큰까지. 토큰을 받지 못했으면 null
+  ttftMs: number | null;
+  latencyMs: number | null;
+  tokensPerSec: number | null;
+};
+
+// 모델별 토큰 조각. 모델마다 마지막에 done: true 조각(text는 빈 문자열)이 한 번 오고 result가 있다.
+// 첫 모델의 done 조각이 오기 전까지 두 번째 모델은 "앞 모델 생성이 끝나면 시작" 상태다.
+// 취소하면 아직 시작하지 않은 모델도 finishReason: cancelled로 done 조각을 보낸다.
+export type CompareSendChunk = {
+  compareId: string;
+  ollamaTag: string;
+  text: string;
+  done: boolean;
+  result?: CompareModelResult;
+};
+
 export type FitlmApi = {
   settings: {
     get: <K extends AppSettingKey>(input: {
@@ -1002,5 +1053,15 @@ export type FitlmApi = {
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,
     ) => () => void;
+  };
+  compare: {
+    // 생성은 뒤에서 하고 compareId를 바로 돌려준다
+    send: (
+      input: CompareSendInput,
+    ) => Promise<IpcResult<{ compareId: string }>>;
+    // 끝났거나 없는 compareId여도 ok
+    cancel: (input: { compareId: string }) => Promise<IpcResult<null>>;
+    // 구독 해제 함수를 돌려준다.
+    onSendChunk: (callback: (chunk: CompareSendChunk) => void) => () => void;
   };
 };
