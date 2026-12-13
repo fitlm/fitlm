@@ -151,3 +151,35 @@ describe('createHfSearchClient', () => {
     await expect(pending).rejects.toBeInstanceOf(HfSearchError);
   });
 });
+
+describe('createHfSearchClient.getModelInfo (F1-3 후속)', () => {
+  it('저장소 하나를 검색과 같은 필드로 읽는다', async () => {
+    const seen: string[] = [];
+    const c = client(() => Response.json({ id: 'a/b-GGUF' }), seen);
+
+    await expect(c.getModelInfo('a/b-GGUF')).resolves.toEqual({
+      id: 'a/b-GGUF',
+    });
+    const url = new URL(seen[0]!);
+    expect(url.pathname).toBe('/api/models/a/b-GGUF');
+    expect(url.searchParams.getAll('expand[]')).toContain('gguf');
+  });
+
+  it.each([401, 403, 404])('%i이면 null', async (status) => {
+    const c = client(() => new Response('', { status }));
+    await expect(c.getModelInfo('a/b')).resolves.toBeNull();
+  });
+
+  it('실패하면 상태 코드를 함께 던진다(연결 실패는 null)', async () => {
+    await expect(
+      client(() => new Response('', { status: 429 })).getModelInfo('a/b'),
+    ).rejects.toMatchObject({ status: 429 });
+    await expect(
+      createHfSearchClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }).getModelInfo('a/b'),
+    ).rejects.toMatchObject({ status: null });
+  });
+});

@@ -1,5 +1,6 @@
 // 모델 카드(F1-11) 파일 캐시. userData/cache/model-cards/{modelId}.json 에 둔다.
 // 지워져도 다시 받으면 되는 캐시라 user.db에 넣지 않는다(docs/db-schema.md).
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -21,15 +22,19 @@ export type ModelCardCache = {
   write: (modelId: string, entry: ModelCardCacheEntry) => Promise<void>;
 };
 
-// modelId는 기준 데이터 slug라 파일 이름으로 써도 경로를 벗어나지 않는다.
-// 그래도 다른 값이 들어오면 막는다.
+// 기준 데이터 slug는 파일 이름으로 써도 경로를 벗어나지 않는다.
+// 후보 넓히기 id(hf:{저장소})는 슬래시가 있어 해시로 파일 이름을 만든다(F1-3). 그 밖의 값은 막는다.
 const SAFE_FILE_STEM = /^[a-z0-9]+(?:[-.][a-z0-9]+)*$/;
 
 function filePathOf(dir: string, modelId: string): string {
-  if (!SAFE_FILE_STEM.test(modelId)) {
-    throw new Error('모델 카드 캐시에 쓸 수 없는 modelId');
+  if (SAFE_FILE_STEM.test(modelId)) {
+    return path.join(dir, `${modelId}.json`);
   }
-  return path.join(dir, `${modelId}.json`);
+  if (modelId.startsWith('hf:') && modelId.length > 3) {
+    const hash = createHash('sha256').update(modelId).digest('hex');
+    return path.join(dir, `hf-${hash.slice(0, 32)}.json`);
+  }
+  throw new Error('모델 카드 캐시에 쓸 수 없는 modelId');
 }
 
 export function createModelCardCache(dir: string): ModelCardCache {

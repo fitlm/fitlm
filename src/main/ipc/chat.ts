@@ -18,6 +18,7 @@ import { loadModels } from '../seed/models';
 import { collectChoices } from '../services/chat-consult';
 import { ChatService } from '../services/chat-service';
 import type { GeminiKeyService } from '../services/gemini-key';
+import { lookupHfFileSize } from '../services/hf-candidates';
 import { createStoredHardwareReader } from '../services/hardware-resolve';
 import type { LocalModelLock } from '../services/local-model-lock';
 import {
@@ -27,6 +28,7 @@ import {
   type InstalledPullProgress,
 } from '../../shared/ipc';
 import { createChatHandlers } from './chat-handlers';
+import { createHfLookupDeps } from './hf-lookup';
 
 // 상담(F5-2)은 대화 기록을 함께 보내 응답이 길 수 있어 다른 Gemini 호출(30초)보다 길게 기다린다.
 const CONSULT_TIMEOUT_MS = 60_000;
@@ -82,6 +84,7 @@ export function registerChatIpc(
     );
     const listInstalledModels = async () =>
       (await ollama.listModels()).map((m) => m.name);
+    const hfLookup = createHfLookupDeps();
     const repo = createChatSessionRepository(db);
     service = new ChatService({
       repo,
@@ -107,8 +110,10 @@ export function registerChatIpc(
         }),
         getRecommendation,
         listInstalledModels,
-        getFileSizeBytes: (tag) =>
-          fileSizeByTag.get(normalizeOllamaTag(tag)) ?? null,
+        // models.json에 없으면 후보 넓히기(F1-3)의 hf.co 태그인지 본다
+        getFileSizeBytes: async (tag) =>
+          fileSizeByTag.get(normalizeOllamaTag(tag)) ??
+          (await lookupHfFileSize(hfLookup, tag)),
         checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
         // installed:pull(F4-4)과 같은 PullManager라서 받기가 앱 전체에서 순서대로 돈다
         pull: pullManager,

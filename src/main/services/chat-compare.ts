@@ -23,6 +23,11 @@ import { normalizeOllamaTag } from './model-test-runner';
 import type { PullManager } from './pull-manager';
 import { DEFAULT_LIMIT, type RecommendRequest } from './recommend-create';
 
+// 챗봇 추천에서 Hugging Face 후보 넓히기(F1-3)를 쓸지. 2026-12-12 결정으로 미래 확장으로 두고 끈다.
+// 호환 판정(F3-4)·설치 목록 매칭(F4-1)·설치 디스크 확인(F4-4)이 hf: 후보를 다루게 되면 true로 켠다
+// (docs/feature-spec.md F1-3 "후보 넓히기").
+export const CHAT_EXPAND_CANDIDATES = false;
+
 export class ChatCompareInputError extends Error {
   readonly code = 'VALIDATION_ERROR';
   constructor(message: string) {
@@ -89,8 +94,9 @@ export type ChatCompareDeps = {
   getStoredHardware: () => HardwareInput | null;
   getRecommendation: (id: number) => RecommendationResponse | null;
   listInstalledModels: () => Promise<string[]>;
-  // models.json 기준 파일 크기. 모르는 태그면 null(디스크 확인에서 뺀다)
-  getFileSizeBytes: (ollamaTag: string) => number | null;
+  // 받을 파일 크기. models.json 태그와 후보 넓히기(F1-3)의 hf.co 태그를 안다.
+  // 모르는 태그면 null(디스크 확인에서 뺀다). 던지지 않는다
+  getFileSizeBytes: (ollamaTag: string) => Promise<number | null>;
   checkDiskSpace: (
     requiredBytes: number,
   ) => Promise<{ sufficient: boolean; availableBytes: number }>;
@@ -170,8 +176,7 @@ export class ChatCompareService {
       limit: input.limit ?? DEFAULT_LIMIT,
       hardware,
       problemSummary: session.problemSummary ?? intake.problemSummary,
-      // 상담이 이미 Gemini(온라인)를 쓰므로 Hugging Face에서 후보를 넓힌다(F1-3)
-      expandCandidates: true,
+      expandCandidates: CHAT_EXPAND_CANDIDATES,
     });
 
     // 추천을 받는 사이에 세션이 지워졌으면 남길 곳이 없다
@@ -235,8 +240,11 @@ export class ChatCompareService {
     const missing = tags.filter(
       (tag) => !installed.has(normalizeOllamaTag(tag)),
     );
-    const requiredBytes = missing.reduce(
-      (sum, tag) => sum + (this.deps.getFileSizeBytes(tag) ?? 0),
+    const sizes = await Promise.all(
+      missing.map((tag) => this.deps.getFileSizeBytes(tag)),
+    );
+    const requiredBytes = sizes.reduce<number>(
+      (sum, size) => sum + (size ?? 0),
       0,
     );
     if (requiredBytes > 0) {
