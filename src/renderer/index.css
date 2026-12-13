@@ -851,6 +851,29 @@ button {
   gap: var(--space-sm);
 }
 
+/* 모델 카드 (F1-11): 외부 README가 카드 폭을 넘지 않게 */
+.model-card-readme {
+  max-height: 70vh;
+  overflow: auto;
+}
+
+.model-card-readme img {
+  max-width: 100%;
+  height: auto;
+}
+
+.model-card-readme a,
+.model-detail a {
+  color: var(--color-primary-text);
+}
+
+.model-card-pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 11px;
+}
+
 .data-table {
   width: 100%;
   border-collapse: collapse;
@@ -1024,27 +1047,4 @@ select,
 textarea {
   border-color: rgb(255 255 255 / 14%);
   background: rgb(255 255 255 / 7%);
-}
-
-/* 모델 카드 (F1-11): 외부 README가 카드 폭을 넘지 않게 */
-.model-card-readme {
-  max-height: 70vh;
-  overflow: auto;
-}
-
-.model-card-readme img {
-  max-width: 100%;
-  height: auto;
-}
-
-.model-card-readme a,
-.model-detail a {
-  color: var(--color-primary-text);
-}
-
-.model-card-pre {
-  max-height: 240px;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-size: 11px;
 }
