@@ -108,6 +108,11 @@ function OllamaInfo({ ollama }: { ollama: ModelCard['ollama'] }) {
   );
 }
 
+// Hugging Face README 맨 앞의 메타데이터(--- 로 감싼 YAML)는 본문이 아니라서 뺀다
+export function stripFrontMatter(text: string): string {
+  return text.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '');
+}
+
 // README는 신뢰할 수 없는 외부 글이다. 원본 HTML은 그리지 않고(skipHtml), 이미지는 Hugging Face 도메인만,
 // 링크는 새 창 요청으로 보내 Main이 기본 브라우저(shell.openExternal)로 연다(12장 보안)
 export function Readme({
@@ -146,7 +151,7 @@ export function Readme({
           },
         }}
       >
-        {text}
+        {stripFrontMatter(text)}
       </Markdown>
     </div>
   );

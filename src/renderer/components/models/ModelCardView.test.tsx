@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Readme } from './ModelCardView';
+import { Readme, stripFrontMatter } from './ModelCardView';
 
 const HF = 'https://huggingface.co/Qwen/Qwen3-8B';
 const html = (text: string) =>
@@ -36,5 +36,24 @@ describe('Readme', () => {
       'href="https://arxiv.org/abs/1" target="_blank" rel="noreferrer"',
     );
     expect(out).not.toContain('javascript:');
+  });
+});
+
+describe('stripFrontMatter', () => {
+  it('맨 앞의 YAML 메타데이터만 뺀다', () => {
+    expect(
+      stripFrontMatter('---\nlicense: apache-2.0\ntags:\n- a\n---\n\n# 제목'),
+    ).toBe('\n# 제목');
+    expect(stripFrontMatter('---\r\nlicense: x\r\n---\r\n본문')).toBe('본문');
+  });
+
+  it('메타데이터가 없거나 본문 중간의 구분선이면 그대로 둔다', () => {
+    expect(stripFrontMatter('# 제목\n\n---\n\n끝')).toBe('# 제목\n\n---\n\n끝');
+  });
+
+  it('README로 그리면 메타데이터가 보이지 않는다', () => {
+    expect(html('---\nlibrary_name: transformers\n---\n본문')).not.toContain(
+      'library_name',
+    );
   });
 });
