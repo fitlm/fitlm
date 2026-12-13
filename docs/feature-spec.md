@@ -920,7 +920,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] availableBytes 계산 기준 → 판정·추천·저장은 정적인 "쓸 수 있는 총량"으로 두고 지금 여유 메모리는 판정에 넣지 않는다. Apple Silicon은 Metal 권장 상한을 읽어 쓰고(못 읽으면 `iogpu.wired_limit_mb`, 그다음 RAM × 0.75), `cpu_only`는 RAM × 0.7, `dedicated`는 가장 큰 GPU의 VRAM이다(F3-1)
 - [x] 추천 점수(`score`) 규칙 확정 → 추천 순위는 Gemini가 정한다(F1-3). 대체 규칙은 판정 → LMArena 점수 → `paramsB` 순
 - [x] Gemini 기본 모델 → `gemini-3.5-flash-lite`(5장, 2026-12-06 `gemini-3.8-flash`에서 바꿈: 응답 지연). 요금·요청 한도는 사용자 키 기준이라 앱에서 관리하지 않고, 한도 초과는 `RATE_LIMITED`로 규칙 대체
-- [ ] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드)
+- [x] 설정 화면의 "보내는 정보" 안내 문구 (프론트엔드) → 5장 "보내는 정보"를 쉬운 말로 풀어 보내는 정보·보내지 않는 정보로 나눠 키 입력란 옆에 표시(F1-9, 2026-12-13)
 - [x] Ollama 설치 모델의 업데이트 확인 방식 검증 → 레지스트리 HEAD의 digest와 비교하고, 다르면 manifest list의 자식 digest와도 비교한다. 받을 크기는 로컬 Ollama에 없는 레이어의 합이다(F4-3)
 - [x] 작업 유형별 모델 자동 전환 → 1차 범위에서 제외. 1차는 "2개 비교 후 하나 선택, 나머지 삭제"(F5-3, F4-5)
 - [x] 챗봇 세션 구조 → 한 문제 = 한 세션, 상담·비교·해결을 한 대화로 이어가고 로컬 모델에는 문제 요약만 넘김(8장)
