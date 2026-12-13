@@ -1025,3 +1025,36 @@ textarea {
   border-color: rgb(255 255 255 / 14%);
   background: rgb(255 255 255 / 7%);
 }
+
+/* 대시보드 Ollama 로그 (F6-4): 색과 함께 ERROR·WARN 글자 배지로 레벨을 알린다 */
+.log-view {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 60vh;
+  margin-top: var(--space-sm);
+  padding: var(--space-sm);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: rgb(0 0 0 / 35%);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+}
+
+.log-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-error {
+  color: #fca5a5;
+}
+
+.log-warn {
+  color: #fcd34d;
+}
+
+.log-badge {
+  margin-right: var(--space-xs);
+  font-weight: 700;
+}
