@@ -943,6 +943,45 @@ button {
   justify-content: space-between;
 }
 
+/* 대시보드 추론 사용량 (F6-3): 구간별 요청 수 막대. 막대 사이 2px 틈, 윗모서리만 둥글게 */
+.usage-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  margin: var(--space-sm) 0;
+}
+
+.usage-chart-tip {
+  min-height: 1.5em;
+}
+
+.usage-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 120px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+
+/* 막대보다 넓은 칸 전체가 마우스 대상이다 */
+.usage-bar-slot {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  height: 100%;
+}
+
+.usage-bar-fill {
+  width: 100%;
+  min-height: 1px;
+  border-radius: 4px 4px 0 0;
+  background: var(--color-primary);
+}
+
+.usage-bar-fill.is-hover {
+  background: var(--color-primary-strong);
+}
+
 /* ── iOS 풍 반투명 유리(글래스) 테마 ─────────────────────────────────────
    배경에 색 번짐 그라데이션을 깔고, 면(헤더·사이드바·카드·말풍선)은 반투명 + 배경 흐림으로 겹쳐 보이게 한다 */
 :root {
