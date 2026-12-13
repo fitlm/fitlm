@@ -5,13 +5,22 @@ import type {
   HfRepoSummary,
   HfSearchCacheEntry,
 } from '../adapters/hf-candidate-cache';
-import type { HfModelSearch, HfTreeEntry } from '../adapters/hf-search';
+import {
+  HfSearchError,
+  type HfModelSearch,
+  type HfTreeEntry,
+} from '../adapters/hf-search';
 import type { SeedModel } from '../seed/models';
 import {
   buildRepoSpec,
   buildSearches,
   expandWithHf,
+  hfRepoIdOf,
   isPlausibleSize,
+  lookupHfFileSize,
+  lookupHfModel,
+  parseHfTag,
+  type HfLookupDeps,
   HF_MAX_CANDIDATES,
   readArchitecture,
   readQuantizationSizes,
@@ -495,7 +504,7 @@ describe('expandWithHf', () => {
   it('시간 제한을 넘으면 그때까지 받은 후보만 돌려준다', async () => {
     const { deps } = setup({
       timeoutMs: 50,
-      search: async (q, signal) => {
+      search: async (q) => {
         if (q.author === 'bartowski') {
           return [
             rawRepo('bartowski/Fast-GGUF', {
@@ -604,5 +613,156 @@ describe('본체가 아닌 GGUF와 크기 확인 (2026-12-12 실측 회귀)', ()
       CONFIG,
     );
     expect(spec?.variants.map((v) => v.quantization)).toEqual(['Q4_K_M']);
+  });
+});
+
+describe('hfRepoIdOf·parseHfTag', () => {
+  it.each([
+    ['hf:bartowski/M-GGUF', 'bartowski/M-GGUF'],
+    ['qwen3-8b', null],
+    ['hf:', null],
+    ['hf:a/b/c', null],
+    ['hf:../x', null],
+    ['hf:a/..', null],
+  ])('%s → %s', (id, repo) => {
+    expect(hfRepoIdOf(id)).toBe(repo);
+  });
+
+  it('hf.co 태그에서 저장소와 양자화를 꺼낸다', () => {
+    expect(parseHfTag(' hf.co/Qwen/Qwen3-0.6B-GGUF:Q8_0 ')).toEqual({
+      repoId: 'Qwen/Qwen3-0.6B-GGUF',
+      quantization: 'Q8_0',
+    });
+    expect(parseHfTag('qwen3:8b')).toBeNull();
+    expect(parseHfTag('hf.co/a/b')).toBeNull();
+    expect(parseHfTag('hf.co/a/b/c:Q8_0')).toBeNull();
+  });
+});
+
+describe('lookupHfModel', () => {
+  function lookupSetup(
+    overrides: {
+      info?: () => Promise<unknown>;
+      listFiles?: () => Promise<HfTreeEntry[]>;
+    } = {},
+  ) {
+    const calls = { info: 0, listFiles: 0, getConfig: 0 };
+    const store = memoryCache();
+    const deps: HfLookupDeps = {
+      client: {
+        getModelInfo: async () => {
+          calls.info += 1;
+          return overrides.info
+            ? overrides.info()
+            : rawRepo('bartowski/Model-7B-GGUF');
+        },
+        listFiles: async () => {
+          calls.listFiles += 1;
+          return overrides.listFiles ? overrides.listFiles() : TREE;
+        },
+        getConfig: async () => {
+          calls.getConfig += 1;
+          return CONFIG;
+        },
+      },
+      cache: store.cache,
+      now: () => NOW,
+    };
+    return { deps, calls, ...store };
+  }
+
+  const ID = 'hf:bartowski/Model-7B-GGUF';
+
+  it('캐시가 없으면 저장소 하나를 받아 기준 데이터 모양(용도 모름)으로 돌려주고 캐시한다', async () => {
+    const { deps, calls, repos } = lookupSetup();
+
+    const model = await lookupHfModel(deps, ID);
+
+    expect(model).toMatchObject({
+      id: ID,
+      hfRepoId: 'base/Model-7B',
+      purposes: [],
+      variants: [{ quantization: 'Q4_K_M' }, { quantization: 'Q8_0' }],
+    });
+    expect(calls).toEqual({ info: 1, listFiles: 1, getConfig: 1 });
+    expect(repos.get('bartowski/Model-7B-GGUF')).toMatchObject({ version: 2 });
+
+    await lookupHfModel(deps, ID);
+    expect(calls.info).toBe(1);
+  });
+
+  it('추천 때 남긴 캐시(7일 안)를 그대로 쓴다', async () => {
+    const { deps, calls } = setup();
+    await expandWithHf(deps, REQUEST);
+    const lookup: HfLookupDeps = {
+      client: {
+        getModelInfo: async () => {
+          throw new Error('부르지 않는다');
+        },
+        listFiles: deps.client.listFiles,
+        getConfig: deps.client.getConfig,
+      },
+      cache: deps.cache,
+      now: () => NOW,
+    };
+
+    await expect(lookupHfModel(lookup, ID)).resolves.toMatchObject({ id: ID });
+    expect(calls.listFiles).toBe(1);
+  });
+
+  it('지난 캐시는 다시 받고, 받지 못하면 지난 값을 쓴다', async () => {
+    const { deps, repos } = lookupSetup({
+      info: async () => {
+        throw new HfSearchError('끊김');
+      },
+    });
+    await expect(lookupHfModel(deps, ID)).rejects.toBeInstanceOf(HfSearchError);
+
+    const ok = lookupSetup();
+    await lookupHfModel(ok.deps, ID);
+    const stale = { ...ok.repos.get('bartowski/Model-7B-GGUF')! };
+    stale.fetchedAt = '2026-12-01T00:00:00.000Z';
+    repos.set('bartowski/Model-7B-GGUF', stale);
+
+    await expect(lookupHfModel(deps, ID)).resolves.toMatchObject({ id: ID });
+  });
+
+  it('없거나 걸러지는 저장소, hf: 형식이 아닌 id는 null', async () => {
+    expect(
+      await lookupHfModel(lookupSetup({ info: async () => null }).deps, ID),
+    ).toBeNull();
+    expect(
+      await lookupHfModel(
+        lookupSetup({
+          info: async () =>
+            rawRepo('bartowski/Model-7B-GGUF', { gated: 'auto' }),
+        }).deps,
+        ID,
+      ),
+    ).toBeNull();
+    const { deps, calls } = lookupSetup();
+    expect(await lookupHfModel(deps, 'qwen3-8b')).toBeNull();
+    expect(await lookupHfModel(deps, 'hf:../x')).toBeNull();
+    expect(calls.info).toBe(0);
+  });
+
+  it('hf.co 태그의 파일 크기를 양자화 대소문자 없이 찾고, 실패하면 null', async () => {
+    const { deps } = lookupSetup();
+    await expect(
+      lookupHfFileSize(deps, 'hf.co/bartowski/Model-7B-GGUF:q8_0'),
+    ).resolves.toBe(8_098_525_888);
+    await expect(
+      lookupHfFileSize(deps, 'hf.co/bartowski/Model-7B-GGUF:Q6_K'),
+    ).resolves.toBeNull();
+    await expect(lookupHfFileSize(deps, 'qwen3:8b')).resolves.toBeNull();
+
+    const failing = lookupSetup({
+      info: async () => {
+        throw new HfSearchError('끊김');
+      },
+    });
+    await expect(
+      lookupHfFileSize(failing.deps, 'hf.co/bartowski/Model-7B-GGUF:Q8_0'),
+    ).resolves.toBeNull();
   });
 });
