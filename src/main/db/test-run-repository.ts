@@ -12,6 +12,7 @@ import {
 import type {
   FallbackReason,
   TestItemId,
+  TestFinishReason,
   TestItemResult,
   TestRunId,
   TestRunMode,
@@ -100,6 +101,16 @@ function toRun(row: Row): TestRunRecord {
   };
 }
 
+function readFinishReason(row: Row): TestFinishReason | null {
+  const value = readNullableString(row, 'finish_reason');
+  if (value !== null && !FINISH_REASONS.includes(value as TestFinishReason)) {
+    throw new Error(`알 수 없는 test_results.finish_reason: ${value}`);
+  }
+  return value as TestFinishReason | null;
+}
+
+const FINISH_REASONS: readonly TestFinishReason[] = ['stop', 'length', 'error'];
+
 function toResult(
   row: Row,
   questionOf: (itemId: TestItemId) => string | null,
@@ -122,6 +133,7 @@ function toResult(
     tokensPerSec: readNullableNumber(row, 'tokens_per_sec'),
     responseText: readNullableString(row, 'response_text'),
     error,
+    finishReason: readFinishReason(row),
   };
 }
 
@@ -145,8 +157,9 @@ export function createTestRunRepository(
   const insertResult = db.prepare(
     `INSERT INTO test_results
        (run_id, item_id, ollama_tag, question, is_correct, answer, score,
-        judge_reason, latency_ms, tokens_per_sec, response_text, error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        judge_reason, latency_ms, tokens_per_sec, response_text, error,
+        finish_reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const updateItems = db.prepare(
     `UPDATE test_runs SET mode = ?, fallback_reason = ?, item_ids_json = ?
@@ -167,7 +180,8 @@ export function createTestRunRepository(
   );
   const selectResults = db.prepare(
     `SELECT item_id, question, ollama_tag, is_correct, answer, score,
-            judge_reason, latency_ms, tokens_per_sec, response_text, error
+            judge_reason, latency_ms, tokens_per_sec, response_text, error,
+            finish_reason
        FROM test_results WHERE run_id = ? ORDER BY id`,
   );
   const failRunning = db.prepare(
@@ -228,6 +242,7 @@ export function createTestRunRepository(
         result.tokensPerSec,
         result.responseText,
         result.error,
+        result.finishReason,
         now().toISOString(),
       );
     },

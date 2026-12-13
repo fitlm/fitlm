@@ -577,6 +577,8 @@ export class TestRunner {
         tokensPerSec: tokensPerSec(res.evalCount, res.evalDurationNs),
         responseText: res.response,
         error: null,
+        // 길이 제한으로 끊긴 답(F5-6 "잘림")
+        finishReason: res.doneReason === 'length' ? 'length' : 'stop',
       };
     } catch (e) {
       if (signal.aborted) return 'cancelled';
@@ -597,6 +599,7 @@ export class TestRunner {
           tokensPerSec: null,
           responseText: null,
           error: 'OLLAMA_TIMEOUT',
+          finishReason: 'error',
         };
       }
       throw e;

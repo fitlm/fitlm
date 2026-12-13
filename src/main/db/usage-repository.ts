@@ -32,7 +32,7 @@ export function createUsageRepository(db: DatabaseSync): UsageRepository {
   );
   // 테스트는 문항마다 Ollama에 한 번 묻는다. 토큰 수·첫 토큰 시간은 저장하지 않는다.
   const selectTest = db.prepare(
-    `SELECT created_at, ollama_tag, tokens_per_sec
+    `SELECT created_at, ollama_tag, tokens_per_sec, finish_reason
        FROM test_results
       WHERE created_at >= ?`,
   );
@@ -60,7 +60,7 @@ export function createUsageRepository(db: DatabaseSync): UsageRepository {
           completionTokens: null,
           tokensPerSec: readNullableNumber(row, 'tokens_per_sec'),
           ttftMs: null,
-          truncated: false,
+          truncated: readNullableString(row, 'finish_reason') === 'length',
         }),
       );
       return [...chat, ...tests];

@@ -46,6 +46,8 @@ export type OllamaGenerateResult = {
   // 생성 토큰 수와 생성 시간(나노초). 응답에 없으면 null.
   evalCount: number | null;
   evalDurationNs: number | null;
+  // 마지막 줄의 done_reason(stop, length 등). 없으면 null.
+  doneReason: string | null;
 };
 
 export type OllamaModelInfo = {
@@ -578,6 +580,7 @@ export function createOllamaClient(
         response: text,
         evalCount: numberOrNull(last.eval_count),
         evalDurationNs: numberOrNull(last.eval_duration),
+        doneReason: stringOrNull(last.done_reason),
       };
     },
 
@@ -643,6 +646,7 @@ export function createOllamaClient(
         response: body.response,
         evalCount: numberOrNull(body.eval_count),
         evalDurationNs: numberOrNull(body.eval_duration),
+        doneReason: stringOrNull(body.done_reason),
       };
     },
 

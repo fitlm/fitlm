@@ -38,7 +38,12 @@ const ITEMS = [item(1, 'B'), item(2, 'C'), item(3, 'A', 'coding')];
 type Generate = (req: OllamaGenerateRequest) => Promise<OllamaGenerateResult>;
 
 function answer(letter: string): OllamaGenerateResult {
-  return { response: letter, evalCount: 10, evalDurationNs: 500_000_000 };
+  return {
+    response: letter,
+    evalCount: 10,
+    evalDurationNs: 500_000_000,
+    doneReason: 'stop',
+  };
 }
 
 function setup(
@@ -177,6 +182,7 @@ describe('TestRunner.start', () => {
       tokensPerSec: 20,
       responseText: 'B',
       error: null,
+      finishReason: 'stop',
     });
     expect(saved.map((r) => r.isCorrect)).toEqual([true, false, true, false]);
     // 기본 테스트는 정답 10·오답 0
@@ -351,6 +357,20 @@ describe('TestRunner 로컬 모델 잠금', () => {
 });
 
 describe('TestRunner 실패·취소', () => {
+  it('길이 제한으로 끊긴 응답은 finishReason length로 저장한다', async () => {
+    const { runner, saved } = setup({
+      generate: async () => ({ ...answer('C'), doneReason: 'length' }),
+    });
+
+    const { finished } = await runner.start({
+      modelTags: ['qwen2.5:7b'],
+      purpose: 'general',
+    });
+    await finished;
+
+    expect(saved.map((r) => r.finishReason)).toEqual(['length', 'length']);
+  });
+
   it('타임아웃 문항은 실패로 저장하고 다음 문항을 계속한다', async () => {
     let call = 0;
     const { runner, saved, progress } = setup({
@@ -380,6 +400,7 @@ describe('TestRunner 실패·취소', () => {
         tokensPerSec: null,
         responseText: null,
         error: 'OLLAMA_TIMEOUT',
+        finishReason: 'error',
       },
       expect.objectContaining({ itemId: 'q2', isCorrect: true, error: null }),
     ]);
@@ -856,6 +877,7 @@ describe('TestRunner 맞춤 테스트', () => {
       isCorrect: null,
       score: null,
       error: 'OLLAMA_TIMEOUT',
+      finishReason: 'error',
     });
     const graded = requests.find((r) => r.kind === 'grade');
     expect(gradedItemIds(graded?.input)).toEqual(['custom-2']);

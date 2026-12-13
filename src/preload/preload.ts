@@ -3,6 +3,7 @@ import {
   IPC,
   type ChatCompareProgress,
   type ChatSendChunk,
+  type CompareSendChunk,
   type ExplanationChunk,
   type FitlmApi,
   type InstalledPullProgress,
@@ -142,6 +143,18 @@ const api: FitlmApi = {
       ipcRenderer.on(IPC.installed.pullProgress, listener);
       return () => {
         ipcRenderer.removeListener(IPC.installed.pullProgress, listener);
+      };
+    },
+  },
+  compare: {
+    send: (input) => ipcRenderer.invoke(IPC.compare.send, input),
+    cancel: (input) => ipcRenderer.invoke(IPC.compare.sendCancel, input),
+    onSendChunk: (callback) => {
+      const listener = (_event: IpcRendererEvent, chunk: CompareSendChunk) =>
+        callback(chunk);
+      ipcRenderer.on(IPC.compare.sendChunk, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.compare.sendChunk, listener);
       };
     },
   },

@@ -86,6 +86,18 @@ describe('createUsageRepository.listSince', () => {
     ]);
   });
 
+  it('테스트 문항도 길이 제한으로 잘렸으면(finish_reason length) 잘림으로 센다', () => {
+    testResult('a', NEW, 12);
+    db.prepare(
+      "UPDATE test_results SET finish_reason = 'length' WHERE item_id = 'a'",
+    ).run();
+    testResult('b', NEW, 12);
+
+    const records = createUsageRepository(db).listSince(OLD);
+
+    expect(records.map((r) => r.truncated)).toEqual([true, false]);
+  });
+
   it('사용자 메시지·카드(provider 없음)는 빼고, 모델 이름이 없으면 unknown', () => {
     chat({ provider: null, createdAt: NEW });
     chat({ provider: 'gemini', model: null, createdAt: NEW });
