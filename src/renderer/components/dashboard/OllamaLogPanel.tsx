@@ -43,12 +43,15 @@ export function OllamaLogPanel() {
         </label>
         <label>
           검색
-          <input
-            type="search"
-            value={query}
-            placeholder="예: cuda"
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          {/* 다른 입력란(테스트 카드 "목적" 등)과 같은 모양을 쓴다 */}
+          <span className="key-row">
+            <input
+              type="search"
+              value={query}
+              placeholder="예: cuda"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </span>
         </label>
         <span className="muted">
           {shown.length}줄 / 전체 {lines.length}줄 · 2초마다 새로 읽어요
