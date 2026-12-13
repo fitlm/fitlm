@@ -1,7 +1,9 @@
-import { useState } from 'react';
 import { Card, PageHeader, Placeholder } from '../components/Page';
 import { Gauge } from '../components/dashboard/Gauge';
-import { OllamaLogPanel } from '../components/dashboard/OllamaLogPanel';
+import {
+  OllamaLogPanel,
+  useDashboardTab,
+} from '../components/dashboard/OllamaLogPanel';
 import { percent } from '../components/dashboard/spark';
 import { useDashboard, useDashboardCounts } from '../hooks/use-dashboard';
 import { formatGiB } from '../format';
@@ -21,7 +23,7 @@ export function DashboardPage() {
     { label: '진행 중 세션', value: show(counts.sessions) },
     { label: '완료된 테스트', value: show(counts.doneTests) },
   ];
-  const [tab, setTab] = useState<'overview' | 'logs'>('overview');
+  const [tab, setTab] = useDashboardTab();
   const header = (
     <PageHeader
       title="대시보드"

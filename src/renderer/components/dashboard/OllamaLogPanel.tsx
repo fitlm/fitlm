@@ -10,6 +10,11 @@ import {
 
 const LEVEL_LABEL = { error: 'ERROR', warn: 'WARN', info: '' } as const;
 
+// 대시보드 탭(자원·사용량 / Ollama 로그) 상태. 로그 탭을 붙이는 코드는 이 파일에 모아 둔다
+export function useDashboardTab() {
+  return useState<'overview' | 'logs'>('overview');
+}
+
 // F6-4 Ollama 서버 로그. 모델이 메모리 부족 등으로 뜨지 않을 때 원인을 앱 안에서 본다
 export function OllamaLogPanel() {
   const { lines, where, error } = useOllamaLogs();
