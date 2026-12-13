@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Notification } from 'electron';
+import { app, BrowserWindow, Notification, shell } from 'electron';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
@@ -68,6 +68,19 @@ const createWindow = () => {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  // 앱 창에서는 외부 사이트를 열지 않는다. 새 창 링크(모델 카드 README 등, F1-11)는
+  // http(s)만 기본 브라우저로 넘기고, 창 자체가 다른 페이지로 넘어가는 것은 막는다(12장 보안)
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    // 개발 서버 새로고침 같은 같은 출처 이동은 그대로 둔다
+    const origin = (u: string) => URL.parse(u)?.origin;
+    if (origin(url) !== origin(mainWindow.webContents.getURL()))
+      event.preventDefault();
   });
 
   // 창을 최소화하거나 숨기면 대시보드 보내기를 멈추고 5초 수집으로 돌아간다(F6-1)
