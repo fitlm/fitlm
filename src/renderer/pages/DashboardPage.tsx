@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { Card, PageHeader } from '../components/Page';
 import { Gauge } from '../components/dashboard/Gauge';
+import {
+  OllamaLogPanel,
+  useDashboardTab,
+} from '../components/dashboard/OllamaLogPanel';
 import { percent } from '../components/dashboard/spark';
 import { UsageChart } from '../components/dashboard/UsageChart';
 import {
@@ -137,13 +141,47 @@ export function DashboardPage() {
     { label: '진행 중 세션', value: show(counts.sessions) },
     { label: '완료된 테스트', value: show(counts.doneTests) },
   ];
+  const [tab, setTab] = useDashboardTab();
+  const header = (
+    <PageHeader
+      title="대시보드"
+      description="로컬 모델이 내 PC 자원을 얼마나 쓰는지 한 화면에서 봅니다."
+      actions={
+        <div className="filter-row" role="tablist" aria-label="대시보드 보기">
+          {(
+            [
+              ['overview', '자원·사용량'],
+              ['logs', 'Ollama 로그'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              className={`btn ${tab === value ? 'btn-primary' : ''}`}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      }
+    />
+  );
+
+  // 로그 탭이 열려 있는 동안만 로그를 읽도록 패널을 이때만 그린다(F6-4)
+  if (tab === 'logs')
+    return (
+      <div className="page">
+        {header}
+        <OllamaLogPanel />
+      </div>
+    );
 
   return (
     <div className="page">
-      <PageHeader
-        title="대시보드"
-        description="로컬 모델이 내 PC 자원을 얼마나 쓰는지 한 화면에서 봅니다."
-      />
+      {header}
       <div className="grid-4">
         {summary.map(({ label, value }) => (
           <div key={label} className="card">
