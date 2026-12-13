@@ -44,6 +44,9 @@ export type InstalledPullDeps = {
   listInstalledTags: () => Promise<string[]>;
   // models.json 태그(정규화)별 파일 크기. 허용 태그 판정과 디스크 사전 점검에 쓴다.
   catalogFileSizes: ReadonlyMap<string, number>;
+  // hf.co 태그의 파일 크기(후보 넓히기 F1-3 캐시·저장소 조회). 모르면 null이고 던지지 않는다.
+  // 없으면 hf.co 태그는 디스크 사전 점검을 건너뛴다.
+  getHfFileSize?: (ollamaTag: string) => Promise<number | null>;
   checkDiskSpace: (
     requiredBytes: number,
   ) => Promise<{ sufficient: boolean; availableBytes: number }>;
@@ -93,13 +96,19 @@ export function createInstalledPull(deps: InstalledPullDeps) {
         return { jobId };
       }
 
-      // 크기를 모르는 hf.co 태그는 건너뛴다(카탈로그 밖 태그와 같다). 이미 있는 모델을 갱신할 때도
+      // hf.co 태그는 후보 넓히기 값으로 크기를 찾고, 모르면 건너뛴다. 이미 있는 모델을 갱신할 때도
       // 늘어나는 양을 모르므로 건너뛴다.
-      if (catalogSize !== undefined && catalogSize > 0 && !wasInstalled) {
-        const disk = await deps.checkDiskSpace(catalogSize);
+      const requiredBytes = wasInstalled
+        ? undefined
+        : (catalogSize ??
+          (isHfTag(ollamaTag)
+            ? ((await deps.getHfFileSize?.(ollamaTag)) ?? undefined)
+            : undefined));
+      if (requiredBytes !== undefined && requiredBytes > 0) {
+        const disk = await deps.checkDiskSpace(requiredBytes);
         if (!disk.sufficient) {
           throw new DiskSpaceInsufficientError(
-            catalogSize,
+            requiredBytes,
             disk.availableBytes,
           );
         }

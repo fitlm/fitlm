@@ -1,7 +1,6 @@
 // models:* 핸들러 본문. electron을 import하지 않아 IPC 없이 테스트한다.
 // 기준 데이터만 읽으므로 user.db를 열지 못해도 동작한다.
 import { z } from 'zod';
-import { HfSearchError } from '../adapters/hf-search';
 import { UpstreamError } from '../adapters/upstream-error';
 import { log } from '../logger';
 import type { SeedModel } from '../seed/models';
@@ -15,6 +14,7 @@ import type {
   ModelDetail,
   ModelSummary,
 } from '../../shared/ipc';
+import { hfFailure } from './hf-failure';
 import { fail, ok } from './result';
 
 // 허용 값 목록이 아직 정해지지 않아(docs/db-schema.md 11장) 빈 문자열만 막는다.
@@ -47,16 +47,6 @@ async function resolveModels(
   if (!lookupHf || !isHfModelId(modelId)) return models;
   const hf = await lookupHf(modelId);
   return hf ? [...models, hf] : models;
-}
-
-function hfFailure(e: unknown): IpcResult<never> | null {
-  if (!(e instanceof HfSearchError)) return null;
-  return e.status === 429
-    ? fail(
-        'UPSTREAM_RATE_LIMITED',
-        'Hugging Face 요청이 많아 잠시 후 다시 시도해 주세요',
-      )
-    : fail('NETWORK_UNAVAILABLE', 'Hugging Face에 연결하지 못했습니다');
 }
 
 export function createModelsHandlers(

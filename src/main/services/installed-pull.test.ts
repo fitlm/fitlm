@@ -171,6 +171,37 @@ describe('createInstalledPull', () => {
       expect(starts).toHaveLength(1);
     });
 
+    it('hf.co 태그는 후보 넓히기 값으로 크기를 찾아 디스크를 미리 확인한다', async () => {
+      const seen: string[] = [];
+      const { service, diskChecks } = setup({
+        getHfFileSize: async (tag) => {
+          seen.push(tag);
+          return 4_900_000_000;
+        },
+        checkDiskSpace: async (bytes) => {
+          diskChecks.push(bytes);
+          return { sufficient: false, availableBytes: 1e9 };
+        },
+      });
+
+      await expect(service.start({ ollamaTag: HF_TAG })).rejects.toMatchObject({
+        code: 'DISK_SPACE_INSUFFICIENT',
+      });
+      expect(seen).toEqual([HF_TAG]);
+      expect(diskChecks).toEqual([4_900_000_000]);
+    });
+
+    it('hf.co 태그 크기를 모르면(null) 디스크 사전 점검을 건너뛴다', async () => {
+      const { service, starts, diskChecks } = setup({
+        getHfFileSize: async () => null,
+      });
+
+      await service.start({ ollamaTag: HF_TAG });
+
+      expect(diskChecks).toEqual([]);
+      expect(starts).toHaveLength(1);
+    });
+
     it('hf.co 태그는 크기를 몰라 디스크 사전 점검을 건너뛴다', async () => {
       const { service, starts, diskChecks } = setup();
 

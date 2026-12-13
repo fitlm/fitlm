@@ -10,6 +10,7 @@ import {
   type CatalogVariantRef,
   type OllamaTagsResponse,
 } from './installed-sync';
+import { HF_ID_PREFIX, parseHfTag } from './hf-candidates';
 
 export type InstalledScanDeps = {
   listModels: () => Promise<OllamaModelInfo[]>;
@@ -66,6 +67,12 @@ function toTagsResponse(
   };
 }
 
+// hf.co/{저장소}:{양자화} → hf:{저장소}. 저장소는 태그에 적힌 대소문자 그대로 쓴다.
+export function matchHfTag(rawTag: string): string | null {
+  const parsed = parseHfTag(rawTag);
+  return parsed ? `${HF_ID_PREFIX}${parsed.repoId}` : null;
+}
+
 export async function scanInstalledModels(
   deps: InstalledScanDeps,
 ): Promise<InstalledScanResult> {
@@ -78,6 +85,8 @@ export async function scanInstalledModels(
     catalogVariants: deps.loadCatalogVariants(),
     existingRecords: deps.repository.listActive(),
     nowIso: deps.now().toISOString(),
+    // 기준 데이터에 없는 hf.co/{저장소}:{양자화} 태그는 후보 넓히기(F1-3) id로 매칭한다
+    matchUnlisted: matchHfTag,
   });
   deps.repository.applyOllamaSyncDiff(diff);
 

@@ -103,6 +103,9 @@ export interface InstalledSyncInput<
   catalogVariants: readonly CatalogVariantRef<TModelId>[];
   existingRecords: readonly ExistingInstalledRecord<TId, TModelId>[];
   nowIso: string;
+  // 기준 데이터에 없는 태그의 modelId를 찾는다(선택). Ollama가 준 원문 태그(trim)를 받고,
+  // 모르면 null. 후보 넓히기(F1-3)의 hf.co/{저장소}:{양자화} → hf:{저장소} 매칭에 쓴다.
+  matchUnlisted?: (rawTag: string) => TModelId | null;
 }
 
 interface NormalizedOllamaCandidate<TModelId extends string | number> {
@@ -284,7 +287,9 @@ export function computeInstalledSyncDiff<
     }
 
     const matchedVariant = variantByTag.get(normalizedTag);
-    const modelId = matchedVariant ? matchedVariant.modelId : null;
+    const modelId = matchedVariant
+      ? matchedVariant.modelId
+      : (input.matchUnlisted?.(tagModel.name.trim()) ?? null);
     const model = matchedVariant
       ? matchedVariant.model
       : // 표시 이름은 사용자가 보는 값이라 소문자로 바꾸지 않은 원문 태그에서 뽑는다.
