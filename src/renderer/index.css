@@ -340,6 +340,29 @@ button {
   resize: vertical;
 }
 
+/* 비교 플레이그라운드 (F1-10): A/B 탭으로 돌아왔을 때 진행 구독이 끊기지 않게 대화는 숨기기만 한다 */
+.chat-messages[hidden] {
+  display: none;
+}
+
+.playground-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.playground-form textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
 /* 대시보드: 왼쪽 자원, 오른쪽 사용량 (기능명세서 9장) */
 .dashboard-body {
   display: grid;
