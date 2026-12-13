@@ -7,6 +7,7 @@ import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { SessionList } from '../components/chat/SessionList';
 import { ExplainPanel } from '../components/chat/ExplainPanel';
 import { MessageText } from '../components/chat/MessageText';
+import { PlaygroundPanel } from '../components/chat/PlaygroundPanel';
 import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
@@ -25,6 +26,7 @@ export function ChatPage() {
   const compare = useCompare(chat.reloadSession);
   const [draft, setDraft] = useState('');
   const [traceId, setTraceId] = useState<number | null>(null);
+  const [compareTab, setCompareTab] = useState<'ab' | 'playground'>('ab');
   const session = chat.selected;
   const traceMessage = session?.messages.find((m) => m.id === traceId) ?? null;
   const inCompare = session?.stage === 'compare';
@@ -83,7 +85,49 @@ export function ChatPage() {
             ))}
           </ol>
 
-          <div className="chat-messages" aria-live="polite">
+          {inCompare && (
+            <div className="filter-row" role="tablist" aria-label="비교 보기">
+              {(
+                [
+                  ['ab', 'A/B 비교'],
+                  ['playground', '직접 질문해 보기'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={compareTab === value}
+                  className={`btn ${compareTab === value ? 'btn-primary' : ''}`}
+                  onClick={() => setCompareTab(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 비교 화면 옆 탭의 플레이그라운드(F1-10). 대화 목록 대신 보여 준다 */}
+          {inCompare && compareTab === 'playground' && (
+            <div className="chat-messages">
+              <PlaygroundPanel
+                key={session.id}
+                preferredTags={
+                  session.messages
+                    .findLast((m) => m.kind === 'recommendation')
+                    ?.recommendation?.candidates.flatMap(
+                      (c) => c.ollamaTag ?? [],
+                    ) ?? []
+                }
+              />
+            </div>
+          )}
+
+          <div
+            className="chat-messages"
+            aria-live="polite"
+            hidden={inCompare && compareTab === 'playground'}
+          >
             {session.messages.length === 0 && (
               <p className="chat-empty">
                 풀고 싶은 문제를 적어 주세요. Gemini가 몇 가지를 물어본 뒤 내
