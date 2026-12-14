@@ -4,8 +4,10 @@
 import { z } from 'zod';
 import type { ChatIntake, ChatMessage } from '../../shared/ipc';
 
-export const CONSULT_CONTEXT_DEFAULT = 4096;
-export const CONSULT_CONTEXT_MIN = 1024;
+// 해결 대화의 num_ctx에는 다룰 글뿐 아니라 시스템 지시문·문제 요약·이전 대화·답이 함께 들어간다.
+// Gemini는 글 길이만 어림해 작게 잡는 일이 많아(2026-12-12 실측: A4 두 장 → 3000) 8192보다 작게 두지 않는다.
+export const CONSULT_CONTEXT_DEFAULT = 8192;
+export const CONSULT_CONTEXT_MIN = 8192;
 export const CONSULT_CONTEXT_MAX = 1_048_576;
 export const PROBLEM_SUMMARY_MAX = 2000;
 // 대화가 길면 첫 사용자 메시지와 최근 메시지만 보낸다
@@ -22,7 +24,7 @@ export const CONSULT_SYSTEM_INSTRUCTION = [
   '특정 모델 이름을 추천하거나 비교하지 마세요. 모델 추천은 앱이 사용자 PC에서 실행 가능한 후보 안에서 따로 합니다.',
   'reply는 사용자에게 보여 줄 답이고 사용자와 같은 언어로 씁니다.',
   'intake.purpose와 intake.language는 입력 JSON의 choices에 있는 값만 쓰고, 알 수 없으면 그 필드를 비워 두세요.',
-  'intake.contextLength는 한 번에 다룰 글의 길이를 토큰 수로 어림한 값입니다. 모르면 4096으로 두세요.',
+  'intake.contextLength는 한 번에 다룰 입력 글과 답을 합한 길이를 토큰 수로 어림한 값입니다. 한국어는 글자 하나를 토큰 하나로 어림하세요. 모르면 8192로 두세요.',
   'intake.problemSummary는 로컬 모델에게 그대로 넘길 문제 요약입니다. 사용자의 목표·입력·원하는 출력 형식을 2,000자 이내로 쓰세요.',
   'intake.title은 대화 목록에 보일 짧은 제목(30자 이내)입니다.',
   '용도와 문제를 충분히 파악했으면 intake.ready를 true로 하고, reply 끝에 이 내용으로 모델을 추천받을 수 있다고 안내하세요.',
@@ -95,6 +97,17 @@ export function normalizeIntake(
         ? null
         : raw.problemSummary.slice(0, PROBLEM_SUMMARY_MAX),
   };
+}
+
+/**
+ * 세션이 실제로 쓸 문맥 길이. 최소값을 올리기 전(2026-12-12)에 저장된 intake는 더 작을 수 있어
+ * 저장값을 그대로 쓰지 않고 여기서 한 번 더 맞춘다. intake가 없으면(바로 해결 단계) 기본값이다.
+ */
+export function chatContextLength(intake: ChatIntake | null): number {
+  return Math.max(
+    CONSULT_CONTEXT_MIN,
+    intake?.contextLength ?? CONSULT_CONTEXT_DEFAULT,
+  );
 }
 
 // 추천으로 넘길 수 있는 상태: 준비됐고 용도가 정해짐(F5-2)

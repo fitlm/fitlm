@@ -6,10 +6,15 @@ import { DecisionCard } from '../components/chat/DecisionCard';
 import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { SessionList } from '../components/chat/SessionList';
 import { ExplainPanel } from '../components/chat/ExplainPanel';
+import { MessageText } from '../components/chat/MessageText';
+import { PlaygroundPanel } from '../components/chat/PlaygroundPanel';
+import { DEFAULT_CONTEXT } from '../components/model-settings';
+import { ModelSettingsDialog } from '../components/ModelSettingsDialog';
 import { STAGES, STAGE_LABEL, STAGE_NOTICE } from '../components/chat/stage';
 import { TracePanel } from '../components/chat/TracePanel';
 import { MESSAGE_MAX_LENGTH, useChat } from '../hooks/use-chat';
 import { useCompare } from '../hooks/use-compare';
+import { formatContext, pullPercent } from '../format';
 import type {
   ChatCompareStep,
   ChatMessage,
@@ -23,6 +28,7 @@ export function ChatPage() {
   const compare = useCompare(chat.reloadSession);
   const [draft, setDraft] = useState('');
   const [traceId, setTraceId] = useState<number | null>(null);
+  const [compareTab, setCompareTab] = useState<'ab' | 'playground'>('ab');
   const session = chat.selected;
   const traceMessage = session?.messages.find((m) => m.id === traceId) ?? null;
   const inCompare = session?.stage === 'compare';
@@ -33,6 +39,16 @@ export function ChatPage() {
   )?.id;
   // 다시 시도·이어서 쓰기는 대화의 마지막 답에만 띄운다
   const lastId = session?.messages.at(-1)?.id;
+  // 실행 설정(F4-6) 창. raiseFrom은 "길이 제한 늘리기"(F5-6)로 열 때 지금 쓰는 문맥 길이다
+  const [settingsFor, setSettingsFor] = useState<{
+    tag: string;
+    raiseFrom?: number;
+  } | null>(null);
+  // 실행 설정이 없을 때 해결 대화가 쓰는 문맥 길이(Main chatContextLength와 같은 규칙, 최소 8K)
+  const sessionContext = Math.max(
+    session?.intake?.contextLength ?? DEFAULT_CONTEXT,
+    DEFAULT_CONTEXT,
+  );
 
   // 저장에 실패하면 입력한 글을 남겨 다시 보낼 수 있게 한다
   async function submit() {
@@ -81,7 +97,67 @@ export function ChatPage() {
             ))}
           </ol>
 
-          <div className="chat-messages" aria-live="polite">
+          {/* 해결 대화 상단의 모델 이름과 실행 설정 톱니바퀴(F4-6) */}
+          {session.stage === 'solve' && session.chosenOllamaTag && (
+            <div className="filter-row">
+              <span className="chip chip-local">{session.chosenOllamaTag}</span>
+              <button
+                type="button"
+                className="link-btn"
+                aria-label={`${session.chosenOllamaTag} 실행 설정`}
+                title="실행 설정"
+                onClick={() =>
+                  setSettingsFor({ tag: session.chosenOllamaTag ?? '' })
+                }
+              >
+                ⚙ 실행 설정
+              </button>
+            </div>
+          )}
+
+          {inCompare && (
+            <div className="filter-row" role="tablist" aria-label="비교 보기">
+              {(
+                [
+                  ['ab', 'A/B 비교'],
+                  ['playground', '직접 질문해 보기'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={compareTab === value}
+                  className={`btn ${compareTab === value ? 'btn-primary' : ''}`}
+                  onClick={() => setCompareTab(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 비교 화면 옆 탭의 플레이그라운드(F1-10). 대화 목록 대신 보여 준다 */}
+          {inCompare && compareTab === 'playground' && (
+            <div className="chat-messages">
+              <PlaygroundPanel
+                key={session.id}
+                preferredTags={
+                  session.messages
+                    .findLast((m) => m.kind === 'recommendation')
+                    ?.recommendation?.candidates.flatMap(
+                      (c) => c.ollamaTag ?? [],
+                    ) ?? []
+                }
+              />
+            </div>
+          )}
+
+          <div
+            className="chat-messages"
+            aria-live="polite"
+            hidden={inCompare && compareTab === 'playground'}
+          >
             {session.messages.length === 0 && (
               <p className="chat-empty">
                 풀고 싶은 문제를 적어 주세요. Gemini가 몇 가지를 물어본 뒤 내
@@ -120,6 +196,15 @@ export function ChatPage() {
                     ? () => void chat.send(CONTINUE_TEXT)
                     : undefined
                 }
+                onRaiseLimit={
+                  m.provider === 'ollama' && m.model
+                    ? () =>
+                        setSettingsFor({
+                          tag: m.model ?? '',
+                          raiseFrom: sessionContext,
+                        })
+                    : undefined
+                }
               />
             ))}
             {chat.busy && (
@@ -151,6 +236,16 @@ export function ChatPage() {
               </p>
             )}
           </div>
+
+          {settingsFor && (
+            <ModelSettingsDialog
+              key={`${settingsFor.tag}|${settingsFor.raiseFrom ?? ''}`}
+              ollamaTag={settingsFor.tag}
+              defaultNote={`해결 대화 ${formatContext(sessionContext)}, 플레이그라운드 8K`}
+              raiseFrom={settingsFor.raiseFrom}
+              onClose={() => setSettingsFor(null)}
+            />
+          )}
 
           {errorLine}
           <p className="chat-notice">{STAGE_NOTICE[session.stage]}</p>
@@ -233,14 +328,16 @@ function CompareStatus({
       </div>
       {step === 'pull' &&
         pulls.map((p) => {
-          const pct =
-            p.totalBytes && p.completedBytes !== undefined
-              ? Math.round((p.completedBytes / p.totalBytes) * 100)
-              : 0;
+          const pct = pullPercent(p);
           return (
             <div key={p.ollamaTag}>
               <div className="nav-desc">
-                {p.ollamaTag} · {p.totalBytes ? `${pct}%` : p.status}
+                {p.ollamaTag} ·{' '}
+                {p.status === 'success'
+                  ? '완료'
+                  : p.totalBytes
+                    ? `${pct}%`
+                    : p.status}
               </div>
               <div
                 className="usage-bar"
@@ -276,6 +373,7 @@ function MessageItem({
   onDecide,
   onRetry,
   onContinue,
+  onRaiseLimit,
 }: {
   message: ChatMessage;
   problemSummary: string | null;
@@ -287,6 +385,8 @@ function MessageItem({
   onDecide?: (runId: TestRunId) => void;
   onRetry?: () => void;
   onContinue?: () => void;
+  // F5-6 "길이 제한 늘리기": 그 모델의 실행 설정(F4-6)을 문맥 길이를 늘린 값으로 연다
+  onRaiseLimit?: () => void;
 }) {
   // 단계가 바뀌는 자리의 구분선 (F5-4)
   if (message.kind === 'handoff') {
@@ -339,7 +439,7 @@ function MessageItem({
         </p>
       )}
       {/* 카드 메시지의 content는 가리키는 id의 JSON이라 보여 주지 않는다(db-schema 6.8) */}
-      {message.kind === 'text' && <p className="msg-text">{message.content}</p>}
+      {message.kind === 'text' && <MessageText text={message.content} />}
       {message.kind === 'recommendation' && message.recommendation && (
         <RecommendationCard
           recommendation={message.recommendation}
@@ -352,7 +452,7 @@ function MessageItem({
       {message.kind === 'decision' && message.decision && (
         <DecisionCard decision={message.decision} onChoose={onChoose} />
       )}
-      {/* shortcut: 원인(생성 길이 한도·문맥 꽉 참) 구분과 "길이 제한 늘리기"는 빠졌다, F4-6 실행 설정 채널이 생기면 붙이기 */}
+      {/* 앱은 생성 길이 한도를 보내지 않아 잘림 원인은 문맥 길이다(명세 F5-6) */}
       {message.finishReason === 'length' && (
         <p className="msg-error" role="note">
           답이 길이 제한으로 끊겼어요.
@@ -361,6 +461,14 @@ function MessageItem({
               {' '}
               <button type="button" className="link-btn" onClick={onContinue}>
                 이어서 쓰기
+              </button>
+            </>
+          )}
+          {onRaiseLimit && (
+            <>
+              {' '}
+              <button type="button" className="link-btn" onClick={onRaiseLimit}>
+                길이 제한 늘리기
               </button>
             </>
           )}

@@ -4,9 +4,12 @@ import type { GeminiStatus } from '../../shared/ipc';
 
 export type SecretCipher = {
   // OS 보안 저장소로 암호화할 수 있는지. 약한 백엔드면 false여야 한다.
-  isAvailable: () => boolean;
-  encrypt: (plain: string) => string;
-  decrypt: (cipherText: string) => string;
+  isAvailable: () => Promise<boolean>;
+  encrypt: (plain: string) => Promise<string>;
+  // shouldReEncrypt: OS 쪽 암호 키가 바뀌어 다시 암호화해 저장하는 편이 좋다는 뜻
+  decrypt: (
+    cipherText: string,
+  ) => Promise<{ plain: string; shouldReEncrypt: boolean }>;
 };
 
 export type KeyStore = {
@@ -41,12 +44,12 @@ export function isStrongEncryption(input: {
 }
 
 export type GeminiKeyService = {
-  status: () => GeminiStatus;
+  status: () => Promise<GeminiStatus>;
   // 키를 확인한 뒤 암호화해 저장한다. 확인에 실패하면 저장하지 않고 GeminiError를 던진다.
   setKey: (apiKey: string) => Promise<void>;
   clearKey: () => void;
   // Main 안에서 Gemini를 부를 때만 쓴다. 렌더러로 내보내지 않는다.
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
 };
 
 export function createGeminiKeyService(deps: {
@@ -60,35 +63,47 @@ export function createGeminiKeyService(deps: {
   };
 
   return {
-    status() {
+    async status() {
       return {
         configured: stored() !== null,
-        encryptionAvailable: deps.cipher.isAvailable(),
+        encryptionAvailable: await deps.cipher.isAvailable(),
       };
     },
 
     async setKey(apiKey) {
       const key = apiKey.trim();
       // 저장할 수 없는 환경이면 키를 외부로 보내 확인할 이유도 없으므로 먼저 막는다.
-      if (!deps.cipher.isAvailable()) throw new SecureStorageUnavailableError();
+      if (!(await deps.cipher.isAvailable())) {
+        throw new SecureStorageUnavailableError();
+      }
       await deps.verifyKey(key);
-      deps.store.set(deps.cipher.encrypt(key));
+      deps.store.set(await deps.cipher.encrypt(key));
     },
 
     clearKey() {
       deps.store.delete();
     },
 
-    loadKey() {
+    async loadKey() {
       const cipherText = stored();
-      if (!cipherText || !deps.cipher.isAvailable()) return null;
+      if (!cipherText || !(await deps.cipher.isAvailable())) return null;
+      let decrypted: { plain: string; shouldReEncrypt: boolean };
       try {
-        return deps.cipher.decrypt(cipherText);
+        decrypted = await deps.cipher.decrypt(cipherText);
       } catch (e) {
         // OS 키체인이 바뀌었거나 다른 PC에서 옮긴 DB. 키 없음으로 보고 다시 입력받는다.
         log.warn('저장된 Gemini 키를 복호화하지 못함', e);
         return null;
       }
+      if (decrypted.shouldReEncrypt) {
+        // 키는 이미 꺼냈으므로 다시 저장하지 못해도 이번 호출은 그대로 쓴다.
+        try {
+          deps.store.set(await deps.cipher.encrypt(decrypted.plain));
+        } catch (e) {
+          log.warn('Gemini 키를 다시 암호화하지 못함', e);
+        }
+      }
+      return decrypted.plain;
     },
   };
 }

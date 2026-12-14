@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { log } from '../logger';
 import {
+  HardwareConsentError,
   HardwareDetectError,
   HardwareOverrideError,
   type HardwareDetector,
@@ -29,15 +30,22 @@ export const HardwareOverrideInputSchema = z
   )
   .nullable();
 
+export const HardwareConsentInputSchema = z.strictObject({
+  granted: z.boolean(),
+});
+
+const CONSENT_REQUIRED_MESSAGE = '하드웨어 정보 수집에 동의하지 않았습니다';
+
 // user.db를 열지 못했으면 detector가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 export function createHardwareHandlers(detector: HardwareDetector | null) {
+  // 저장본이 없으면 감지해 저장하고, 있으면 다시 감지해 두 번 같은 결과가 나올 때만 바꾼다(명세 F3-1).
+  // 실패는 서비스가 로그로 남기고 던지지 않는다. 그래도 던지면 처리되지 않은 거부가 되지 않게 여기서 남긴다.
   async function runInBackground(): Promise<void> {
     if (detector === null) {
       return;
     }
     try {
-      // 저장본이 있으면 그대로 두고, 첫 실행처럼 없을 때만 감지해 저장한다.
-      await detector.detect({ force: false });
+      await detector.refreshInBackground();
     } catch (e) {
       log.error('시작 때 사양 감지 실패', e);
     }
@@ -55,6 +63,9 @@ export function createHardwareHandlers(detector: HardwareDetector | null) {
       try {
         return ok(await detector.detect(input.data));
       } catch (e) {
+        if (e instanceof HardwareConsentError) {
+          return fail('HARDWARE_CONSENT_REQUIRED', CONSENT_REQUIRED_MESSAGE);
+        }
         if (e instanceof HardwareDetectError) {
           log.error('사양 감지 실패', e);
           return fail('HARDWARE_DETECT_FAILED', e.message);
@@ -79,12 +90,44 @@ export function createHardwareHandlers(detector: HardwareDetector | null) {
         if (e instanceof HardwareOverrideError) {
           return fail(e.code, e.message);
         }
+        if (e instanceof HardwareConsentError) {
+          return fail('HARDWARE_CONSENT_REQUIRED', CONSENT_REQUIRED_MESSAGE);
+        }
         if (e instanceof HardwareDetectError) {
           log.error('수동 보정에 필요한 사양 조회 실패', e);
           return fail('HARDWARE_DETECT_FAILED', e.message);
         }
         log.error('수동 보정을 저장하지 못했습니다', e);
         return fail('INTERNAL_ERROR', '수동 보정을 저장하지 못했습니다');
+      }
+    },
+
+    async getConsent(): Promise<IpcResult<{ granted: boolean | null }>> {
+      if (detector === null) {
+        return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      }
+      try {
+        return ok({ granted: detector.getConsent() });
+      } catch (e) {
+        log.error('하드웨어 수집 동의를 읽지 못했습니다', e);
+        return fail('INTERNAL_ERROR', '동의 여부를 불러오지 못했습니다');
+      }
+    },
+
+    async setConsent(raw: unknown): Promise<IpcResult<null>> {
+      const input = HardwareConsentInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (detector === null) {
+        return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
+      }
+      try {
+        detector.setConsent(input.data.granted);
+        return ok(null);
+      } catch (e) {
+        log.error('하드웨어 수집 동의를 저장하지 못했습니다', e);
+        return fail('INTERNAL_ERROR', '동의 여부를 저장하지 못했습니다');
       }
     },
 

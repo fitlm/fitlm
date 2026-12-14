@@ -18,7 +18,7 @@ export function markOnboarded() {
 const STEPS = [
   {
     title: '내 PC 사양 확인',
-    desc: '이 사양으로 실행할 수 있는 모델을 골라 드려요. 감지 결과가 다르면 아래에서 고쳐 주세요.',
+    desc: '이 사양으로 실행할 수 있는 모델을 골라 드려요. 자동 감지 결과가 다르거나 감지에 동의하지 않았다면 아래에서 직접 입력해 주세요.',
     Body: HardwareCard,
   },
   {
@@ -94,6 +94,29 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
                 : '키 없이 시작하기'}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// 동의를 받기 전에 온보딩을 마친 사용자(이전 버전)에게 한 번 띄운다. 답하면 본 화면으로 간다
+export function ConsentGate({ onDone }: { onDone: () => void }) {
+  return (
+    <div className="onboarding">
+      <div className="onboarding-body">
+        <header className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            FL
+          </span>
+          <div>
+            <h1>PC 사양 확인 전에 동의가 필요해요</h1>
+            <p className="nav-desc">
+              이제 하드웨어 정보를 수집하기 전에 동의를 받아요. 동의하지 않아도
+              사양을 직접 입력해 계속 쓸 수 있어요.
+            </p>
+          </div>
+        </header>
+        <HardwareCard onConsentAnswered={onDone} />
       </div>
     </div>
   );

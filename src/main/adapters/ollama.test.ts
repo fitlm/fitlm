@@ -141,6 +141,7 @@ describe('createOllamaClient.generate', () => {
       response: 'B',
       evalCount: 3,
       evalDurationNs: 150_000_000,
+      doneReason: null,
     });
     expect(requests[0]?.url).toBe('http://ollama.test/api/generate');
     expect(requests[0]?.init?.method).toBe('POST');
@@ -158,7 +159,12 @@ describe('createOllamaClient.generate', () => {
     });
 
     await expect(client.generate({ model: 'm', prompt: 'Q' })).resolves.toEqual(
-      { response: 'B', evalCount: null, evalDurationNs: null },
+      {
+        response: 'B',
+        evalCount: null,
+        evalDurationNs: null,
+        doneReason: null,
+      },
     );
   });
 
@@ -469,6 +475,72 @@ describe('createOllamaClient.deleteModel', () => {
   });
 });
 
+describe('createOllamaClient.hasBlob', () => {
+  const DIGEST = 'ab'.repeat(32);
+
+  it('HEAD /api/blobs/sha256:<digest>로 묻고 200이면 true', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return new Response(null, { status: 200 });
+      },
+    });
+
+    await expect(client.hasBlob(DIGEST)).resolves.toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      `http://ollama.test/api/blobs/sha256:${DIGEST}`,
+    );
+    expect(requests[0]?.init?.method).toBe('HEAD');
+  });
+
+  it('없으면(404) false', async () => {
+    const client = createOllamaClient({
+      fetch: async () => new Response(null, { status: 404 }),
+    });
+
+    await expect(client.hasBlob(DIGEST)).resolves.toBe(false);
+  });
+
+  it('200·404 밖의 응답과 연결 실패는 없다고 하지 않고 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 400 }),
+      }),
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 500 }),
+      }),
+      // 200만 있음으로 본다(204 등 다른 2xx는 Ollama가 주지 않는 답이다)
+      createOllamaClient({
+        fetch: async () => new Response(null, { status: 204 }),
+      }),
+    ]) {
+      await expectOllamaError(client.hasBlob(DIGEST), 'OLLAMA_UNAVAILABLE');
+    }
+  });
+
+  it('timeoutMs 안에 응답이 없으면 OLLAMA_TIMEOUT', async () => {
+    const client = createOllamaClient({
+      timeoutMs: 10,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+
+    await expectOllamaError(client.hasBlob(DIGEST), 'OLLAMA_TIMEOUT');
+  });
+});
+
 describe('createOllamaClient.generateStream', () => {
   it('조각난 NDJSON을 줄 단위로 모아 토큰을 순서대로 전달한다', async () => {
     const chunks: string[] = [];
@@ -498,6 +570,7 @@ describe('createOllamaClient.generateStream', () => {
       response: '안녕하세요',
       evalCount: 2,
       evalDurationNs: 1e8,
+      doneReason: null,
     });
     expect(JSON.parse(String(requests[0]?.body))).toEqual({
       model: 'm',
@@ -1150,5 +1223,100 @@ describe('createOllamaClient.pullStream', () => {
         status: 'success',
       },
     ]);
+  });
+});
+
+describe('createOllamaClient.showModel', () => {
+  it('POST /api/show로 세부 정보·템플릿·파라미터 원문을 읽는다', async () => {
+    const requests: { url: string; init?: RequestInit }[] = [];
+    const client = createOllamaClient({
+      baseUrl: 'http://ollama.test',
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return jsonResponse({
+          template: '{{ .Prompt }}',
+          parameters: 'temperature 0.6\nstop "<|im_end|>"',
+          details: { parameter_size: '8.2B', quantization_level: 'Q4_K_M' },
+          model_info: {
+            'general.architecture': 'qwen3',
+            'qwen3.context_length': 40960,
+            'qwen3.block_count': 36,
+          },
+        });
+      },
+    });
+
+    await expect(client.showModel('qwen3:8b')).resolves.toEqual({
+      parameterSize: '8.2B',
+      quantization: 'Q4_K_M',
+      template: '{{ .Prompt }}',
+      parameters: 'temperature 0.6\nstop "<|im_end|>"',
+      contextLength: 40960,
+    });
+    expect(requests[0]?.url).toBe('http://ollama.test/api/show');
+    expect(requests[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({
+      model: 'qwen3:8b',
+    });
+  });
+
+  it('빠진 필드는 null', async () => {
+    const client = createOllamaClient({ fetch: async () => jsonResponse({}) });
+
+    await expect(client.showModel('a:1b')).resolves.toEqual({
+      parameterSize: null,
+      quantization: null,
+      template: null,
+      parameters: null,
+      contextLength: null,
+    });
+  });
+
+  it('문맥 길이는 아키텍처 이름이 붙은 키에서만 읽고, 양의 정수가 아니면 null', async () => {
+    const show = (modelInfo: unknown) =>
+      createOllamaClient({
+        fetch: async () => jsonResponse({ model_info: modelInfo }),
+      }).showModel('a:1b');
+
+    await expect(
+      show({ 'general.architecture': 'llama', 'llama.context_length': 8192 }),
+    ).resolves.toMatchObject({ contextLength: 8192 });
+    // 아키텍처가 없으면 어느 키인지 모른다
+    await expect(show({ 'llama.context_length': 8192 })).resolves.toMatchObject(
+      { contextLength: null },
+    );
+    await expect(
+      show({ 'general.architecture': 'llama', 'qwen3.context_length': 8192 }),
+    ).resolves.toMatchObject({ contextLength: null });
+    for (const bad of [0, -1, 1.5, '8192']) {
+      await expect(
+        show({ 'general.architecture': 'llama', 'llama.context_length': bad }),
+      ).resolves.toMatchObject({ contextLength: null });
+    }
+  });
+
+  it('없는 모델(404)이면 null', async () => {
+    const client = createOllamaClient({
+      fetch: async () => jsonResponse({ error: 'not found' }, 404),
+    });
+
+    await expect(client.showModel('nothere:1b')).resolves.toBeNull();
+  });
+
+  it('연결 실패·그 밖의 HTTP 오류·형식 오류는 OLLAMA_UNAVAILABLE', async () => {
+    for (const client of [
+      createOllamaClient({
+        fetch: async () => {
+          throw new TypeError('fetch failed');
+        },
+      }),
+      createOllamaClient({ fetch: async () => jsonResponse({}, 500) }),
+      createOllamaClient({ fetch: async () => jsonResponse([1, 2]) }),
+      createOllamaClient({
+        fetch: async () => new Response('not json', { status: 200 }),
+      }),
+    ]) {
+      await expectOllamaError(client.showModel('a:1b'), 'OLLAMA_UNAVAILABLE');
+    }
   });
 });

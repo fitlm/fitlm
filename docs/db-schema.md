@@ -156,7 +156,7 @@
 
 ## 6. 사용자 데이터 (SQLite `user.db`) 테이블
 
-명세 11장의 테이블 15개를 쓴다. `0001-init`이 6.1~6.6의 9개, `0002-gemini`가 `recommendation_decisions`(6.7), `0003-chat`이 `chat_sessions`·`chat_messages`(6.8), `0004-extras`가 `test_sets`·`test_set_items`·`model_settings`(6.9)를 만든다.
+명세 11장의 테이블 15개를 쓴다. `0001-init`이 6.1~6.6의 9개, `0002-gemini`가 `recommendation_decisions`(6.7), `0003-chat`이 `chat_sessions`·`chat_messages`(6.8)를 만든다. 6.9의 `test_sets`·`test_set_items`·`model_settings`는 각 기능의 마이그레이션이 만든다(7장).
 
 ### 6.1 `hardware_profile` (F3-1, F3-3)
 
@@ -192,7 +192,7 @@ CREATE TABLE settings (
 );
 ```
 
-예: `explainModel`(F1-4 설명용 Ollama 태그), `leaderboardAutoFetch`(F2-1).
+예: `explainModel`(F1-4 설명용 Ollama 태그), `leaderboardAutoFetch`(F2-1), `hardwareConsent`(F3-1 하드웨어 정보 수집 동의, boolean).
 
 ### 6.3 `recommendations`, `recommendation_candidates` (F1-3, F1-4)
 
@@ -288,7 +288,7 @@ CREATE INDEX leaderboard_entries_snapshot ON leaderboard_entries (snapshot_id);
 
 ### 6.6 `installed_models` (F4-1~F4-5)
 
-`0001-init` 기준이며, `added_by_session_id`는 `0003-chat`에서 추가한다(6.8).
+`0001-init` 기준이며, `added_by_session_id`는 `0003-chat`에서(6.8), `installed_models_active_file` 인덱스는 `0004-hf-active-file`에서, 새 버전 확인(F4-3) 컬럼은 `0005-hf-update-check`에서(아래) 추가한다.
 
 ```sql
 CREATE TABLE installed_models (
@@ -312,7 +312,26 @@ CREATE TABLE installed_models (
 -- F4-1 upsert 키: 현재 설치된 Ollama 태그는 하나뿐
 CREATE UNIQUE INDEX installed_models_active_tag
   ON installed_models (ollama_tag) WHERE removed_at IS NULL AND source = 'ollama';
+-- F4-2 수동 등록 upsert 키: 파일 하나에 활성 hf 행 하나 (0004-hf-active-file)
+CREATE UNIQUE INDEX installed_models_active_file
+  ON installed_models (file_path) WHERE removed_at IS NULL AND source = 'hf';
 ```
+
+- hf 행의 `file_path`는 링크와 `..`을 푼 실제 경로다. 대소문자는 접지 않는다. 같은 파일을 다시 등록하면 그 행의 `model_id`·`model_name`·`quantization`·`revision_sha`·`hf_repo_id`·`size_bytes`를 덮고 `id`·`installed_at`과 해시 캐시는 둔다(명세 F4-2).
+- upsert의 `ON CONFLICT … WHERE`는 인덱스의 `WHERE`와 같은 식이어야 한다. 공백은 달라도 되지만 항 순서만 바꿔도 SQLite가 인덱스를 찾지 못한다.
+- `0004-hf-active-file`은 인덱스를 만들기 전에 같은 `file_path`의 활성 hf 행 중 id가 가장 큰 것만 남기고 나머지에 `removed_at`을 찍는다. 이전 앱이 재등록 때마다 새 행을 만들었기 때문이다. 기존 경로 문자열은 SQL로 실제 경로를 풀 수 없어 그대로 둔다.
+
+`0005-hf-update-check`(명세 F4-2 `hfRepoId`, F4-3):
+
+```sql
+ALTER TABLE installed_models ADD COLUMN hf_repo_id TEXT;                 -- 수동 등록 때 넣은 저장소 owner/repo. 없거나 ollama 행이면 NULL
+ALTER TABLE installed_models ADD COLUMN file_sha256 TEXT;                -- 로컬 파일 sha256(소문자 hex) 캐시
+ALTER TABLE installed_models ADD COLUMN file_sha256_size_bytes INTEGER;  -- 해시를 계산한 때의 파일 크기
+ALTER TABLE installed_models ADD COLUMN file_sha256_mtime_ms REAL;       -- 해시를 계산한 때의 수정 시각(stat mtimeMs, 소수부 포함)
+```
+
+- 해시 캐시 세 컬럼은 한 묶음이다. 지금 파일의 크기와 수정 시각이 둘 다 같을 때만 `file_sha256`을 다시 쓰고, 하나라도 NULL이면 캐시가 없는 것으로 본다. 해시를 계산하는 동안 파일이 바뀌면 저장하지 않는다.
+- 기존 행은 모두 NULL로 남는다(기존 행을 바꾸지 않는다).
 
 ### 6.7 Gemini 추천·최종 결정 (마이그레이션 `0002-gemini`, F1-3·F1-8)
 
@@ -479,7 +498,7 @@ CREATE INDEX test_results_created_at ON test_results (created_at);  -- F6-3
 
 - `score` 규칙(새 행도 같음): 기본 테스트는 정답 10·오답 0, 타임아웃은 NULL. 맞춤 테스트는 Gemini 점수(0~10), 채점을 받지 못하면 NULL. NULL은 `avgScore` 평균에서 빠진다.
 - `question`은 두 방식 모두 새 행부터 저장한다. 0003 이전 행(기본 테스트)이 NULL이면 `db/` 계층이 `test-items.json`에서 `item_id`로 채운다.
-- 맞춤 테스트의 채점 기준(`rubric`)은 0003에서는 저장하지 않았지만, 문항 세트 저장(F1-12)과 다시 채점에 필요해 `0004-extras`에서 `test_results.rubric`으로 저장한다(6.9).
+- 맞춤 테스트의 채점 기준(`rubric`)은 0003에서는 저장하지 않았지만, 문항 세트 저장(F1-12)과 다시 채점에 필요해 2차 추가분에서 `test_results.rubric`으로 저장한다(6.9).
 
 **`installed_models` 컬럼 추가** (F4-4·F4-5)
 
@@ -493,9 +512,15 @@ ALTER TABLE installed_models ADD COLUMN added_by_session_id INTEGER
 - F4-1 동기화의 upsert는 이 컬럼을 덮어쓰지 않는다.
 - F4-5 안전장치: `sessionId`를 받으면 `added_by_session_id = sessionId`이고 그 세션의 `chosen_ollama_tag`가 아닌 행만 지운다.
 
-### 6.9 2차 추가분 (마이그레이션 `0004-extras`, F1-6·F1-7·F1-12·F4-6·F5-6)
+### 6.9 2차 추가분 (기능별 마이그레이션, F1-6·F1-7·F1-12·F4-6·F5-6)
 
-항목별 채점(F1-6·F1-7), 테스트 문항 세트(F1-12), 모델 실행 설정(F4-6)을 위해 추가한다. `0001`~`0003`은 고치지 않는다.
+항목별 채점(F1-6·F1-7), 테스트 문항 세트(F1-12), 모델 실행 설정(F4-6)을 위해 추가한다. 병합된 마이그레이션은 고치지 않는다.
+
+한 마이그레이션으로 묶지 않는다. 아래 세 묶음마다 그 기능의 PR이 스키마·코드·테스트를 함께 넣고, 병합 순서대로 다음 번호를 쓴다(7장). 구현 전에 굳힌 CHECK나 컬럼이 틀리면 테이블을 다시 만들어야 하기 때문이다.
+
+- `test_results` 컬럼 3개(F1-6·F1-7·F5-6)
+- `test_sets`·`test_set_items`·`test_runs.test_set_id`(F1-12)
+- `model_settings`(F4-6)
 
 **`test_results` 컬럼 추가** (F1-6·F1-7·F1-12·F5-6)
 
@@ -505,7 +530,7 @@ ALTER TABLE test_results ADD COLUMN criteria_json TEXT
   CHECK (criteria_json IS NULL OR json_valid(criteria_json));
 -- 맞춤 테스트 채점 기준. 세트 저장(F1-12)과 다시 채점에 쓴다
 ALTER TABLE test_results ADD COLUMN rubric TEXT;
--- 응답 잘림 (F5-6). 0004 이전 행은 NULL(알 수 없음)
+-- 응답 잘림 (F5-6). 이 마이그레이션 이전 행은 NULL(알 수 없음)
 ALTER TABLE test_results ADD COLUMN finish_reason TEXT
   CHECK (finish_reason IS NULL OR finish_reason IN ('stop', 'length', 'error'));
 ```
@@ -513,6 +538,7 @@ ALTER TABLE test_results ADD COLUMN finish_reason TEXT
 - `criteria_json`은 맞춤 테스트에서 채점을 받은 행만 채운다. 기본 테스트이거나 채점을 받지 못하면 NULL이다(F1-7). 항목 키와 0~10 범위는 조회 조건에 쓰지 않으므로 JSON으로 두고(4장) `db/` 계층에서 zod로 검증한다. `score`는 네 항목 평균(소수 첫째 자리)이다.
 - `rubric`은 맞춤 테스트 행만 채운다. 모델이 2개면 같은 문항의 rubric이 행마다 들어가지만 문항이 10개 안팎이라 따로 테이블을 두지 않는다(`question`과 같은 방식).
 - `finish_reason`은 Ollama `done_reason`이다. 타임아웃 문항은 `error`. 테스트 결과 화면의 "잘린 응답 n개"(F5-6)와 F6-3의 잘린 응답 수(`truncated`)를 셀 때 `'length'`를 센다. 채팅은 0003의 `chat_messages.finish_reason`을 쓴다.
+- 구현: `0006-test-finish-reason`(2026-12-13). 0006 이전 행은 끝난 이유를 몰라 NULL이고(잘림으로 세지 않는다), `error`가 남은 타임아웃 행만 `'error'`로 채운다.
 
 **`test_sets`, `test_set_items`** (F1-12)
 
@@ -556,19 +582,15 @@ ALTER TABLE test_runs ADD COLUMN test_set_id INTEGER
 CREATE TABLE model_settings (
   ollama_tag TEXT PRIMARY KEY,
   num_ctx INTEGER CHECK (num_ctx IS NULL OR num_ctx >= 1024),
-  num_predict INTEGER
-    CHECK (num_predict IS NULL OR num_predict = -1 OR num_predict BETWEEN 64 AND 32768),
-  temperature REAL CHECK (temperature IS NULL OR temperature BETWEEN 0 AND 2),
-  num_gpu INTEGER CHECK (num_gpu IS NULL OR num_gpu >= 0),
-  keep_alive TEXT CHECK (keep_alive IS NULL OR keep_alive IN ('0', '5m', '30m', '-1')),
   updated_at TEXT NOT NULL
 );
 ```
 
-- **제약은 기존 관례를 따른다**: 고정된 범위·목록(`score` 0~10, 상태 값 등)은 CHECK로 두고, 모델마다 달라지는 상한은 앱에서 검증한다. 그래서 `num_ctx`의 상한(모델 `maxContext`)과 `num_gpu`의 상한(모델 레이어 수)은 CHECK에 넣지 않고 `modelSettings:set`이 기준 데이터를 보고 `VALIDATION_ERROR`로 막는다. 기준 데이터에 없는 모델이면 Ollama `POST /api/show` 값을 쓴다.
-- `keep_alive`는 Ollama에 그대로 보내는 문자열이다(`'-1'`은 계속 남김).
-- `modelSettings:set`은 부분 업데이트다. 값이 null인 키는 NULL로 바꾸고, 모든 키가 NULL이 되어도 행은 남긴다(`updated_at` 유지).
-- 기본값 적용 순서(모델 설정 → 세션 값 → Ollama 기본값)는 `db/`가 아니라 서비스에서 정한다. 테이블에는 사용자가 정한 값만 둔다.
+- 구현: `0007-model-settings`(2026-12-14). 문맥 길이만 만들었다. 생성 길이·온도·GPU 레이어 수·메모리 유지 시간 열은 명세 F4-6 "지금 범위"대로 미래 확장 때 `ALTER TABLE ADD COLUMN`으로 더한다.
+- **제약은 기존 관례를 따른다**: 고정된 범위·목록(`score` 0~10, 상태 값 등)은 CHECK로 두고, 모델마다 달라지는 상한은 앱에서 검증한다. 그래서 `num_ctx`의 상한(모델 `maxContext`)은 CHECK에 넣지 않고 `modelSettings:set`이 기준 데이터를 보고 `VALIDATION_ERROR`로 막는다. 기준 데이터에 없는 모델이면 Ollama `POST /api/show` 값을 쓴다.
+- `ollama_tag`는 처음 저장한 표기다. Ollama는 태그 대소문자와 `:latest` 생략을 같은 모델로 보므로, 저장소가 행을 읽은 뒤 정규화해 비교하고 같은 모델이면 그 행을 고친다(`installed_models`의 태그 비교와 같음).
+- `modelSettings:set`은 부분 업데이트다. 값이 null인 키는 NULL로 바꾸고, 모든 키가 NULL이 되어도 행은 남긴다(`updated_at`은 저장할 때마다 바꾼다).
+- 기본값 적용 순서(모델 설정 → 세션 값 → 8,192)는 `db/`가 아니라 서비스에서 정한다. 테이블에는 사용자가 정한 값만 둔다.
 
 ## 7. 마이그레이션
 
@@ -578,15 +600,21 @@ CREATE TABLE model_settings (
 - 이미 배포한 마이그레이션 파일은 고치지 않는다(코딩 규칙 7장). 바꿀 것이 생기면 새 마이그레이션을 더한다.
 - 앱이 아는 버전보다 `user_version`이 크면(구버전 앱으로 되돌린 경우) 열지 않고 오류로 안내한다.
 
-| 버전 | 파일             | 내용                                                                                                                                           | 문서    |
-| ---: | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-|    1 | `0001-init.ts`   | 6.1~6.6 테이블 9개                                                                                                                             | 6.1~6.6 |
-|    2 | `0002-gemini.ts` | `recommendations`·`recommendation_candidates` 컬럼 추가, `recommendation_decisions`                                                            | 6.7     |
-|    3 | `0003-chat.ts`   | `chat_sessions`, `chat_messages`, `test_runs`·`installed_models` 컬럼 추가, `test_results` 다시 만들기                                         | 6.8     |
-|    4 | `0004-extras.ts` | `test_results` 컬럼 추가(`criteria_json`, `rubric`, `finish_reason`), `test_sets`, `test_set_items`, `test_runs.test_set_id`, `model_settings` | 6.9     |
+| 버전 | 파일                         | 내용                                                                                                   | 문서    |
+| ---: | ---------------------------- | ------------------------------------------------------------------------------------------------------ | ------- |
+|    1 | `0001-init.ts`               | 6.1~6.6 테이블 9개                                                                                     | 6.1~6.6 |
+|    2 | `0002-gemini.ts`             | `recommendations`·`recommendation_candidates` 컬럼 추가, `recommendation_decisions`                    | 6.7     |
+|    3 | `0003-chat.ts`               | `chat_sessions`, `chat_messages`, `test_runs`·`installed_models` 컬럼 추가, `test_results` 다시 만들기 | 6.8     |
+|    4 | `0004-hf-active-file.ts`     | 같은 `file_path`의 활성 hf 행 정리, `installed_models_active_file`                                     | 6.6     |
+|    5 | `0005-hf-update-check.ts`    | `installed_models`에 `hf_repo_id`와 파일 sha256 캐시 컬럼 추가                                         | 6.6     |
+|    6 | `0006-test-finish-reason.ts` | `test_results.finish_reason` 추가, 타임아웃이 남은 예전 행은 `error`로 채움                            | 6.9     |
+|    7 | `0007-model-settings.ts`     | `model_settings`(문맥 길이만)                                                                          | 6.9     |
 
 - `0003-chat`은 `test_results`를 다시 만드므로 `migrate.test.ts`에서 0002까지 적용한 DB에 기존 행(정답·오답·타임아웃)을 넣고 0003 뒤 `score`·`is_correct`·`id`가 맞게 옮겨졌는지, `PRAGMA foreign_key_check`가 비어 있는지 확인한다.
-- `0004-extras`는 `ALTER TABLE ADD COLUMN`과 새 테이블만 있어 기존 행을 바꾸지 않는다. 테스트에서는 0003 뒤 기존 행의 새 컬럼이 NULL인지, 세트를 지우면 `test_set_items`는 지워지고 `test_runs.test_set_id`는 NULL이 되는지, `model_settings`의 CHECK가 범위 밖 값을 막는지 확인한다.
+- 5번부터는 6.9의 묶음과 이후 기능이 병합 순서대로 쓴다. 같은 번호를 쓴 두 PR은 `index.ts` 충돌로 드러나므로 둘째로 병합하는 PR이 번호를 바꾼다.
+- 실행기는 번호만 기록한다. 다른 브랜치에서 같은 번호의 다른 마이그레이션을 이미 적용한 개발 DB는 그 번호를 건너뛰므로 지운다.
+- `0004-hf-active-file`은 기존 행을 바꾸므로 0003까지 적용한 DB에 같은 경로의 활성 hf 행 여럿을 넣고, 가장 큰 id만 남는지와 이미 뺀 행·다른 경로·ollama 행이 그대로인지 확인한다.
+- 6.9의 마이그레이션은 `ALTER TABLE ADD COLUMN`과 새 테이블만 있어 기존 행을 바꾸지 않는다. 예외로 `0006-test-finish-reason`은 타임아웃 행의 `finish_reason`을 `'error'`로 채우므로, 0005까지 적용한 DB에 정상·타임아웃 행을 넣고 0006 뒤 NULL·`error`인지 확인한다. 테스트에서는 기존 행의 새 컬럼이 NULL인지, 세트를 지우면 `test_set_items`는 지워지고 `test_runs.test_set_id`는 NULL이 되는지, `model_settings`의 CHECK가 범위 밖 값을 막는지 확인한다.
 
 ## 8. 코드 구조
 
@@ -597,7 +625,7 @@ src/main/seed/
   seed.test.ts         # 5.4 검증
 src/main/db/
   connection.ts        # openUserDb(filePath): DatabaseSync, PRAGMA 설정, 마이그레이션 실행
-  migrations/0001-init.ts, 0002-gemini.ts, 0003-chat.ts, 0004-extras.ts, index.ts
+  migrations/0001-init.ts, 0002-gemini.ts, 0003-chat.ts, 0004-hf-active-file.ts, index.ts
   migrate.test.ts      # ':memory:' DB로 마이그레이션·제약 검사
   test-run-store.ts    # TestRunStore 구현 (#8)
   leaderboard-repository.ts  # LeaderboardRepository 구현 (#6)
@@ -610,25 +638,25 @@ src/main/db/
 
 ## 9. 기능별 사용 위치
 
-| 기능                        | 읽기                                                                                                                                                        | 쓰기                                                                                             |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| F1-1·F1-2 모델              | `models.json`, `installed_models`                                                                                                                           | —                                                                                                |
-| F1-3·F1-4 추천              | `models.json`, `hardware_profile`, `leaderboard_entries`, `test_results`                                                                                    | `recommendations`, `recommendation_candidates`                                                   |
-| F1-6·F1-7 테스트            | `test-items.json`, `test_runs`, `test_results`, `chat_sessions`(맞춤 출제용 `problem_summary`), `test_set_items`(세트로 실행할 때)                          | `test_runs`, `test_results`, `test_sets`(`last_run_at`)                                          |
-| F1-10 비교 플레이그라운드   | `model_settings`                                                                                                                                            | 없음(결과를 저장하지 않음)                                                                       |
-| F1-11 모델 카드             | `models.json`                                                                                                                                               | 테이블 없음. `userData/cache/model-cards/` 파일 캐시(7일)                                        |
-| F1-12 문항 세트             | `test_sets`, `test_set_items`, `test_runs`, `test_results`, `recommendation_decisions`, `chat_sessions`, `leaderboard_*`(새 모델 제안)                      | `test_sets`, `test_set_items`                                                                    |
-| F2-1~F2-3 리더보드          | `leaderboard_*`, `models.json`(매칭)                                                                                                                        | `leaderboard_snapshots`, `leaderboard_entries`                                                   |
-| F3-1~F3-4 하드웨어          | `gpus.json`, `hardware_profile`                                                                                                                             | `hardware_profile`                                                                               |
-| F4-1~F4-4 설치 모델         | `installed_models`, `models.json`                                                                                                                           | `installed_models`(F4-4는 `added_by_session_id` 포함)                                            |
-| F4-5 모델 삭제              | `installed_models`, `chat_sessions`(`chosen_ollama_tag`)                                                                                                    | `installed_models`(`removed_at`)                                                                 |
-| F4-6 모델 실행 설정         | `model_settings`, `models.json`(`maxContext`·`numLayers` 상한)                                                                                              | `model_settings`                                                                                 |
-| F5-1~F5-5 챗봇              | `chat_sessions`, `chat_messages`, `model_settings`(F5-4 실행 옵션), 카드가 가리키는 `recommendations`·`test_runs`·`test_results`·`recommendation_decisions` | `chat_sessions`, `chat_messages`(추천·테스트·결정·설치는 F1-3·F1-6·F1-8·F4-4를 거쳐 각 테이블에) |
-| F5-6 답 잘림 안내           | `chat_messages.finish_reason`(0003), `test_results.finish_reason`(0004)                                                                                     | 새 테이블 없음. 위 두 컬럼에 `'length'`를 기록                                                   |
-| F6-1·F6-2 자원·실행 중 모델 | 없음(Main 메모리, Ollama `/api/ps`)                                                                                                                         | 없음(12장)                                                                                       |
-| F6-3 사용량 통계, 요약 카드 | `chat_messages`, `test_results`, `chat_sessions`, `test_runs`, `installed_models`                                                                           | —                                                                                                |
-| F6-4 Ollama 로그            | 없음(OS별 로그 파일·`journalctl`을 읽기만 함)                                                                                                               | 없음                                                                                             |
-| 설정                        | `settings`                                                                                                                                                  | `settings`                                                                                       |
+| 기능                        | 읽기                                                                                                                                                        | 쓰기                                                                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| F1-1·F1-2 모델              | `models.json`, `installed_models`                                                                                                                           | —                                                                                                   |
+| F1-3·F1-4 추천              | `models.json`, `hardware_profile`, `leaderboard_entries`, `test_results`                                                                                    | `recommendations`, `recommendation_candidates`                                                      |
+| F1-6·F1-7 테스트            | `test-items.json`, `test_runs`, `test_results`, `chat_sessions`(맞춤 출제용 `problem_summary`), `test_set_items`(세트로 실행할 때)                          | `test_runs`, `test_results`, `test_sets`(`last_run_at`)                                             |
+| F1-10 비교 플레이그라운드   | `model_settings`                                                                                                                                            | 없음(결과를 저장하지 않음)                                                                          |
+| F1-11 모델 카드             | `models.json`                                                                                                                                               | 테이블 없음. `userData/cache/model-cards/` 파일 캐시(7일)                                           |
+| F1-12 문항 세트             | `test_sets`, `test_set_items`, `test_runs`, `test_results`, `recommendation_decisions`, `chat_sessions`, `leaderboard_*`(새 모델 제안)                      | `test_sets`, `test_set_items`                                                                       |
+| F2-1~F2-3 리더보드          | `leaderboard_*`, `models.json`(매칭)                                                                                                                        | `leaderboard_snapshots`, `leaderboard_entries`                                                      |
+| F3-1~F3-4 하드웨어          | `gpus.json`, `hardware_profile`                                                                                                                             | `hardware_profile`                                                                                  |
+| F4-1~F4-4 설치 모델         | `installed_models`, `models.json`                                                                                                                           | `installed_models`(F4-2는 hf 행 upsert와 등록 해제 `removed_at`, F4-4는 `added_by_session_id` 포함) |
+| F4-5 모델 삭제              | `installed_models`, `chat_sessions`(`chosen_ollama_tag`)                                                                                                    | `installed_models`(ollama 행 `removed_at`)                                                          |
+| F4-6 모델 실행 설정         | `model_settings`, `models.json`(`maxContext` 상한, 없는 모델은 Ollama `/api/show`)                                                                          | `model_settings`                                                                                    |
+| F5-1~F5-5 챗봇              | `chat_sessions`, `chat_messages`, `model_settings`(F5-4 실행 옵션), 카드가 가리키는 `recommendations`·`test_runs`·`test_results`·`recommendation_decisions` | `chat_sessions`, `chat_messages`(추천·테스트·결정·설치는 F1-3·F1-6·F1-8·F4-4를 거쳐 각 테이블에)    |
+| F5-6 답 잘림 안내           | `chat_messages.finish_reason`(0003), `test_results.finish_reason`(6.9)                                                                                      | 새 테이블 없음. 위 두 컬럼에 `'length'`를 기록                                                      |
+| F6-1·F6-2 자원·실행 중 모델 | 없음(Main 메모리, Ollama `/api/ps`)                                                                                                                         | 없음(12장)                                                                                          |
+| F6-3 사용량 통계, 요약 카드 | `chat_messages`, `test_results`, `chat_sessions`, `test_runs`, `installed_models`                                                                           | —                                                                                                   |
+| F6-4 Ollama 로그            | 없음(OS별 로그 파일·`journalctl`을 읽기만 함)                                                                                                               | 없음                                                                                                |
+| 설정                        | `settings`                                                                                                                                                  | `settings`                                                                                          |
 
 ## 10. 다른 기능 담당자에게 확인할 것
 
@@ -642,8 +670,8 @@ src/main/db/
 - [x] ID 규칙(3장) 합의 → 명세 11장 "엔티티 ID 타입 통일" 해결
 - [ ] 허용 `purpose`·`language` 값 목록 확정
 - [x] 추천 설명(F1-4) 결과 캐시 → Gemini 요약만 `recommendations.summary`에 저장한다(6.7, 0002). Ollama 설명은 저장하지 않는다
-- [x] 세트 저장·다시 채점(F1-12)에 필요한 채점 기준 → `test_results.rubric`에 저장(6.9, 0004)
-- [x] 테스트 응답 잘림(F5-6) 기록 → `test_results.finish_reason`에 저장(6.9, 0004)
+- [x] 세트 저장·다시 채점(F1-12)에 필요한 채점 기준 → `test_results.rubric`에 저장(6.9)
+- [x] 테스트 응답 잘림(F5-6) 기록 → `test_results.finish_reason`에 저장(6.9)
 - [x] F4-5로 모델을 지울 때 `model_settings` 행은 지우지 않는다(2026-12-03 결정). 같은 태그를 다시 받으면 예전 설정이 그대로 쓰인다. 명세 F4-5에 반영
 
 ## 12. 하지 않는 것

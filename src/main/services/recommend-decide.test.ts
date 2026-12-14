@@ -91,6 +91,7 @@ function result(
     tokensPerSec,
     responseText: '모델 응답 원문(보내면 안 됨)',
     error: latencyMs === null ? 'OLLAMA_TIMEOUT' : null,
+    finishReason: latencyMs === null ? 'error' : 'stop',
   };
 }
 
@@ -119,6 +120,7 @@ function summary(
     avgScore: total === 0 ? null : accuracyPct / 10,
     avgLatencyMs,
     avgTokensPerSec,
+    truncated: 0,
     ...overrides,
   };
 }
@@ -130,7 +132,7 @@ function setup(overrides: Partial<DecideDeps> = {}) {
     getRecommendation: (id) => (id === 3 ? REC : null),
     getRun: (id) => (id === 7 ? RUN : null),
     getResults: () => RESULTS,
-    loadKey: () => 'AIzaKEY',
+    loadKey: async () => 'AIzaKEY',
     generateJson: async <T>(req: GeminiJsonRequest<T>) => {
       requests.push(req);
       return req.parse({
@@ -276,7 +278,7 @@ describe('decideModel', () => {
   });
 
   it('후보의 태그 표기가 달라도(llama3.1 = llama3.1:latest) modelId를 찾는다', async () => {
-    const { deps } = setup({ loadKey: () => null });
+    const { deps } = setup({ loadKey: async () => null });
 
     const res = await decideModel(deps, INPUT);
 
@@ -287,7 +289,7 @@ describe('decideModel', () => {
   });
 
   it('키가 없으면 Gemini를 부르지 않고 규칙으로 정한다 (NO_KEY)', async () => {
-    const { deps, requests } = setup({ loadKey: () => null });
+    const { deps, requests } = setup({ loadKey: async () => null });
 
     const res = await decideModel(deps, INPUT);
 

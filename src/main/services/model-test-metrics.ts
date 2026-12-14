@@ -9,6 +9,8 @@ export type ItemOutcome = {
   // 타임아웃·연결 실패로 응답을 받지 못한 문항은 null
   latencyMs: number | null;
   tokensPerSec: number | null;
+  // length면 잘린 응답으로 센다. 모르면 생략하거나 null
+  finishReason?: string | null;
 };
 
 import type { TestModelSummary } from '../../shared/ipc';
@@ -85,6 +87,7 @@ export function summarizeModels(
       avgScore: score === null ? null : roundTo1(score),
       avgLatencyMs: latency === null ? null : Math.round(latency),
       avgTokensPerSec: speed === null ? null : roundTo1(speed),
+      truncated: mine.filter((o) => o.finishReason === 'length').length,
     };
   });
 }

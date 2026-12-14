@@ -6,7 +6,12 @@ import {
   MIN_PUSH_INTERVAL_MS,
   type ResourceMonitor,
 } from '../services/resource-monitor';
-import type { IpcResult, ResourceSample } from '../../shared/ipc';
+import type {
+  IpcResult,
+  ResourceSample,
+  UsageRange,
+  UsageResponse,
+} from '../../shared/ipc';
 import { fail, ok } from './result';
 
 const StartInputSchema = z.strictObject({
@@ -18,13 +23,39 @@ const StartInputSchema = z.strictObject({
     .optional(),
 });
 
+const UsageInputSchema = z.strictObject({
+  range: z.enum(['15m', '1h', '24h', '7d']),
+});
+
+// user.db를 열지 못했으면 null이다. 이때 usage는 INTERNAL_ERROR를 돌려준다.
+export type UsageQuery = (range: UsageRange) => UsageResponse;
+
 export type DashboardHandlerMonitor = Pick<
   ResourceMonitor,
   'startPush' | 'stopPush'
 >;
 
-export function createDashboardHandlers(monitor: DashboardHandlerMonitor) {
+export function createDashboardHandlers(
+  monitor: DashboardHandlerMonitor,
+  usage: UsageQuery | null = null,
+) {
   return {
+    async usage(raw: unknown): Promise<IpcResult<UsageResponse>> {
+      const input = UsageInputSchema.safeParse(raw);
+      if (!input.success) {
+        return fail('VALIDATION_ERROR', z.prettifyError(input.error));
+      }
+      if (!usage) {
+        return fail('INTERNAL_ERROR', '사용 기록을 열 수 없습니다');
+      }
+      try {
+        return ok(usage(input.data.range));
+      } catch (e) {
+        log.error('사용량 통계 조회 실패', e);
+        return fail('INTERNAL_ERROR', '사용량 통계를 불러오지 못했습니다');
+      }
+    },
+
     async start(
       raw: unknown,
     ): Promise<IpcResult<{ samples: ResourceSample[] }>> {

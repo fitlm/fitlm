@@ -11,6 +11,7 @@ function summary(over: Partial<TestModelSummary>): TestModelSummary {
     avgScore: 5,
     avgLatencyMs: 1000,
     avgTokensPerSec: 20,
+    truncated: 0,
     ...over,
   };
 }

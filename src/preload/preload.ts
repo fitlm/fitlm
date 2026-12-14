@@ -3,6 +3,7 @@ import {
   IPC,
   type ChatCompareProgress,
   type ChatSendChunk,
+  type CompareSendChunk,
   type ExplanationChunk,
   type FitlmApi,
   type InstalledPullProgress,
@@ -23,11 +24,13 @@ const api: FitlmApi = {
   models: {
     list: (input) => ipcRenderer.invoke(IPC.models.list, input),
     get: (input) => ipcRenderer.invoke(IPC.models.get, input),
+    getCard: (input) => ipcRenderer.invoke(IPC.models.getCard, input),
   },
   ollama: {
     status: () => ipcRenderer.invoke(IPC.ollama.status),
     openDownload: () => ipcRenderer.invoke(IPC.ollama.openDownload),
     unload: (input) => ipcRenderer.invoke(IPC.ollama.unload, input),
+    logs: (input) => ipcRenderer.invoke(IPC.ollama.logs, input),
   },
   gpus: {
     list: (input) => ipcRenderer.invoke(IPC.gpus.list, input),
@@ -35,6 +38,7 @@ const api: FitlmApi = {
   dashboard: {
     start: (input) => ipcRenderer.invoke(IPC.dashboard.start, input),
     stop: () => ipcRenderer.invoke(IPC.dashboard.stop),
+    usage: (input) => ipcRenderer.invoke(IPC.dashboard.usage, input),
     onMetrics: (callback) => {
       const listener = (_event: IpcRendererEvent, sample: ResourceSample) =>
         callback(sample);
@@ -48,6 +52,8 @@ const api: FitlmApi = {
     detect: (input) => ipcRenderer.invoke(IPC.hardware.detect, input),
     saveOverride: (input) =>
       ipcRenderer.invoke(IPC.hardware.saveOverride, input),
+    getConsent: () => ipcRenderer.invoke(IPC.hardware.getConsent),
+    setConsent: (input) => ipcRenderer.invoke(IPC.hardware.setConsent, input),
   },
   compat: {
     estimate: (input) => ipcRenderer.invoke(IPC.compat.estimate, input),
@@ -126,6 +132,9 @@ const api: FitlmApi = {
     pull: (input) => ipcRenderer.invoke(IPC.installed.pull, input),
     cancel: (input) => ipcRenderer.invoke(IPC.installed.pullCancel, input),
     remove: (input) => ipcRenderer.invoke(IPC.installed.remove, input),
+    unregister: (input) => ipcRenderer.invoke(IPC.installed.unregister, input),
+    checkUpdate: (input) =>
+      ipcRenderer.invoke(IPC.installed.checkUpdate, input),
     onPullProgress: (callback) => {
       const listener = (
         _event: IpcRendererEvent,
@@ -134,6 +143,22 @@ const api: FitlmApi = {
       ipcRenderer.on(IPC.installed.pullProgress, listener);
       return () => {
         ipcRenderer.removeListener(IPC.installed.pullProgress, listener);
+      };
+    },
+  },
+  modelSettings: {
+    get: (input) => ipcRenderer.invoke(IPC.modelSettings.get, input),
+    set: (input) => ipcRenderer.invoke(IPC.modelSettings.set, input),
+  },
+  compare: {
+    send: (input) => ipcRenderer.invoke(IPC.compare.send, input),
+    cancel: (input) => ipcRenderer.invoke(IPC.compare.sendCancel, input),
+    onSendChunk: (callback) => {
+      const listener = (_event: IpcRendererEvent, chunk: CompareSendChunk) =>
+        callback(chunk);
+      ipcRenderer.on(IPC.compare.sendChunk, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC.compare.sendChunk, listener);
       };
     },
   },

@@ -15,11 +15,13 @@ export const IPC = {
   models: {
     list: 'models:list',
     get: 'models:get',
+    getCard: 'models:getCard',
   },
   ollama: {
     status: 'ollama:status',
     openDownload: 'ollama:openDownload',
     unload: 'ollama:unload',
+    logs: 'ollama:logs',
   },
   gpus: {
     list: 'gpus:list',
@@ -28,10 +30,13 @@ export const IPC = {
     start: 'dashboard:start',
     stop: 'dashboard:stop',
     metrics: 'dashboard:metrics',
+    usage: 'dashboard:usage',
   },
   hardware: {
     detect: 'hardware:detect',
     saveOverride: 'hardware:saveOverride',
+    getConsent: 'hardware:getConsent',
+    setConsent: 'hardware:setConsent',
   },
   compat: {
     estimate: 'compat:estimate',
@@ -78,6 +83,19 @@ export const IPC = {
     pullProgress: 'installed:pull:progress',
     pullCancel: 'installed:pull:cancel',
     remove: 'installed:remove',
+    unregister: 'installed:unregister',
+    checkUpdate: 'installed:checkUpdate',
+  },
+  // F4-6 모델 실행 설정
+  modelSettings: {
+    get: 'modelSettings:get',
+    set: 'modelSettings:set',
+  },
+  // F1-10 비교 플레이그라운드
+  compare: {
+    send: 'compare:send',
+    sendChunk: 'compare:send:chunk',
+    sendCancel: 'compare:send:cancel',
   },
 } as const;
 
@@ -104,6 +122,41 @@ export type FallbackReason =
   | 'RATE_LIMITED'
   | 'TIMEOUT'
   | 'BAD_RESPONSE';
+
+// F6-3. 기간과 막대 하나의 크기: 15m=1분×15, 1h=5분×12, 24h=1시간×24, 7d=1일×7
+export type UsageRange = '15m' | '1h' | '24h' | '7d';
+
+// F6-3. 요청 수에는 오류·멈춘 응답도 들어간다. 평균은 값이 있는 응답만으로 내고, 하나도 없으면 null이다.
+// 토큰 수는 아는 응답만 더한다(Gemini 상담은 모를 수 있고, 테스트 결과는 저장하지 않는다).
+export type UsageStats = {
+  requests: number;
+  promptTokens: number;
+  completionTokens: number;
+  avgTokensPerSec: number | null;
+  avgTtftMs: number | null;
+  // finishReason이 length인 응답 수(F5-6). 채팅과 테스트 문항을 함께 센다
+  truncated: number;
+};
+
+// at은 막대의 시작 시각(ISO). 내 PC 시간대 기준으로 맞춘다(1일 막대는 자정부터).
+export type UsageBucket = UsageStats & { at: string };
+
+export type UsageModelStats = {
+  provider: ChatProvider;
+  model: string;
+  requests: number;
+  completionTokens: number;
+  avgTokensPerSec: number | null;
+};
+
+// buckets는 오래된 순이고 빈 구간도 0으로 들어 있다. 마지막 막대는 진행 중인 구간이다.
+// byModel은 요청 수가 많은 순이다.
+export type UsageResponse = {
+  range: UsageRange;
+  buckets: UsageBucket[];
+  totals: UsageStats;
+  byModel: UsageModelStats[];
+};
 
 // F6-1. 측정할 수 없는 값은 0이 아니라 null이다(화면은 "이 PC에서는 측정할 수 없음").
 export type GpuSample = {
@@ -237,17 +290,25 @@ export type RecommendInput = {
   hardware?: HardwareInput;
   // 챗봇 상담(F5-3)이 정리한 사용자 문제 요약. Gemini 추천 근거로만 쓰고 저장하지 않는다(최대 2,000자)
   problemSummary?: string;
+  // true면 Hugging Face에서 후보를 넓힌다(F1-3 "후보 넓히기"). Gemini 키가 있을 때만 하고 기본은 false.
+  // 미래 확장으로 두어 지금은 챗봇 추천(chat:recommend)도 false로 부른다(2026-12-12)
+  expandCandidates?: boolean;
 };
+
+// catalog: 기준 데이터(models.json), hf: 후보 넓히기로 Hugging Face에서 찾은 모델(modelId가 "hf:{저장소}")
+export type RecommendationOrigin = 'catalog' | 'hf';
 
 export type RecommendationCandidate = {
   modelId: ModelId;
+  origin: RecommendationOrigin;
   model: string;
   quantization: string;
   requiredBytes: number;
   usagePct: number;
   status: 'ok' | 'tight';
+  // 빈 배열이면 지원 언어를 모른다(hf 후보)
   languages: string[];
-  // 최신 LMArena 점수. 리더보드에 없으면 null.
+  // 최신 LMArena 점수. 리더보드에 없으면 null(hf 후보는 늘 null).
   score: number | null;
   ollamaTag: string | null;
   // Gemini가 준 이유. 규칙 추천이면 null.
@@ -322,7 +383,12 @@ export type TestItemResult = {
   tokensPerSec: number | null;
   responseText: string | null;
   error: 'OLLAMA_TIMEOUT' | null;
+  // 응답이 끝난 이유. length는 길이 제한으로 잘린 답(F5-6 "잘림"), error는 타임아웃.
+  // 끝난 이유를 저장하기 전(0006 이전)에 돌린 문항이면 null
+  finishReason: TestFinishReason | null;
 };
+
+export type TestFinishReason = 'stop' | 'length' | 'error';
 
 export type TestModelSummary = {
   ollamaTag: string;
@@ -335,6 +401,8 @@ export type TestModelSummary = {
   // 응답을 하나도 받지 못하면 null
   avgLatencyMs: number | null;
   avgTokensPerSec: number | null;
+  // 길이 제한으로 잘린 응답 수(F5-6, 결과 화면의 "잘린 응답 n개")
+  truncated: number;
 };
 
 export type TestRunResult = {
@@ -399,6 +467,22 @@ export type LeaderboardDiffResponse = {
   changed: ScoreChange[];
 };
 
+// F6-4. file: macOS·Windows의 server.log, journal: Linux systemd 저널
+export type OllamaLogSource = 'file' | 'journal';
+
+// nextOffset은 앱이 정한 이어 읽기 위치라 화면은 해석하지 않고 다음 요청의 fromOffset으로 그대로 넘긴다.
+// reset이 true면 로그가 바뀌어(파일 교체 등) 이어 읽지 못하고 마지막 500줄을 새로 담았으니
+// 화면은 보여 주던 내용을 비우고 text로 바꾼다.
+export type OllamaLogs = {
+  source: OllamaLogSource;
+  // 파일 경로나 읽은 명령. 화면에 "로그 위치"로 보여 준다
+  path: string;
+  // 끝난 줄만 담는다. 새 줄이 없으면 빈 문자열
+  text: string;
+  nextOffset: string;
+  reset: boolean;
+};
+
 // F1-5: running이 false일 때 installed로 '꺼짐'과 '미설치'를 구분한다.
 export type OllamaStatus = {
   installed: boolean;
@@ -429,6 +513,45 @@ export type ModelVariant = {
 export type ModelDetail = ModelSummary & {
   hfRepoId: string | null;
   variants: ModelVariant[];
+};
+
+// F1-11. 기준 데이터 값에 Hugging Face config의 구조 이름을 더한다. 받지 못하면 architecture만 null이다.
+export type ModelCardConfig = {
+  paramsB: number;
+  architecture: string | null;
+  numLayers: number;
+  numKvHeads: number;
+  headDim: number;
+  maxContext: number;
+  license: string;
+};
+
+// Modelfile PARAMETER 값. 숫자로 읽히면 number, 같은 키가 여러 줄이면(stop 등) 배열이다.
+export type OllamaOptionValue = string | number | Array<string | number>;
+
+// F1-11. 이 모델의 양자화 중 Ollama에 설치된 첫 태그의 /api/show 정보
+export type ModelCardOllama = {
+  ollamaTag: string;
+  // Ollama 표기 그대로("8.2B")
+  parameterSize: string | null;
+  quantization: string | null;
+  template: string | null;
+  defaultOptions: Record<string, OllamaOptionValue>;
+};
+
+// F1-11. readme는 마크다운 원문(최대 200KB)이라 렌더러가 sanitize해서 보여 준다.
+// offline이면 Hugging Face에서 새로 받지 못해 지난 캐시나 기준 데이터 값만 담았다.
+export type ModelCard = {
+  modelId: ModelId;
+  hfRepoId: string | null;
+  hfUrl: string | null;
+  readme: string | null;
+  config: ModelCardConfig;
+  // Ollama가 꺼져 있거나 설치하지 않았으면 null
+  ollama: ModelCardOllama | null;
+  // Hugging Face에서 받은 시각(ISO). 한 번도 받지 못했으면 null
+  fetchedAt: string | null;
+  offline: boolean;
 };
 
 // 생략한 조건은 거르지 않는다.
@@ -558,8 +681,14 @@ export type InstalledModel = {
   sizeBytes: number;
   // source가 hf일 때만 값이 있다
   filePath: string | null;
+  // source가 hf일 때 사용자가 넣은 Hugging Face 저장소(owner/repo). 넣지 않았거나 ollama면 null.
+  // 업데이트 확인(F4-3)이 이 저장소와 비교한다
+  hfRepoId: string | null;
   // 설치 중이면 null. installed:scan은 삭제되지 않은 항목만 돌려준다
   removedAt: string | null;
+  // 저장하지 않고 응답할 때 계산한다. hf는 filePath가 지금 일반 파일인지, ollama는 null.
+  // false여도 자동으로 빼지 않는다(외장·네트워크 드라이브가 잠시 빠졌을 수 있다).
+  fileFound: boolean | null;
 };
 
 // F4-2. installed:create 요청. 파일 크기는 Main이 읽으므로 받지 않는다
@@ -567,8 +696,65 @@ export type InstalledCreateRequest = {
   modelId: ModelId;
   quantization: string;
   revisionSha?: string;
+  // 파일을 받은 Hugging Face 저장소. 주소(https://huggingface.co/owner/repo/...)나 owner/repo를 그대로 보내면
+  // Main이 owner/repo로 바꾼다. 생략하거나 빈 문자열이면 저장소 없음(업데이트 확인은 판정하지 않음)
+  hfRepoId?: string;
   // 절대 경로. installed:selectFile이 돌려준 값을 그대로 쓴다
   filePath: string;
+};
+
+// F4-2. installed:create 응답. 같은 파일(실제 경로가 같음)이 이미 등록돼 있으면 그 행을 입력으로 고치고
+// created: false다. 이때 item.id·installedAt은 기존 값이다.
+export type InstalledCreateResponse = {
+  item: InstalledModel;
+  created: boolean;
+};
+
+// F4-2. installed:unregister 요청. hf 행의 id(InstalledModel.id)
+export type InstalledUnregisterRequest = {
+  installedId: number;
+};
+
+// F4-3. installed:checkUpdate 요청. 설치 항목 id(InstalledModel.id)
+export type InstalledCheckUpdateRequest = {
+  installedId: number;
+};
+
+// F4-3. 업데이트를 판정하지 못한 이유. 판정했으면 null이다.
+// - no_source: hf 행에 저장소가 없다(등록 때 넣지 않음)
+// - source_not_found: 저장소·태그가 없거나 접근할 수 없다(삭제와 비공개를 구분할 수 없다).
+//   ollama 행은 공개 레지스트리 밖의 이름(hf.co/…, 개인 레지스트리)과, 레지스트리에 없는 이름으로
+//   로컬에서 만든 모델(ollama create·cp)도 여기다
+// - file_not_matched: 저장소에서 이 파일의 후속 파일을 하나로 정하지 못했거나,
+//   이 파일이 그 저장소에서 받은 것인지 확인하지 못했다
+export type UpdateUndeterminedReason =
+  | 'no_source'
+  | 'source_not_found'
+  | 'file_not_matched';
+
+// hf는 후속 파일(저장소 안 경로). ollama는 로컬에 없는 레이어이고 fileName은 레이어 종류(model, template 등)다
+export type UpdateChangedFile = {
+  fileName: string;
+  sizeBytes: number;
+};
+
+// F4-3. installed:checkUpdate 응답
+export type UpdateCheckResponse = {
+  // 계산하지 않았으면(no_source) null. hf는 로컬 파일 sha256의 앞 12자, ollama는 설치 digest의 앞 12자
+  installedRevision: string | null;
+  // 판정하지 못했으면 null. hf는 최신 파일 sha256의 앞 12자.
+  // ollama는 레지스트리 태그 digest의 앞 12자(list 태그면 llamacpp 자식의 digest)이고,
+  // list의 다른 자식(Apple Silicon의 mlx 자식)과 같아 최신이면 설치 digest의 앞 12자다.
+  latestRevision: string | null;
+  // 판정하지 못했으면 false
+  hasUpdate: boolean;
+  // 업데이트에 받아야 할 것. 업데이트가 없거나 셀 수 없으면 빈 배열
+  changedFiles: UpdateChangedFile[];
+  // changedFiles 크기의 합. 업데이트가 없으면 0, 셀 수 없으면 null
+  // (ollama: 로컬 Ollama에 물을 수 없거나, macOS에서 manifest list 태그라 어느 자식을 받을지 모르거나,
+  // 크기를 셀 자식 manifest를 받지 못함). ollama는 업데이트여도 레이어가 모두 로컬에 있으면 0이다
+  downloadSizeBytes: number | null;
+  undeterminedReason: UpdateUndeterminedReason | null;
 };
 
 // F4-4. installed:pull 요청. sessionId는 챗봇 비교 단계에서 받을 때만 보낸다
@@ -588,6 +774,36 @@ export type InstalledRemoveRequest = {
 export type InstalledRemoveResponse = {
   ollamaTag: string;
   freedBytes: number;
+};
+
+// F4-6. 모델별 실행 옵션. null이면 기본값을 쓴다(해결 대화는 세션 문맥 길이(최소 8,192), 비교 플레이그라운드는 8,192).
+// 지금은 문맥 길이만 있다. 나머지 옵션은 미래 확장이다(명세 13장).
+export type ModelSettings = {
+  numCtx: number | null;
+};
+
+export type ModelSettingsGetRequest = {
+  ollamaTag: string;
+};
+
+// F4-6. settings는 부분 업데이트다. 없는 키는 그대로 두고, null인 키는 기본값으로 되돌린다.
+export type ModelSettingsSetRequest = {
+  ollamaTag: string;
+  settings: Partial<ModelSettings>;
+};
+
+export type ModelSettingsResponse = {
+  // 요청한 태그(앞뒤 공백 제거)
+  ollamaTag: string;
+  settings: ModelSettings;
+  // 문맥 길이 입력 범위. max는 models.json의 maxContext이고, 카탈로그 밖 모델은 Ollama가 알려 준 값이다.
+  // 어느 쪽이든 1,048,576(앱 전체 최대)을 넘지 않는다. 알 수 없으면(Ollama가 꺼져 있거나 모델 정보에 없음) null이고,
+  // 그때도 1,048,576보다 큰 값은 저장할 수 없다
+  numCtxRange: { min: number; max: number | null };
+  // 메모리 미리 보기(compat:estimate)에 넘길 모델과 양자화. 카탈로그 모델이면 그 변형, hf.co 태그면 hf: id와 양자화(F1-3).
+  // 그 밖의 카탈로그 밖 모델이면 둘 다 null. hf: 모델의 compat:estimate는 네트워크 오류로 실패할 수 있다
+  modelId: ModelId | null;
+  quantization: string | null;
 };
 
 // F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다.
@@ -614,6 +830,44 @@ export type ChatSendChunk = {
   message?: ChatMessage;
 };
 
+// F1-10. 설치된 두 모델에 같은 질문을 순서대로 보낸다. 결과는 저장하지 않는다.
+export type CompareSendInput = {
+  // 설치된 Ollama 태그 정확히 2개(서로 달라야 한다). 이 순서대로 생성한다
+  modelTags: [string, string];
+  // 1~8,000자
+  prompt: string;
+  // 시스템 지시문(선택, 최대 8,000자)
+  system?: string;
+};
+
+// 모델 하나의 결과. 취소·실패해도 받은 데까지 content에 담는다.
+export type CompareModelResult = {
+  content: string;
+  // length는 길이 제한으로 잘린 답(F5-6 "잘림" 표시)
+  finishReason: 'stop' | 'length' | 'cancelled' | 'error';
+  // finishReason이 error일 때 OLLAMA_TIMEOUT·OLLAMA_UNAVAILABLE·INTERNAL_ERROR, 아니면 null
+  error: string | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  // 모델을 메모리에 올린 시간(Ollama load_duration)
+  loadMs: number | null;
+  // 요청부터 첫 토큰까지. 토큰을 받지 못했으면 null
+  ttftMs: number | null;
+  latencyMs: number | null;
+  tokensPerSec: number | null;
+};
+
+// 모델별 토큰 조각. 모델마다 마지막에 done: true 조각(text는 빈 문자열)이 한 번 오고 result가 있다.
+// 첫 모델의 done 조각이 오기 전까지 두 번째 모델은 "앞 모델 생성이 끝나면 시작" 상태다.
+// 취소하면 아직 시작하지 않은 모델도 finishReason: cancelled로 done 조각을 보낸다.
+export type CompareSendChunk = {
+  compareId: string;
+  ollamaTag: string;
+  text: string;
+  done: boolean;
+  result?: CompareModelResult;
+};
+
 export type FitlmApi = {
   settings: {
     get: <K extends AppSettingKey>(input: {
@@ -636,12 +890,17 @@ export type FitlmApi = {
       input?: ModelListInput,
     ) => Promise<IpcResult<{ items: ModelSummary[] }>>;
     get: (input: { modelId: ModelId }) => Promise<IpcResult<ModelDetail>>;
+    // 네트워크를 쓰므로 상세 화면의 "모델 카드" 탭을 열 때 따로 부른다.
+    getCard: (input: { modelId: ModelId }) => Promise<IpcResult<ModelCard>>;
   };
   ollama: {
     status: () => Promise<IpcResult<OllamaStatus>>;
     openDownload: () => Promise<IpcResult<null>>;
     // 메모리에서 내린다(F6-2). 테스트·해결 대화가 이 모델로 생성 중이면 LOCAL_MODEL_BUSY.
     unload: (input: { ollamaTag: string }) => Promise<IpcResult<null>>;
+    // F6-4. 처음엔 마지막 500줄, fromOffset을 주면 그 뒤에 추가된 줄만. 볼 수 없으면 LOG_UNAVAILABLE
+    // (message에 로그 위치·권한 안내가 있다).
+    logs: (input?: { fromOffset?: string }) => Promise<IpcResult<OllamaLogs>>;
   };
   dashboard: {
     // 최근 30분 버퍼를 돌려주고 이후 intervalMs(1,000~10,000, 기본 2,000)마다 onMetrics로 보낸다.
@@ -652,6 +911,8 @@ export type FitlmApi = {
     // 보내기를 멈추고 5초 수집으로 돌아간다.
     stop: () => Promise<IpcResult<null>>;
     onMetrics: (callback: (sample: ResourceSample) => void) => () => void;
+    // F6-3. 챗봇 메시지(F5-5)와 테스트 결과(F1-6)를 기간별로 모은다.
+    usage: (input: { range: UsageRange }) => Promise<IpcResult<UsageResponse>>;
   };
   gpus: {
     // 번들 GPU 목록을 이름·별칭 부분 일치로 검색한다. 결과 순서는 기준 데이터 순서다.
@@ -670,6 +931,11 @@ export type FitlmApi = {
     saveOverride: (
       input: HardwareOverrideInput | null,
     ) => Promise<IpcResult<HardwareProfile>>;
+    // F3-1 하드웨어 정보 수집 동의. null은 아직 묻지 않음. 동의하지 않으면 자동 감지(detect의 새 감지,
+    // saveOverride(null))는 HARDWARE_CONSENT_REQUIRED이고, 수동 보정은 OS·CPU·RAM 기본값으로 저장된다.
+    getConsent: () => Promise<IpcResult<{ granted: boolean | null }>>;
+    // false(거부·철회)면 저장된 사양(감지·보정 모두)을 지운다.
+    setConsent: (input: { granted: boolean }) => Promise<IpcResult<null>>;
   };
   compat: {
     // F3-4. 양자화×문맥 길이별 필요 메모리·판정·예상 속도.
@@ -778,11 +1044,28 @@ export type FitlmApi = {
     // 오류: INTERNAL_ERROR(대화상자를 열지 못함).
     selectFile: () => Promise<IpcResult<{ filePath: string } | null>>;
     // Ollama 밖에서 받은 GGUF 파일을 source 'hf'로 등록한다(F4-2). sizeBytes는 Main이 파일에서 읽는다.
+    // 저장하는 filePath는 링크와 ..을 푼 실제 경로다. 같은 파일이 이미 등록돼 있으면 그 행을 고치고
+    // created: false를 돌려준다(목록에서 같은 id 항목을 바꾼다).
     // 오류: VALIDATION_ERROR(절대 경로·.gguf가 아니거나 형식 오류), MODEL_NOT_FOUND(없는 modelId),
     // FILE_NOT_FOUND(없거나 읽을 수 없거나 일반 파일이 아님), INTERNAL_ERROR.
     create: (
       input: InstalledCreateRequest,
-    ) => Promise<IpcResult<InstalledModel>>;
+    ) => Promise<IpcResult<InstalledCreateResponse>>;
+    // hf 행을 목록에서 뺀다(removedAt만 찍음, F4-2). GGUF 파일은 지우지 않고, 파일이 없어도 뺄 수 있다.
+    // "파일 다시 선택"은 selectFile → create → 옛 id unregister로 한다.
+    // 오류: VALIDATION_ERROR(형식 오류, ollama 행 id는 remove로 지움),
+    // INSTALLED_NOT_FOUND(없거나 이미 뺀 id), INTERNAL_ERROR.
+    unregister: (input: InstalledUnregisterRequest) => Promise<IpcResult<null>>;
+    // 설치 항목의 새 버전을 확인한다(F4-3). 판정하지 못하면 오류가 아니라 undeterminedReason으로 알린다.
+    // hf 행은 로컬 파일의 sha256을 계산해(크기·수정 시각이 같으면 저장한 값을 씀) 등록 때 넣은 저장소와 비교한다.
+    // 큰 파일의 첫 확인은 해시 계산만큼 걸린다.
+    // ollama 행은 마지막 스캔의 digest를 Ollama 레지스트리 태그와 비교한다. Ollama가 꺼져 있어도 판정하고,
+    // 그때 업데이트면 받을 크기(downloadSizeBytes)만 null이다.
+    // 오류: VALIDATION_ERROR, INSTALLED_NOT_FOUND(없거나 뺀 id), FILE_NOT_FOUND(hf 행의 로컬 파일이 없음),
+    // NETWORK_UNAVAILABLE, UPSTREAM_RATE_LIMITED, INTERNAL_ERROR.
+    checkUpdate: (
+      input: InstalledCheckUpdateRequest,
+    ) => Promise<IpcResult<UpdateCheckResponse>>;
     // 모델 받기를 시작하고 jobId를 바로 돌려준다(F4-4). 진행은 onPullProgress로 온다.
     // 받기 전에 compat:estimate로 판정하는 것은 화면 몫이다. 줄 서서 하나씩 받는다.
     // 같은 태그를 다시 부르면 진행 중인 jobId를 돌려준다.
@@ -805,5 +1088,30 @@ export type FitlmApi = {
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,
     ) => () => void;
+  };
+  modelSettings: {
+    // 모델의 실행 설정과 입력 범위를 읽는다(F4-6). 저장하지 않은 값은 null이다.
+    // 카탈로그 밖 모델은 상한을 Ollama에 묻고, Ollama가 꺼져 있거나 모델이 없으면 상한만 null이다.
+    // 오류: VALIDATION_ERROR, INTERNAL_ERROR.
+    get: (
+      input: ModelSettingsGetRequest,
+    ) => Promise<IpcResult<ModelSettingsResponse>>;
+    // 일부만 저장한다(F4-6). 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)의 다음 요청부터 쓰고, 테스트(F1-6)에는 쓰지 않는다.
+    // 문맥 길이가 compat:estimate 판정으로 no여도 저장한다(경고는 화면 몫).
+    // 오류: VALIDATION_ERROR(범위 밖), INSTALLED_NOT_FOUND(카탈로그 밖 모델이 Ollama에 없음),
+    // OLLAMA_UNAVAILABLE·OLLAMA_TIMEOUT(카탈로그 밖 모델의 상한을 확인하지 못함), INTERNAL_ERROR.
+    set: (
+      input: ModelSettingsSetRequest,
+    ) => Promise<IpcResult<ModelSettingsResponse>>;
+  };
+  compare: {
+    // 생성은 뒤에서 하고 compareId를 바로 돌려준다
+    send: (
+      input: CompareSendInput,
+    ) => Promise<IpcResult<{ compareId: string }>>;
+    // 끝났거나 없는 compareId여도 ok
+    cancel: (input: { compareId: string }) => Promise<IpcResult<null>>;
+    // 구독 해제 함수를 돌려준다.
+    onSendChunk: (callback: (chunk: CompareSendChunk) => void) => () => void;
   };
 };
