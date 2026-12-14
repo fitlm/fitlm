@@ -68,6 +68,7 @@ function toTagsResponse(
 }
 
 // hf.co/{저장소}:{양자화} → hf:{저장소}. 저장소는 태그에 적힌 대소문자 그대로 쓴다.
+// Ollama는 처음 받을 때의 대소문자를 남기므로, 이 id를 후보와 비교하는 곳은 대소문자를 무시해야 한다.
 export function matchHfTag(rawTag: string): string | null {
   const parsed = parseHfTag(rawTag);
   return parsed ? `${HF_ID_PREFIX}${parsed.repoId}` : null;
