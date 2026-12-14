@@ -146,6 +146,10 @@ const api: FitlmApi = {
       };
     },
   },
+  modelSettings: {
+    get: (input) => ipcRenderer.invoke(IPC.modelSettings.get, input),
+    set: (input) => ipcRenderer.invoke(IPC.modelSettings.set, input),
+  },
   compare: {
     send: (input) => ipcRenderer.invoke(IPC.compare.send, input),
     cancel: (input) => ipcRenderer.invoke(IPC.compare.sendCancel, input),

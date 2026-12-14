@@ -41,6 +41,7 @@ const SHOW: OllamaShowResult = {
   quantization: 'Q8_0',
   template: '{{ .Prompt }}',
   parameters: 'temperature 0.6',
+  contextLength: 40960,
 };
 
 function entry(overrides: Partial<ModelCardCacheEntry> = {}) {

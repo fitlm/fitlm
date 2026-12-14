@@ -7,6 +7,7 @@ import { registerCompareIpc } from './ipc/compare';
 import { registerChatIpc } from './ipc/chat';
 import { registerGeminiIpc } from './ipc/gemini';
 import { registerSettingsIpc } from './ipc/settings';
+import { registerModelSettingsIpc } from './ipc/model-settings';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
 import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
@@ -136,8 +137,17 @@ app.whenReady().then(async () => {
   const pullManager = new PullManager({
     streamFactory: (tag, signal) => ollama.pullStream({ model: tag, signal }),
   });
-  registerChatIpc(userDb, gemini, localModelLock, testRunner, pullManager);
-  registerCompareIpc(localModelLock);
+  // 모델 실행 설정(F4-6)의 문맥 길이는 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)에만 쓴다
+  const modelNumCtx = registerModelSettingsIpc(userDb);
+  registerChatIpc(
+    userDb,
+    gemini,
+    localModelLock,
+    testRunner,
+    pullManager,
+    modelNumCtx,
+  );
+  registerCompareIpc(localModelLock, modelNumCtx);
   const installed = registerInstalledIpc(userDb, pullManager, localModelLock);
   // 창을 닫아도 받기를 이어 가고, 끝나면 OS 알림을 띄운다(명세 F4-4).
   pullBackground = createPullBackground({

@@ -112,6 +112,8 @@ export type ChatServiceDeps = {
   // 카드 메시지(F5-3)의 내용을 채운다. 없으면 카드는 content의 id만 갖는다
   getRecommendation?: (id: number) => RecommendationResponse | null;
   getDecision?: (id: number) => DecisionResponse | null;
+  // 모델 실행 설정(F4-6)의 문맥 길이. 없거나 null이면 세션 값을 쓴다
+  modelNumCtx?: (ollamaTag: string) => number | null;
   now?: () => Date;
   monotonicNow?: () => number;
 };
@@ -357,7 +359,9 @@ export class ChatService {
     try {
       const createdAt = this.stamp();
       const history = this.deps.repo.listStageMessages(session.id, 'solve');
-      const numCtx = chatContextLength(session.intake);
+      // 적용 순서는 모델 설정 → 세션 값(명세 F4-6)
+      const numCtx =
+        this.deps.modelNumCtx?.(model) ?? chatContextLength(session.intake);
       const request = buildSolveRequest({
         problemSummary: session.problemSummary,
         history,

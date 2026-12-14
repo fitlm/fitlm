@@ -32,6 +32,8 @@ export type ComparePlaygroundDeps = {
   chatStream: (request: OllamaChatStreamRequest) => Promise<OllamaChatResult>;
   localModelLock: Pick<LocalModelLock, 'acquire'>;
   onChunk: (chunk: CompareSendChunk) => void;
+  // 모델 실행 설정(F4-6)의 문맥 길이. 없거나 null이면 PLAYGROUND_NUM_CTX
+  modelNumCtx?: (ollamaTag: string) => number | null;
   newId?: () => string;
   monotonicNow?: () => number;
 };
@@ -119,7 +121,9 @@ export class ComparePlayground {
       const res = await this.deps.chatStream({
         model: ollamaTag,
         messages,
-        options: { num_ctx: PLAYGROUND_NUM_CTX },
+        options: {
+          num_ctx: this.deps.modelNumCtx?.(ollamaTag) ?? PLAYGROUND_NUM_CTX,
+        },
         signal,
         onChunk: (text) => {
           if (signal.aborted) return;

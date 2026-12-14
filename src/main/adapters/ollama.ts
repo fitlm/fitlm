@@ -67,13 +67,15 @@ export type OllamaRunningModel = {
   expiresAt: string | null;
 };
 
-// /api/show. 모델 카드(F1-11)에 쓰는 로컬 정보
+// /api/show. 모델 카드(F1-11)와 실행 설정 상한(F4-6)에 쓰는 로컬 정보
 export type OllamaShowResult = {
   parameterSize: string | null;
   quantization: string | null;
   template: string | null;
   // Modelfile PARAMETER 줄 원문("stop \"<|im_end|>\"\ntemperature 0.6")
   parameters: string | null;
+  // 모델이 학습한 최대 문맥 길이(model_info의 {general.architecture}.context_length). 없으면 null
+  contextLength: number | null;
 };
 
 export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
@@ -153,6 +155,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// model_info 키는 아키텍처 이름이 앞에 붙는다("llama.context_length").
+function readContextLength(modelInfo: unknown): number | null {
+  if (!isRecord(modelInfo)) return null;
+  const arch = stringOrNull(modelInfo['general.architecture']);
+  if (!arch) return null;
+  const value = modelInfo[`${arch}.context_length`];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
 }
 
 async function* streamResponseBody(
@@ -500,6 +513,7 @@ export function createOllamaClient(
         quantization: stringOrNull(details.quantization_level),
         template: stringOrNull(body.template),
         parameters: stringOrNull(body.parameters),
+        contextLength: readContextLength(body.model_info),
       };
     },
 
