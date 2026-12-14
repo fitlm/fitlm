@@ -8,6 +8,7 @@ import type {
   ModelSettingsResponse,
   ModelSettingsSetRequest,
 } from '../../shared/ipc';
+import { HF_ID_PREFIX, HF_QUANTIZATIONS, parseHfTag } from './hf-candidates';
 import { InstalledNotFoundError } from './installed-remove';
 import { normalizeOllamaTag } from './installed-sync';
 
@@ -58,6 +59,30 @@ function findCatalogVariant(
     }
   }
   return null;
+}
+
+type PreviewTarget = { modelId: string; quantization: string };
+
+// hf.co/{저장소}:{양자화} 태그를 메모리 미리 보기(compat:estimate)에 넘길 hf: id와 양자화로 바꾼다(F1-3).
+// compat:estimate는 양자화 이름을 그대로 비교하므로 후보 넓히기가 쓰는 이름(Q4_K_M 등)으로 맞추고,
+// 후보 넓히기가 다루지 않는 양자화(IQ4_XS 등)면 판정할 수 없어 null이다.
+function hfPreviewTarget(ollamaTag: string): PreviewTarget | null {
+  const parsed = parseHfTag(ollamaTag);
+  if (!parsed) return null;
+  const wanted = parsed.quantization.toUpperCase();
+  const quantization = HF_QUANTIZATIONS.find((q) => q === wanted);
+  return quantization
+    ? { modelId: `${HF_ID_PREFIX}${parsed.repoId}`, quantization }
+    : null;
+}
+
+function previewTargetOf(
+  catalog: CatalogVariant | null,
+  ollamaTag: string,
+): PreviewTarget | null {
+  return catalog
+    ? { modelId: catalog.modelId, quantization: catalog.quantization }
+    : hfPreviewTarget(ollamaTag);
 }
 
 // 모델이 알려 준 상한을 앱 최대로 자른다. 모르면 null 그대로 둔다(응답에서 "모름"을 알리려고).
@@ -142,12 +167,13 @@ export class ModelSettingsService {
     max: number | null,
     numCtx: number | null | undefined,
   ): ModelSettingsResponse {
+    const preview = previewTargetOf(catalog, ollamaTag);
     return {
       ollamaTag,
       settings: { numCtx: numCtx ?? null },
       numCtxRange: { min: NUM_CTX_MIN, max },
-      modelId: catalog?.modelId ?? null,
-      quantization: catalog?.quantization ?? null,
+      modelId: preview?.modelId ?? null,
+      quantization: preview?.quantization ?? null,
     };
   }
 }

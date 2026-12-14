@@ -87,13 +87,45 @@ describe('ModelSettingsService', () => {
       expect(showCalls).toEqual([]);
     });
 
-    it('카탈로그 밖 모델은 Ollama가 알려 준 상한을 쓰고 모델 정보는 null', async () => {
+    it('hf.co 모델은 Ollama가 알려 준 상한을 쓰고, 미리 보기용 hf: id와 양자화를 돌려준다', async () => {
       await expect(service.get(HF_TAG)).resolves.toEqual({
         ollamaTag: HF_TAG,
         settings: { numCtx: null },
         numCtxRange: { min: NUM_CTX_MIN, max: 8192 },
-        modelId: null,
-        quantization: null,
+        modelId: 'hf:someone/Some-Model-GGUF',
+        quantization: 'Q4_K_M',
+      });
+    });
+
+    it('hf.co 태그의 양자화는 후보 넓히기가 쓰는 이름으로 맞추고, 저장소는 태그에 적힌 그대로 쓴다', async () => {
+      await expect(
+        service.get('hf.co/someone/some-model-gguf:q8_0'),
+      ).resolves.toMatchObject({
+        modelId: 'hf:someone/some-model-gguf',
+        quantization: 'Q8_0',
+      });
+    });
+
+    it('후보 넓히기가 다루지 않는 양자화의 hf.co 모델과 그 밖의 카탈로그 밖 모델은 모델 정보가 null', async () => {
+      for (const tag of [
+        'hf.co/someone/Some-Model-GGUF:IQ4_XS',
+        'my-custom-model:latest',
+      ]) {
+        await expect(service.get(tag)).resolves.toMatchObject({
+          numCtxRange: { min: NUM_CTX_MIN, max: 8192 },
+          modelId: null,
+          quantization: null,
+        });
+      }
+    });
+
+    it('hf.co 모델은 저장할 때도 미리 보기용 hf: id와 양자화를 돌려준다', async () => {
+      await expect(
+        service.set({ ollamaTag: HF_TAG, settings: { numCtx: 4096 } }),
+      ).resolves.toMatchObject({
+        settings: { numCtx: 4096 },
+        modelId: 'hf:someone/Some-Model-GGUF',
+        quantization: 'Q4_K_M',
       });
     });
 
