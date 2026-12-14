@@ -553,12 +553,12 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 | `numCtx`             | `num_ctx`   | 1,024 ~ 모델 상한 | 해결 대화는 세션 `intake.contextLength`(최소 8,192), 없으면 8,192. 비교 플레이그라운드는 8,192 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다 |
 
 - **모델 상한**: `models.json`에 있는 태그면 그 모델의 `maxContext`, 없는 태그(`hf.co/…`, 사용자가 만든 모델)면 Ollama `POST /api/show`의 `model_info`에 있는 `{general.architecture}.context_length`다. 어느 쪽이든 앱 전체의 문맥 길이 최대인 1,048,576(F1-3 입력, F3-4 판정과 같음)을 넘지 않는다.
-- `modelSettings:get`: `{ ollamaTag }` → `{ ollamaTag, settings, numCtxRange: { min, max }, modelId, quantization }`. `settings`에서 저장하지 않은 키는 null이다. `max`는 위 모델 상한이고, 카탈로그 밖 모델인데 Ollama가 꺼져 있거나 그 모델이 없으면 null이다(저장된 값은 그대로 돌려준다). `modelId`·`quantization`은 메모리 미리 보기에 넘길 카탈로그 변형이고, 카탈로그 밖 모델이면 null이다.
+- `modelSettings:get`: `{ ollamaTag }` → `{ ollamaTag, settings, numCtxRange: { min, max }, modelId, quantization }`. `settings`에서 저장하지 않은 키는 null이다. `max`는 위 모델 상한이고, 카탈로그 밖 모델인데 Ollama가 꺼져 있거나 그 모델이 없으면 null이다(저장된 값은 그대로 돌려준다). `modelId`·`quantization`은 메모리 미리 보기에 넘길 모델과 양자화다. 카탈로그 모델이면 그 변형이고, `hf.co/{저장소}:{양자화}` 태그면 `hf:{저장소}`(태그에 적힌 그대로)와 후보 넓히기(F1-3)가 쓰는 양자화 이름이다(대소문자를 맞춘다, 2026-12-14). 그 밖의 카탈로그 밖 모델과 후보 넓히기가 다루지 않는 양자화(`IQ4_XS` 등)면 둘 다 null이다.
 - `modelSettings:set`: `{ ollamaTag, settings }` → `get`과 같은 응답. 부분 업데이트라 없는 키는 그대로 두고, 값이 null이면 기본값으로 되돌린다. 범위를 벗어나면 `VALIDATION_ERROR`. 카탈로그 밖 모델에 값을 넣을 때 Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`(상한을 모르는 값은 저장하지 않는다), Ollama에 그 모델이 없으면 `INSTALLED_NOT_FOUND`다. Ollama가 상한을 알려 주지 않는 모델은 1,048,576까지 받는다. 기본값으로 되돌리기는 Ollama 없이도 된다.
 - **태그 비교**: Ollama는 태그의 대소문자와 `:latest` 생략을 같은 모델로 본다. 설정은 처음 저장한 표기로 한 행만 두고, 대소문자·`:latest`만 다른 태그로 읽거나 고쳐도 그 행을 쓴다(설치 기록과 같은 규칙). `user.db`의 `model_settings`에 저장한다.
 - **적용 순서**: 모델 설정 → (없으면) 세션 값 → 8,192. F5-4·F1-10의 `num_ctx` 규칙도 이 순서를 따른다. 설정을 읽지 못하면(`user.db` 오류) 기본값으로 이어 간다.
 - **테스트에는 적용하지 않는다**: F1-6은 두 모델을 같은 조건으로 재야 하므로 고정 옵션(`temperature: 0`, 세션 문맥 길이)만 쓴다.
-- **메모리 미리 보기**: 설정 화면은 `numCtx`를 바꿀 때마다 `get`의 `modelId`·`quantization`으로 `compat:estimate`(F3-4)를 불러 필요 메모리와 판정을 다시 보여 준다. `no`가 되면 저장은 막지 않고 경고만 한다. 카탈로그 밖 모델은 미리 보기 없이 범위만 보여 준다.
+- **메모리 미리 보기**: 설정 화면은 `numCtx`를 바꿀 때마다 `get`의 `modelId`·`quantization`으로 `compat:estimate`(F3-4)를 불러 필요 메모리와 판정을 다시 보여 준다. `no`가 되면 저장은 막지 않고 경고만 한다. `modelId`가 null이면 미리 보기 없이 범위만 보여 준다. `hf:` 모델은 Hugging Face에서 모델 정보를 찾으므로, `compat:estimate`가 실패하면(`NETWORK_UNAVAILABLE`·`UPSTREAM_RATE_LIMITED`, 그 양자화를 찾지 못한 `VALIDATION_ERROR`, `MODEL_NOT_FOUND`) 저장은 막지 않고 범위만 보여 준다.
 - **앱에서 바꿀 수 없는 설정**: KV 캐시 양자화(`OLLAMA_KV_CACHE_TYPE`), Flash Attention, 동시 요청 수처럼 Ollama 서버 전체에 걸리는 값은 요청마다 바꿀 수 없다. 설정 화면에 "Ollama 환경 변수로 바꿔야 하는 설정"으로 안내만 하고 앱이 바꾸지 않는다.
 - 화면: 설치 모델 탭의 모델별 "실행 설정" 버튼, 해결 대화 상단의 모델 이름 옆 톱니바퀴, 답 잘림 안내(F5-6)의 "길이 제한 늘리기".
 
