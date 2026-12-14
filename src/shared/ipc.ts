@@ -800,7 +800,8 @@ export type ModelSettingsResponse = {
   // 어느 쪽이든 1,048,576(앱 전체 최대)을 넘지 않는다. 알 수 없으면(Ollama가 꺼져 있거나 모델 정보에 없음) null이고,
   // 그때도 1,048,576보다 큰 값은 저장할 수 없다
   numCtxRange: { min: number; max: number | null };
-  // 메모리 미리 보기(compat:estimate)에 넘길 카탈로그 모델과 양자화. 카탈로그 밖 모델이면 둘 다 null
+  // 메모리 미리 보기(compat:estimate)에 넘길 모델과 양자화. 카탈로그 모델이면 그 변형, hf.co 태그면 hf: id와 양자화(F1-3).
+  // 그 밖의 카탈로그 밖 모델이면 둘 다 null. hf: 모델의 compat:estimate는 네트워크 오류로 실패할 수 있다
   modelId: ModelId | null;
   quantization: string | null;
 };
