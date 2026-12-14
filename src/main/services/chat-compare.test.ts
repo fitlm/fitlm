@@ -261,8 +261,8 @@ describe('ChatCompareService', () => {
           limit: 3,
           hardware: HARDWARE,
           problemSummary: '한국어 회의록을 세 줄로 요약',
-          // 후보 넓히기는 미래 확장으로 꺼 둔다(CHAT_EXPAND_CANDIDATES)
-          expandCandidates: false,
+          // 챗봇 추천은 Hugging Face 후보 넓히기를 쓴다(CHAT_EXPAND_CANDIDATES)
+          expandCandidates: true,
         },
       ]);
       const session = repo.getSession(id);

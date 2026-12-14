@@ -23,10 +23,10 @@ import { normalizeOllamaTag } from './model-test-runner';
 import type { PullManager } from './pull-manager';
 import { DEFAULT_LIMIT, type RecommendRequest } from './recommend-create';
 
-// 챗봇 추천에서 Hugging Face 후보 넓히기(F1-3)를 쓸지. 2026-12-12 결정으로 미래 확장으로 두고 끈다.
-// 호환 판정(F3-4)·설치 목록 매칭(F4-1)·설치 디스크 확인(F4-4)이 hf: 후보를 다루게 되면 true로 켠다
+// 챗봇 추천에서 Hugging Face 후보 넓히기(F1-3)를 쓸지. 호환 판정(F3-4)·설치 목록 매칭(F4-1)·설치 디스크 확인(F4-4)이
+// hf: 후보를 다루게 되어 2026-12-14에 켰다. 넓히기가 실패해도 models.json 후보로 이어 가므로, 다시 끌 때는 false로 바꾸면 된다
 // (docs/feature-spec.md F1-3 "후보 넓히기").
-export const CHAT_EXPAND_CANDIDATES = false;
+export const CHAT_EXPAND_CANDIDATES = true;
 
 export class ChatCompareInputError extends Error {
   readonly code = 'VALIDATION_ERROR';
