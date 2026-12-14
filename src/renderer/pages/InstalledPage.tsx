@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { ModelSettingsDialog } from '../components/ModelSettingsDialog';
 import { Card, PageHeader } from '../components/Page';
 import { fileName, guessQuantization } from '../components/quant';
 import { TestCard } from '../components/TestCard';
@@ -12,6 +13,8 @@ export function InstalledPage() {
   // 지우는 중인 태그. 한 번에 하나만 지운다
   const [removing, setRemoving] = useState<string | null>(null);
   const [removedNotice, setRemovedNotice] = useState<string | null>(null);
+  // 실행 설정(F4-6) 창을 연 모델의 태그
+  const [settingsTag, setSettingsTag] = useState<string | null>(null);
   // 받는 중인 모델은 Main이 MODEL_PULL_IN_PROGRESS로 막으므로 버튼도 미리 막는다
   const pullingTags = new Set(installed.pulls.map((p) => p.ollamaTag));
 
@@ -133,7 +136,16 @@ export function InstalledPage() {
                   <td>{formatGiB(m.sizeBytes)}</td>
                   <td>{new Date(m.installedAt).toLocaleDateString()}</td>
                   <td>
-                    {/* 직접 등록한 GGUF(태그 없음)는 Ollama 모델이 아니라 지울 대상이 없다 */}
+                    {/* 직접 등록한 GGUF(태그 없음)는 Ollama 모델이 아니라 실행 설정·지울 대상이 없다 */}
+                    {m.ollamaTag && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setSettingsTag(m.ollamaTag)}
+                      >
+                        실행 설정
+                      </button>
+                    )}{' '}
                     {m.ollamaTag && (
                       <button
                         type="button"
@@ -163,6 +175,16 @@ export function InstalledPage() {
           </p>
         )}
       </Card>
+
+      {settingsTag && (
+        <ModelSettingsDialog
+          // 다른 모델로 다시 열면 입력을 새로 채운다
+          key={settingsTag}
+          ollamaTag={settingsTag}
+          defaultNote="해결 대화는 상담에서 정한 값(최소 8K), 플레이그라운드는 8K"
+          onClose={() => setSettingsTag(null)}
+        />
+      )}
 
       <ManualRegisterCard installed={installed} />
       <TestCard installed={installed.items ?? []} />

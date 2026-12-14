@@ -1151,3 +1151,82 @@ textarea {
   margin-right: var(--space-xs);
   font-weight: 700;
 }
+
+/* 모델 실행 설정 창 (F4-6) */
+.dialog {
+  width: min(520px, calc(100vw - 2 * var(--space-lg)));
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  /* 글래스 테마의 표면 색은 반투명이라 뒤 화면 글자가 비친다. 창은 거의 불투명하게 둔다 */
+  background: rgb(13 22 38 / 94%);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  color: var(--color-text);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+}
+
+.dialog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.dialog-head .card-title {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+.dialog-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font-size: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  font-size: 12px;
+  color: var(--color-text-sub);
+}
+
+.field input {
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.field input[aria-invalid='true'] {
+  border-color: #f87171;
+}
+
+.usage-fill.status-no {
+  background: #f87171;
+}
+
+.chip.status-no {
+  border-color: #b91c1c;
+  color: #fca5a5;
+}
