@@ -1,3 +1,4 @@
+import { HfSearchError } from '../adapters/hf-search';
 import { describe, expect, it, vi } from 'vitest';
 import { loadModels } from '../seed/models';
 import type { HardwareInput } from '../../shared/ipc';
@@ -19,7 +20,7 @@ function setup(
   overrides: Partial<CompatHandlerDeps> = {},
 ): ReturnType<typeof createCompatHandlers> {
   return createCompatHandlers({
-    findModel: (id) => loadModels().find((m) => m.id === id) ?? null,
+    findModel: async (id) => loadModels().find((m) => m.id === id) ?? null,
     getStoredHardware: () => null,
     ...overrides,
   });
@@ -191,5 +192,54 @@ describe('compat:estimate 내부 오류', () => {
       },
     }).estimate(BASE);
     expect(result).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' });
+  });
+});
+
+describe('compat:estimate 후보 넓히기 hf: 모델 (F1-3)', () => {
+  const HF_MODEL = {
+    ...loadModels()[0]!,
+    id: 'hf:bartowski/Tiny-1B-GGUF',
+    variants: [
+      {
+        quantization: 'Q8_0',
+        fileSizeBytes: 1_300_000_000,
+        ollamaTag: 'hf.co/bartowski/Tiny-1B-GGUF:Q8_0',
+      },
+    ],
+  };
+  const HW = { availableBytes: 8 * 1024 ** 3, bandwidthBytesPerSec: null };
+
+  it('findModel이 찾은 hf: 모델로 판정한다', async () => {
+    const handlers = setup({ findModel: async () => HF_MODEL });
+    await expect(
+      handlers.estimate({
+        modelId: HF_MODEL.id,
+        quantizations: ['Q8_0'],
+        contextLengths: [4096],
+        hardware: HW,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { modelId: HF_MODEL.id, estimates: [{ quantization: 'Q8_0' }] },
+    });
+  });
+
+  it.each([
+    [429, 'UPSTREAM_RATE_LIMITED'],
+    [null, 'NETWORK_UNAVAILABLE'],
+  ])('Hugging Face 실패(%s)는 %s', async (status, code) => {
+    const handlers = setup({
+      findModel: async () => {
+        throw new HfSearchError('x', { status });
+      },
+    });
+    await expect(
+      handlers.estimate({
+        modelId: HF_MODEL.id,
+        quantizations: ['Q8_0'],
+        contextLengths: [4096],
+        hardware: HW,
+      }),
+    ).resolves.toMatchObject({ ok: false, code });
   });
 });

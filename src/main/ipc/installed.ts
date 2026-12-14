@@ -13,6 +13,7 @@ import { createOllamaRegistryClient } from '../adapters/ollama-registry';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
 import { loadModels } from '../seed/models';
+import { lookupHfFileSize } from '../services/hf-candidates';
 import {
   createInstalledPull,
   createPullCompletedHook,
@@ -29,6 +30,7 @@ import {
 import type { LocalModelLock } from '../services/local-model-lock';
 import type { PullManager } from '../services/pull-manager';
 import { IPC, type InstalledPullProgress } from '../../shared/ipc';
+import { createHfLookupDeps } from './hf-lookup';
 import { createInstalledHandlers } from './installed-handlers';
 
 function broadcastPull(progress: InstalledPullProgress) {
@@ -49,6 +51,7 @@ export function registerInstalledIpc(
   localModelLock: LocalModelLock,
 ) {
   const client = createOllamaClient();
+  const hfLookup = createHfLookupDeps();
   const repository = db ? createInstalledRepository(db) : null;
   const sessions = db ? createChatSessionRepository(db) : null;
   const handlers = createInstalledHandlers(
@@ -81,6 +84,8 @@ export function registerInstalledIpc(
               ),
             ),
           ),
+          // 후보 넓히기(F1-3) hf.co 태그도 크기를 찾아 디스크를 미리 확인한다
+          getHfFileSize: (tag) => lookupHfFileSize(hfLookup, tag),
           checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
           sessionExists: (id) => sessions.getSession(id) !== null,
           onProgress: broadcastPull,

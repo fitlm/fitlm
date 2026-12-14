@@ -75,6 +75,20 @@ describe('scanInstalledModels', () => {
     }
   });
 
+  it('기준 데이터에 없는 hf.co 태그는 후보 넓히기 id(hf:{저장소})로 매칭한다', async () => {
+    installed = [
+      ollamaModel({ name: 'hf.co/Qwen/Qwen3-0.6B-GGUF:Q8_0' }),
+      ollamaModel({ name: 'hf.co/a/b', digest: 'sha256:eee' }),
+    ];
+
+    const result = await scan();
+
+    expect(result.items.map((i) => [i.ollamaTag, i.modelId]).sort()).toEqual([
+      ['hf.co/Qwen/Qwen3-0.6B-GGUF:Q8_0', 'hf:Qwen/Qwen3-0.6B-GGUF'],
+      ['hf.co/a/b', null],
+    ]);
+  });
+
   it('Ollama가 준 원문 태그의 대소문자를 보존해 저장한다', async () => {
     installed = [
       ollamaModel({ name: ' Qwen3:0.6B ' }),

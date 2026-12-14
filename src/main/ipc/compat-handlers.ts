@@ -8,6 +8,7 @@ import type {
   HardwareInput,
   IpcResult,
 } from '../../shared/ipc';
+import { hfFailure } from './hf-failure';
 import { fail, ok } from './result';
 import { HardwareInputSchema } from './recommend-handlers';
 
@@ -27,7 +28,9 @@ export const CompatInputSchema = z.strictObject({
 });
 
 export type CompatHandlerDeps = {
-  findModel: (modelId: string) => SeedModel | null;
+  // 기준 데이터에 없으면 후보 넓히기(F1-3)의 hf: id도 찾는다. 없으면 null.
+  // Hugging Face에 닿지 못했는데 캐시도 없으면 HfSearchError를 던진다.
+  findModel: (modelId: string) => Promise<SeedModel | null>;
   // F3-1이 저장한 사양. 아직 없으면 null.
   getStoredHardware: () => HardwareInput | null;
 };
@@ -41,7 +44,7 @@ export function createCompatHandlers(deps: CompatHandlerDeps) {
       }
       const { modelId, quantizations, contextLengths } = input.data;
       try {
-        const model = deps.findModel(modelId);
+        const model = await deps.findModel(modelId);
         if (!model) return fail('MODEL_NOT_FOUND', `modelId=${modelId}`);
 
         // 같은 값을 여러 번 보내도 한 번씩만 계산한다. 순서는 요청 순서를 따른다.
@@ -87,6 +90,8 @@ export function createCompatHandlers(deps: CompatHandlerDeps) {
           }),
         );
       } catch (e) {
+        const failure = hfFailure(e);
+        if (failure) return failure;
         log.error('실행 가능 판정 실패', e);
         return fail('INTERNAL_ERROR', '실행 가능 여부를 판정하지 못했습니다');
       }
