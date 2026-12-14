@@ -210,7 +210,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ```
 목적·언어·문맥 길이 + 내 PC 사양      … 챗봇 상담(F5-3)이 채우고, 키가 없으면 추천 마법사가 채운다
-  → [앱] F3-4로 실행 가능한 후보 추림 (models.json. Hugging Face 후보 넓히기(F1-3)는 미래 확장으로 꺼 둠)
+  → [앱] F3-4로 실행 가능한 후보 추림 (models.json. 챗봇 추천(F5-3)이면 Hugging Face 후보 넓히기(F1-3)로 받은 후보도 더함)
   → [Gemini] 후보 중 추천 순위·이유          … 실패 시 규칙: LMArena 점수 순
   → [앱] 후보 2개 설치 (F4-4)
   → [앱] 추천 모델 로컬 테스트 (F1-6)        … 키가 있으면 맞춤 테스트, 없으면 기본 테스트
@@ -257,7 +257,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 
 ### F1-3 Gemini 후보 추천 (규칙 기반 대체)
 
-- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자), `expandCandidates`(선택, 기본 false. true면 아래 "후보 넓히기"를 한다. 미래 확장으로 두어 지금은 F5-3도 false로 부른다). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
+- **입력**: `purpose`(필수), `language`, `contextLength`(기본 4096, 최대 1,048,576), `limit`(기본 5, 1~20), `hardware`(생략하면 저장된 프로필), `problemSummary`(선택, F5-3이 상담 요약을 넣어 Gemini 근거로 쓴다. 최대 2,000자), `expandCandidates`(선택, 기본 false. true면 아래 "후보 넓히기"를 한다. F5-3은 true로 부른다). `hardware`는 `availableBytes`·`bandwidthBytesPerSec`(판정용)와 `memoryType`·`ramBytes`·`os`·`gpus[].name`(Gemini 근거용)만 받는다.
 - **저장된 프로필이 없을 때**: `hardware`를 생략했는데 F3-1이 저장한 프로필이 없으면 `VALIDATION_ERROR`("hardware를 함께 보내야 합니다"). 수동 보정(F3-3)이 있으면 `availableBytes`는 보정 값을 쓴다.
 - **처리 순서**
   1. [앱] 기준 데이터(`models.json`)에서 `purpose`·`language`가 맞고 `maxContext`가 요청 `contextLength` 이상인 모델만 남긴다. `expandCandidates`이면 아래 "후보 넓히기"로 받은 Hugging Face 후보를 같은 조건으로 더한다. Gemini는 앱이 판정한 후보 밖의 모델을 고르지 못한다(Ollama 태그·메모리 판정이 없는 모델 차단).
@@ -269,9 +269,9 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 - **출력**: `RecommendationResponse` — `recommendationId`, `source`(`gemini`/`rule`), `fallbackReason`(null 가능), `summary`(Gemini 요약, 규칙이면 null), `candidates[]`(`modelId`, `origin`(`catalog`: `models.json` / `hf`: 후보 넓히기), `model`, `quantization`, `requiredBytes`, `usagePct`, `status`, `languages`, `score`, `ollamaTag`, `reason`(Gemini가 준 이유, 규칙이면 null))
 - **후보 0개**: Gemini를 부르지 않고 빈 배열과 함께 "문맥 길이를 줄이거나 더 작은 양자화를 고려하세요" 안내. 오류가 아니다.
 
-**후보 넓히기 (Hugging Face, 미래 확장)** (2026-12-03 결정, 2026-12-12 구현 후 꺼 둠)
+**후보 넓히기 (Hugging Face)** (2026-12-03 결정, 2026-12-12 구현, 2026-12-14 켬)
 
-> **지금 상태(2026-12-12 결정)**: 백엔드는 구현돼 있고(`expandCandidates`, 모델 상세·카드의 `hf:` 처리 포함) 챗봇 추천은 넓히지 않는다(`CHAT_EXPAND_CANDIDATES = false`). 아래 "다른 기능에서"의 F3-4·F4-1·F4-4 처리가 없어 `hf:` 후보가 상세 판정 표·설치 목록에서 덜 연결됐기 때문이다. 그 셋은 2026-12-13에 구현했고, 켤지는 따로 정한다(상수 하나를 `true`로 바꾸면 켜진다). `recommend:create`에 `expandCandidates: true`를 직접 보내면 지금도 동작한다.
+> **지금 상태(2026-12-14 결정)**: 챗봇 추천(F5-3)은 후보를 넓힌다(`CHAT_EXPAND_CANDIDATES = true`). 2026-12-12에는 F3-4·F4-1·F4-4가 `hf:` 후보를 다루지 못해 꺼 두었는데, 그 셋을 2026-12-13에 구현해("다른 기능에서") 켰다. 다시 끄려면 상수를 `false`로 바꾼다. 넓히기가 실패해도 `models.json` 후보로 이어 가므로 끄지 않아도 추천은 멈추지 않는다.
 
 `models.json`(20~30개)은 오프라인·키 없음일 때의 대체 목록으로 두고, 챗봇에서 문제를 넘겨 추천을 받을 때(F5-3)는 Hugging Face에서 후보를 더 받아 Gemini가 고를 폭을 넓힌다. 상담이 이미 Gemini(온라인)를 쓰므로 네트워크를 전제한다.
 
@@ -420,7 +420,7 @@ DidimLLMOps의 "모델 허브" 화면을 참고한다. 추천 카드와 모델 �
 
 > **지금 상태(2026-12-13 결정)**: 미래 확장으로 미루고 구현하지 않는다. 채널(`testSets:*`)·테이블(`test_sets`·`test_set_items`, `test_runs.test_set_id`, `test_results.rubric`)·`test:run`의 `testSetId`는 아직 없다.
 >
-> - **미루는 이유**: 핵심인 "새 모델 제안"은 리더보드에 새로 올라온 모델이 기준 데이터(`models.json`)에 있어야 하는데, 새 모델은 대부분 없어 제안이 거의 뜨지 않는다. 이를 메울 Hugging Face 후보 넓히기(F1-3)도 미래 확장으로 꺼 두었다. 선택 기능이고 "상담 → 비교 → 해결" 흐름이 의존하지 않는다.
+> - **미루는 이유**: 핵심인 "새 모델 제안"은 리더보드에 새로 올라온 모델이 기준 데이터(`models.json`)에 있어야 하는데, 새 모델은 대부분 없어 제안이 거의 뜨지 않는다. 이를 메울 Hugging Face 후보 넓히기(F1-3)는 2026-12-14에 챗봇 추천에만 켰고, 리더보드 새 모델과 잇는 일은 아직 없다. 선택 기능이고 "상담 → 비교 → 해결" 흐름이 의존하지 않는다.
 > - **다시 꺼낼 때**: 후보 넓히기를 켤 때 함께 본다. 그 전에 정할 것: ① 제안 대상을 `added`보다 점수가 오른 `changed` 위주로 할지 ② "점수가 올랐다"의 기준(예: Elo +10 이상) ③ 맞춤 테스트 채점 기준(`rubric`)을 지금은 저장하지 않으므로, 열을 더하기 전 실행을 세트로 저장하려 할 때의 처리 ④ F1-8 결정이 없을 때 비교 기준 모델(예: 원래 실행의 첫 모델) ⑤ 아래 "채점은 키를 넣은 뒤 다시 할 수 있어요"에 필요한 다시 채점 채널이 정의돼 있지 않음 ⑥ 제안 모델의 양자화 선택 규칙(예: 추천과 같은 규칙).
 
 DidimLLMOps의 "학습 데이터 관리"를 테스트 문항용으로 가볍게 줄인 것이다. 맞춤 테스트(F1-6)로 만든 문항을 저장해 두고, **리더보드(F2)에 새 모델이 올라오면 같은 문항으로 지금 쓰는 모델과 다시 비교**한다. 같은 문항으로 재야 결과를 비교할 수 있기 때문이다.
@@ -941,7 +941,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [x] 기본 테스트(F1-6)가 `/api/generate` 단일 요청 시간 제한을 써서, 생각을 길게 하는 작은 모델(예: Qwen3 0.6B)은 문항이 `OLLAMA_TIMEOUT`이 될 수 있다(2026-12-12 실측 3문항 중 1). HF 후보만의 문제는 아니다. 스트리밍으로 바꿀지 시간 제한을 늘릴지 → 스트리밍으로 받고 토큰 사이 무응답 30초만 본다(2026-12-13)
 - [x] Hugging Face 후보(`hf:` id)를 모델 상세(F1-2)·모델 카드(F1-11)에서 어떻게 다룰지 → 후보 넓히기 캐시·저장소 하나 조회로 찾고, 카드는 원본 모델 README(F1-2·F1-11, 2026-12-12)
 - [x] 설치 목록(F4-1) 매칭·호환 판정(F3-4)·설치 디스크 확인(F4-4)에서 `hf:` 후보 처리 → F1-3 "다른 기능에서"대로 구현(2026-12-13)
-- [ ] (미래 확장) 챗봇 후보 넓히기를 켤지(`CHAT_EXPAND_CANDIDATES`). 켜기 전 조건(F3-4·F4-1·F4-4)은 갖춰졌다
+- [x] 챗봇 후보 넓히기를 켤지(`CHAT_EXPAND_CANDIDATES`) → 켠다. 켜기 전 조건(F3-4·F4-1·F4-4)이 갖춰졌다(F1-3, 2026-12-14)
 - [ ] 웹 버전 FastAPI 코드 처리: TS로 옮길지, 앱에서 Python 프로세스로 함께 띄울지
 - [x] 주요 엔티티 ID 타입 통일 → 기준 데이터(modelId, gpuId, 문항 id)는 문자열 slug, 사용자 기록(recommendationId, runId, snapshotId, installedId)은 정수 자동 증가([`docs/db-schema.md`](db-schema.md) 3장)
 - [ ] 새 버전 확인(F4-3)의 진행률·취소: hf 행은 해시 계산이 수십 초 걸리는데 지금은 `installed:checkUpdate` 요청 하나로 끝까지 기다린다(읽기가 30초 멈추면 끝낸다). 오래 걸리는 작업 규칙(`docs/agent-coding-rules.md` 6장)대로 id를 먼저 돌려주고 진행률은 이벤트, 취소는 `AbortController`로 바꿀지. ollama 행과 함께 정하고, 화면은 이 계약이 정해진 뒤에 붙인다
