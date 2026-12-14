@@ -46,6 +46,8 @@ export type OllamaGenerateResult = {
   // 생성 토큰 수와 생성 시간(나노초). 응답에 없으면 null.
   evalCount: number | null;
   evalDurationNs: number | null;
+  // 마지막 줄의 done_reason(stop, length 등). 없으면 null.
+  doneReason: string | null;
 };
 
 export type OllamaModelInfo = {
@@ -63,6 +65,17 @@ export type OllamaRunningModel = {
   sizeVramBytes: number | null;
   // 이 시각에 자동으로 내려간다(ISO 문자열)
   expiresAt: string | null;
+};
+
+// /api/show. 모델 카드(F1-11)와 실행 설정 상한(F4-6)에 쓰는 로컬 정보
+export type OllamaShowResult = {
+  parameterSize: string | null;
+  quantization: string | null;
+  template: string | null;
+  // Modelfile PARAMETER 줄 원문("stop \"<|im_end|>\"\ntemperature 0.6")
+  parameters: string | null;
+  // 모델이 학습한 최대 문맥 길이(model_info의 {general.architecture}.context_length). 없으면 null
+  contextLength: number | null;
 };
 
 export type OllamaGenerateStreamRequest = OllamaGenerateRequest & {
@@ -105,11 +118,16 @@ export type OllamaClient = {
   getVersion: () => Promise<string>;
   listModels: () => Promise<OllamaModelInfo[]>;
   listRunning: () => Promise<OllamaRunningModel[]>;
+  // 모델 정보(F1-11). Ollama에 없는 모델(404)이면 null.
+  showModel: (model: string) => Promise<OllamaShowResult | null>;
   // 메모리에서 내린다(F6-2). 올라가 있지 않거나 없는 모델이어도 성공이다.
   unload: (model: string) => Promise<void>;
   // 모델을 지운다(F4-5). 지웠으면 true, Ollama에 없는 모델(404)이면 false.
   // Ollama는 메모리에 올라간 모델도 지우므로 사용 중인지는 호출자가 먼저 확인한다.
   deleteModel: (model: string) => Promise<boolean>;
+  // 로컬 Ollama에 이 blob(레이어)이 있는지(F4-3 받을 크기). digest는 16진수 64자.
+  // 있으면 true, 없으면(404) false. 그 밖의 응답이나 연결 실패는 던진다.
+  hasBlob: (digest: string) => Promise<boolean>;
   // 생성 없이 메모리에 올린다. 제한 시간은 loadTimeoutMs. 측정 전에 로딩 시간을 빼려고 쓴다(F1-6).
   loadModel: (request: OllamaLoadRequest) => Promise<void>;
   // 전체 응답이 timeoutMs 안에 와야 한다. 모델이 올라가 있지 않으면 loadModel을 먼저 부른다.
@@ -137,6 +155,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// model_info 키는 아키텍처 이름이 앞에 붙는다("llama.context_length").
+function readContextLength(modelInfo: unknown): number | null {
+  if (!isRecord(modelInfo)) return null;
+  const arch = stringOrNull(modelInfo['general.architecture']);
+  if (!arch) return null;
+  const value = modelInfo[`${arch}.context_length`];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null;
 }
 
 async function* streamResponseBody(
@@ -435,6 +464,59 @@ export function createOllamaClient(
       }
     },
 
+    async showModel(model) {
+      const pathname = '/api/show';
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}${pathname}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        if (e instanceof Error && e.name === 'TimeoutError') {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      }
+      // 목록을 읽은 뒤 지워진 모델은 404다. 연결 오류와 나눠 돌려준다(deleteModel과 같음).
+      if (res.status === 404) {
+        await res.body?.cancel().catch(() => {});
+        return null;
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new OllamaError(
+          'OLLAMA_UNAVAILABLE',
+          `${pathname} HTTP ${res.status}`,
+        );
+      }
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch (e) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} JSON 아님`, {
+          cause: e,
+        });
+      }
+      if (!isRecord(body) || Array.isArray(body)) {
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 형식 다름`);
+      }
+      const details = isRecord(body.details) ? body.details : {};
+      return {
+        parameterSize: stringOrNull(details.parameter_size),
+        quantization: stringOrNull(details.quantization_level),
+        template: stringOrNull(body.template),
+        parameters: stringOrNull(body.parameters),
+        contextLength: readContextLength(body.model_info),
+      };
+    },
+
     async deleteModel(model) {
       const pathname = '/api/delete';
       let res: Response;
@@ -467,6 +549,34 @@ export function createOllamaClient(
       return true;
     },
 
+    async hasBlob(digest) {
+      // 공식 API "Check if a Blob Exists". pull도 레이어마다 이 blob이 있으면 받지 않는다.
+      const pathname = '/api/blobs';
+      let res: Response;
+      try {
+        res = await fetchFn(
+          `${baseUrl}${pathname}/sha256:${encodeURIComponent(digest)}`,
+          { method: 'HEAD', signal: AbortSignal.timeout(timeoutMs) },
+        );
+      } catch (e) {
+        if (e instanceof Error && e.name === 'TimeoutError') {
+          throw new OllamaError('OLLAMA_TIMEOUT', `${pathname} 응답 없음`, {
+            cause: e,
+          });
+        }
+        throw new OllamaError('OLLAMA_UNAVAILABLE', `${pathname} 연결 실패`, {
+          cause: e,
+        });
+      }
+      if (res.status === 200) return true;
+      if (res.status === 404) return false;
+      // 400(형식 오류)·500 등. 있는지 모르는 것을 없다고 하지 않는다
+      throw new OllamaError(
+        'OLLAMA_UNAVAILABLE',
+        `${pathname} HTTP ${res.status}`,
+      );
+    },
+
     async generateStream({ model, prompt, signal, onChunk }) {
       let text = '';
       const last = await postStream(
@@ -484,6 +594,7 @@ export function createOllamaClient(
         response: text,
         evalCount: numberOrNull(last.eval_count),
         evalDurationNs: numberOrNull(last.eval_duration),
+        doneReason: stringOrNull(last.done_reason),
       };
     },
 
@@ -549,6 +660,7 @@ export function createOllamaClient(
         response: body.response,
         evalCount: numberOrNull(body.eval_count),
         evalDurationNs: numberOrNull(body.eval_duration),
+        doneReason: stringOrNull(body.done_reason),
       };
     },
 

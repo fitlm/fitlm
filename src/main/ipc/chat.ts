@@ -18,6 +18,7 @@ import { loadModels } from '../seed/models';
 import { collectChoices } from '../services/chat-consult';
 import { ChatService } from '../services/chat-service';
 import type { GeminiKeyService } from '../services/gemini-key';
+import { lookupHfFileSize } from '../services/hf-candidates';
 import { createStoredHardwareReader } from '../services/hardware-resolve';
 import type { LocalModelLock } from '../services/local-model-lock';
 import {
@@ -27,6 +28,7 @@ import {
   type InstalledPullProgress,
 } from '../../shared/ipc';
 import { createChatHandlers } from './chat-handlers';
+import { createHfLookupDeps } from './hf-lookup';
 
 // 상담(F5-2)은 대화 기록을 함께 보내 응답이 길 수 있어 다른 Gemini 호출(30초)보다 길게 기다린다.
 const CONSULT_TIMEOUT_MS = 60_000;
@@ -50,12 +52,14 @@ const broadcastPull = (progress: InstalledPullProgress) =>
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 // gemini는 F1-9 키 서비스다. 키가 없으면 상담 세션을 만들 수 없다(GEMINI_NOT_CONFIGURED).
 // localModelLock은 테스트(F1-6)와 같이 쓰는 로컬 모델 잠금, runner는 test:run과 같은 실행기다.
+// modelNumCtx는 모델 실행 설정(F4-6)의 문맥 길이다. 저장한 값이 없으면 null.
 export function registerChatIpc(
   db: DatabaseSync | null,
   gemini: GeminiKeyService | null,
   localModelLock: LocalModelLock,
   runner: TestRunner | null,
   pullManager: PullManager,
+  modelNumCtx: (ollamaTag: string) => number | null,
 ) {
   let service: ChatService | null = null;
   let compare: ChatCompareService | null = null;
@@ -82,10 +86,11 @@ export function registerChatIpc(
     );
     const listInstalledModels = async () =>
       (await ollama.listModels()).map((m) => m.name);
+    const hfLookup = createHfLookupDeps();
     const repo = createChatSessionRepository(db);
     service = new ChatService({
       repo,
-      loadKey: () => gemini?.loadKey() ?? null,
+      loadKey: async () => (await gemini?.loadKey()) ?? null,
       generateJson: createGeminiClient({ timeoutMs: CONSULT_TIMEOUT_MS })
         .generateJson,
       consultModel: GEMINI_DEFAULT_MODEL,
@@ -96,6 +101,7 @@ export function registerChatIpc(
       onChunk: broadcastChunk,
       getRecommendation,
       getDecision: decisions.getDecision,
+      modelNumCtx,
     });
     if (runner) {
       compare = new ChatCompareService({
@@ -107,8 +113,10 @@ export function registerChatIpc(
         }),
         getRecommendation,
         listInstalledModels,
-        getFileSizeBytes: (tag) =>
-          fileSizeByTag.get(normalizeOllamaTag(tag)) ?? null,
+        // models.json에 없으면 후보 넓히기(F1-3)의 hf.co 태그인지 본다
+        getFileSizeBytes: async (tag) =>
+          fileSizeByTag.get(normalizeOllamaTag(tag)) ??
+          (await lookupHfFileSize(hfLookup, tag)),
         checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
         // installed:pull(F4-4)과 같은 PullManager라서 받기가 앱 전체에서 순서대로 돈다
         pull: pullManager,

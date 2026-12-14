@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, ipcMain } from 'electron';
 import { createGeminiClient } from '../adapters/gemini';
+import { createHfCandidateCache } from '../adapters/hf-candidate-cache';
+import { createHfSearchClient } from '../adapters/hf-search';
 import { createOllamaClient } from '../adapters/ollama';
 import { createDecisionRepository } from '../db/decision-repository';
 import { createHardwareProfileRepository } from '../db/hardware-profile-repository';
@@ -15,6 +17,7 @@ import { loadGpus } from '../seed/gpus';
 import { loadModels } from '../seed/models';
 import type { GeminiKeyService } from '../services/gemini-key';
 import { createStoredHardwareReader } from '../services/hardware-resolve';
+import { expandWithHf } from '../services/hf-candidates';
 import { latestScoresByModel } from '../services/leaderboard-service';
 import { findLatestModelSummaries } from '../services/model-test-results';
 import {
@@ -34,6 +37,7 @@ import {
   type ExplanationChunk,
   type RecommendationResponse,
 } from '../../shared/ipc';
+import { hfCandidateCacheDir } from './hf-lookup';
 import { createRecommendHandlers } from './recommend-handlers';
 
 function broadcastChunk(chunk: ExplanationChunk) {
@@ -52,14 +56,25 @@ export function createRecommendationCreator(
   const recommendations = createRecommendationRepository(db);
   const leaderboard = createLeaderboardRepository(db);
   const geminiClient = createGeminiClient();
+  // 추천을 기다리게 하지 않도록 Ollama가 꺼져 있으면 빨리 포기한다(대시보드와 같은 1.5초).
+  const ollama = createOllamaClient({ timeoutMs: 1_500 });
+  const hfSearch = createHfSearchClient();
+  const hfCache = createHfCandidateCache(hfCandidateCacheDir());
   return (request) =>
     createRecommendation(
       {
         models: loadModels(),
+        expandCandidates: (expand) =>
+          expandWithHf(
+            { client: hfSearch, cache: hfCache, catalog: loadModels() },
+            expand,
+          ),
         getLeaderboardScores: () => latestScoresByModel(leaderboard),
-        loadKey: () => gemini?.loadKey() ?? null,
+        loadKey: async () => (await gemini?.loadKey()) ?? null,
         generateJson: geminiClient.generateJson,
         saveRecommendation: recommendations.saveRecommendation,
+        listInstalledTags: async () =>
+          (await ollama.listModels()).map((m) => m.name),
       },
       request,
     );
@@ -111,7 +126,7 @@ export function registerRecommendIpc(
             getRecommendation: recommendations.getRecommendation,
             getRun: testRuns.getRun,
             getResults: testRuns.getResults,
-            loadKey: () => gemini?.loadKey() ?? null,
+            loadKey: async () => (await gemini?.loadKey()) ?? null,
             generateJson: geminiClient.generateJson,
             saveDecision: (decision) => {
               saved.id = decisions.saveDecision(decision);

@@ -11,7 +11,7 @@ function service(
 ): GeminiKeyService & { keys: string[]; cleared: number } {
   const state = { keys: [] as string[], cleared: 0 };
   return Object.assign(state, {
-    status: () => ({
+    status: async () => ({
       configured: state.keys.length > 0,
       encryptionAvailable: true,
     }),
@@ -21,7 +21,7 @@ function service(
     clearKey: () => {
       state.cleared += 1;
     },
-    loadKey: () => null,
+    loadKey: async () => null,
     ...overrides,
   });
 }

@@ -1,7 +1,11 @@
 // F5 챗봇 서비스. 세션(F5-1), Gemini 상담(F5-2), 해결 대화(F5-4), 메시지별 추론 기록(F5-5)을 맡는다.
 // 저장소·Gemini·Ollama 호출·설치 목록·이벤트 전송은 주입받아 Electron·네트워크 없이 테스트한다.
 // 추천·비교(F5-3)는 다음 단계에서 붙인다.
-import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
+import {
+  GeminiError,
+  type GeminiJsonRequest,
+  type GeminiUsage,
+} from '../adapters/gemini';
 import {
   OllamaError,
   type OllamaChatMessage,
@@ -21,6 +25,7 @@ import type { ChatSessionRepository } from '../db/chat-session-repository';
 import {
   buildConsultInput,
   CONSULT_SCHEMA,
+  chatContextLength,
   CONSULT_SYSTEM_INSTRUCTION,
   ConsultReplySchema,
   isIntakeReady,
@@ -28,7 +33,7 @@ import {
   titleFromMessage,
   type ConsultChoices,
 } from './chat-consult';
-import { buildSolveRequest, SOLVE_DEFAULT_NUM_CTX } from './chat-solve';
+import { buildSolveRequest } from './chat-solve';
 import type { LocalModelLock } from './local-model-lock';
 import { tokensPerSec } from './model-test-metrics';
 import { normalizeOllamaTag } from './model-test-runner';
@@ -92,7 +97,7 @@ export class ChatModelNotInstalledError extends Error {
 
 export type ChatServiceDeps = {
   repo: ChatSessionRepository;
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
   // 상담용 Gemini 호출(타임아웃 60초 클라이언트)
   generateJson: <T>(request: GeminiJsonRequest<T>) => Promise<T>;
   // 기록에 남길 상담 모델 이름
@@ -107,6 +112,8 @@ export type ChatServiceDeps = {
   // 카드 메시지(F5-3)의 내용을 채운다. 없으면 카드는 content의 id만 갖는다
   getRecommendation?: (id: number) => RecommendationResponse | null;
   getDecision?: (id: number) => DecisionResponse | null;
+  // 모델 실행 설정(F4-6)의 문맥 길이. 없거나 null이면 세션 값을 쓴다
+  modelNumCtx?: (ollamaTag: string) => number | null;
   now?: () => Date;
   monotonicNow?: () => number;
 };
@@ -143,7 +150,7 @@ export class ChatService {
   }): Promise<ChatSessionDetail> {
     const createdAt = this.stamp();
     if (input.ollamaTag === undefined) {
-      if (!this.deps.loadKey()) throw new GeminiNotConfiguredError();
+      if (!(await this.deps.loadKey())) throw new GeminiNotConfiguredError();
       const id = this.deps.repo.createSession({
         stage: 'consult',
         chosenOllamaTag: null,
@@ -352,7 +359,9 @@ export class ChatService {
     try {
       const createdAt = this.stamp();
       const history = this.deps.repo.listStageMessages(session.id, 'solve');
-      const numCtx = session.intake?.contextLength ?? SOLVE_DEFAULT_NUM_CTX;
+      // 적용 순서는 모델 설정 → 세션 값(명세 F4-6)
+      const numCtx =
+        this.deps.modelNumCtx?.(model) ?? chatContextLength(session.intake);
       const request = buildSolveRequest({
         problemSummary: session.problemSummary,
         history,
@@ -426,7 +435,12 @@ export class ChatService {
     };
 
     try {
-      const apiKey = this.deps.loadKey();
+      const apiKey = await this.deps.loadKey();
+      // 키를 읽는 사이에 취소·세션 삭제가 들어왔을 수 있다. 이미 중단된 신호로 Gemini를 부르지 않는다
+      if (controller.signal.aborted) {
+        finish({ finishReason: 'cancelled' });
+        return;
+      }
       if (!apiKey) {
         finish({ finishReason: 'error', error: 'NO_KEY' });
         return;
@@ -435,6 +449,8 @@ export class ChatService {
       const history = this.deps.repo
         .listStageMessages(sessionId, 'consult')
         .filter((m) => m.id !== messageId);
+      // 콜백 안에서 채우므로 객체로 둔다(지역 변수면 TS가 null로 좁힌다)
+      const usage: { value: GeminiUsage | null } = { value: null };
       const reply = await this.deps.generateJson({
         apiKey,
         systemInstruction: CONSULT_SYSTEM_INSTRUCTION,
@@ -442,6 +458,9 @@ export class ChatService {
         schema: CONSULT_SCHEMA,
         parse: (value) => ConsultReplySchema.parse(value),
         signal: controller.signal,
+        onUsage: (value) => {
+          usage.value = value;
+        },
       });
       if (controller.signal.aborted) {
         finish({ finishReason: 'cancelled' });
@@ -466,7 +485,12 @@ export class ChatService {
           this.stamp(),
         );
       }
-      finish({ content: reply.reply, finishReason: 'stop' });
+      finish({
+        content: reply.reply,
+        finishReason: 'stop',
+        promptTokens: usage.value?.promptTokens ?? null,
+        completionTokens: usage.value?.completionTokens ?? null,
+      });
     } catch (e) {
       // 취소한 Gemini 요청은 응답을 버린다(F5-2)
       if (controller.signal.aborted) {

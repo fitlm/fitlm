@@ -7,6 +7,8 @@ export const SETTING_KEYS = {
   explainModel: 'explainModel',
   // F1-9 사용자 Gemini 키의 safeStorage 암호문(base64). 원문은 저장하지 않는다.
   geminiApiKey: 'geminiApiKey',
+  // F3-1 하드웨어 정보 수집 동의(boolean). 없으면 아직 묻지 않은 것이다. 철회는 hardware 채널로만 해 저장된 사양도 함께 지운다.
+  hardwareConsent: 'hardwareConsent',
 } as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[keyof typeof SETTING_KEYS];

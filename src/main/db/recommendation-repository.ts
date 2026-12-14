@@ -141,6 +141,8 @@ export function createRecommendationRepository(
         summary: record.summary,
         candidates: record.candidates.map((c) => ({
           modelId: c.modelId,
+          // origin은 저장하지 않고 id 접두사로 정한다(docs/db-schema.md 3장)
+          origin: c.modelId.startsWith('hf:') ? 'hf' : 'catalog',
           model: c.modelName,
           quantization: c.quantization,
           requiredBytes: c.requiredBytes,

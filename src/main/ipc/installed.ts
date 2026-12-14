@@ -1,17 +1,27 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { checkDiskSpaceForPull } from '../adapters/disk';
-import { statRegularFile } from '../adapters/local-file';
+import { checkHfFileUpdate, parseHfRepoInput } from '../adapters/hf-hub';
+import {
+  resolveRealFilePath,
+  sha256File,
+  statFileForHash,
+  statRegularFile,
+} from '../adapters/local-file';
 import { createOllamaClient } from '../adapters/ollama';
+import { createOllamaRegistryClient } from '../adapters/ollama-registry';
 import { createChatSessionRepository } from '../db/chat-session-repository';
 import { createInstalledRepository } from '../db/installed-repository';
 import { loadModels } from '../seed/models';
+import { lookupHfFileSize } from '../services/hf-candidates';
 import {
   createInstalledPull,
   createPullCompletedHook,
 } from '../services/installed-pull';
 import { createManualInstalled } from '../services/installed-manual';
 import { createInstalledRemove } from '../services/installed-remove';
+import { createInstalledUpdateCheck } from '../services/installed-update';
+import { createOllamaUpdateCheck } from '../services/installed-update-ollama';
 import { normalizeOllamaTag } from '../services/installed-sync';
 import {
   scanInstalledModels,
@@ -20,6 +30,7 @@ import {
 import type { LocalModelLock } from '../services/local-model-lock';
 import type { PullManager } from '../services/pull-manager';
 import { IPC, type InstalledPullProgress } from '../../shared/ipc';
+import { createHfLookupDeps } from './hf-lookup';
 import { createInstalledHandlers } from './installed-handlers';
 
 function broadcastPull(progress: InstalledPullProgress) {
@@ -40,6 +51,7 @@ export function registerInstalledIpc(
   localModelLock: LocalModelLock,
 ) {
   const client = createOllamaClient();
+  const hfLookup = createHfLookupDeps();
   const repository = db ? createInstalledRepository(db) : null;
   const sessions = db ? createChatSessionRepository(db) : null;
   const handlers = createInstalledHandlers(
@@ -72,6 +84,8 @@ export function registerInstalledIpc(
               ),
             ),
           ),
+          // 후보 넓히기(F1-3) hf.co 태그도 크기를 찾아 디스크를 미리 확인한다
+          getHfFileSize: (tag) => lookupHfFileSize(hfLookup, tag),
           checkDiskSpace: (bytes) => checkDiskSpaceForPull(bytes),
           sessionExists: (id) => sessions.getSession(id) !== null,
           onProgress: broadcastPull,
@@ -84,7 +98,11 @@ export function registerInstalledIpc(
             findModelName: (modelId) =>
               loadModels().find((m) => m.id === modelId)?.name ?? null,
             statFile: statRegularFile,
-            createManualHf: repository.createManualHf,
+            resolveRealPath: (filePath) => resolveRealFilePath(filePath),
+            parseRepo: parseHfRepoInput,
+            upsertManualHf: repository.upsertManualHf,
+            getActiveById: repository.getActiveById,
+            unregisterHf: (id) => repository.unregisterHf(id),
           }),
         }
       : null,
@@ -97,6 +115,23 @@ export function registerInstalledIpc(
           getSession: (id) => sessions.getSession(id),
           getActiveByTag: repository.getActiveByTag,
           markRemoved: (id) => repository.markRemoved(id),
+        })
+      : null,
+    repository
+      ? createInstalledUpdateCheck({
+          getActiveById: repository.getActiveById,
+          getHfFileHash: repository.getHfFileHash,
+          saveHfFileHash: repository.saveHfFileHash,
+          statFile: statFileForHash,
+          hashFile: (filePath) => sha256File(filePath),
+          checkHf: (input) => checkHfFileUpdate(input),
+          checkOllama: createOllamaUpdateCheck({
+            registry: createOllamaRegistryClient(),
+            hasBlob: client.hasBlob,
+            // Ollama는 Apple Silicon에서 list의 mlx 자식을 먼저 받는다. x64 앱이 Rosetta로 돌면
+            // process.arch로는 알 수 없어 macOS 전체를 본다(Intel Mac은 크기를 잃지만 틀리지 않는다).
+            listChildUnknown: process.platform === 'darwin',
+          }),
         })
       : null,
   );
@@ -125,6 +160,12 @@ export function registerInstalledIpc(
   );
   ipcMain.handle(IPC.installed.create, (_event, raw: unknown) =>
     handlers.create(raw),
+  );
+  ipcMain.handle(IPC.installed.unregister, (_event, raw: unknown) =>
+    handlers.unregister(raw),
+  );
+  ipcMain.handle(IPC.installed.checkUpdate, (_event, raw: unknown) =>
+    handlers.checkUpdate(raw),
   );
   ipcMain.handle(IPC.installed.pull, (_event, raw: unknown) =>
     handlers.pull(raw),

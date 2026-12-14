@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ModelDetail } from '../../shared/ipc';
 import { CompatTable } from '../components/CompatTable';
+import { ModelCardView } from '../components/models/ModelCardView';
 import { ExplainPanel } from '../components/chat/ExplainPanel';
 import { RecommendationCard } from '../components/chat/RecommendationCard';
 import { Card, PageHeader } from '../components/Page';
@@ -168,9 +169,43 @@ export function ModelsPage() {
 }
 
 function ModelDetailView({ model }: { model: ModelDetail }) {
+  const [tab, setTab] = useState<'info' | 'card'>('info');
+  const tabs = (
+    <div className="filter-row" role="tablist" aria-label="모델 상세 보기">
+      {(
+        [
+          ['info', '기본 정보'],
+          ['card', '모델 카드'],
+        ] as const
+      ).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          aria-selected={tab === value}
+          className={`btn ${tab === value ? 'btn-primary' : ''}`}
+          onClick={() => setTab(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  // 모델 카드는 네트워크가 필요해 탭을 열 때만 읽는다(F1-11)
+  if (tab === 'card')
+    return (
+      <div className="model-detail">
+        <h3>{model.name}</h3>
+        {tabs}
+        <ModelCardView modelId={model.id} />
+      </div>
+    );
+
   return (
     <div className="model-detail">
       <h3>{model.name}</h3>
+      {tabs}
       <dl className="trace-list">
         <div className="trace-row">
           <dt>파라미터</dt>

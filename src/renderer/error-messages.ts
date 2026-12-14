@@ -4,6 +4,8 @@ const MESSAGES: Record<string, string> = {
     'Gemini가 키를 받아들이지 않았어요. 키를 다시 확인해 주세요.',
   HARDWARE_DETECT_FAILED:
     'PC 사양을 자동으로 확인하지 못했어요. 아래에서 GPU를 직접 골라 주세요.',
+  HARDWARE_CONSENT_REQUIRED:
+    '하드웨어 정보 수집에 동의하지 않아 자동 감지를 하지 않았어요. GPU와 메모리를 직접 입력해 주세요.',
   GPU_NOT_FOUND:
     '고른 GPU를 찾지 못했어요. 목록을 새로 불러왔으니 다시 골라 주세요.',
   NETWORK_UNAVAILABLE:

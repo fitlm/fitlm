@@ -1,11 +1,13 @@
-import { app, BrowserWindow, Notification } from 'electron';
+import { app, BrowserWindow, Notification, shell } from 'electron';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import started from 'electron-squirrel-startup';
 import { openUserDb } from './db/connection';
+import { registerCompareIpc } from './ipc/compare';
 import { registerChatIpc } from './ipc/chat';
 import { registerGeminiIpc } from './ipc/gemini';
 import { registerSettingsIpc } from './ipc/settings';
+import { registerModelSettingsIpc } from './ipc/model-settings';
 import { registerLeaderboardIpc } from './ipc/leaderboard';
 import { registerModelsIpc } from './ipc/models';
 import { registerTestIpc } from './ipc/test';
@@ -69,6 +71,19 @@ const createWindow = () => {
     },
   });
 
+  // 앱 창에서는 외부 사이트를 열지 않는다. 새 창 링크(모델 카드 README 등, F1-11)는
+  // http(s)만 기본 브라우저로 넘기고, 창 자체가 다른 페이지로 넘어가는 것은 막는다(12장 보안)
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    // 개발 서버 새로고침 같은 같은 출처 이동은 그대로 둔다
+    const origin = (u: string) => URL.parse(u)?.origin;
+    if (origin(url) !== origin(mainWindow.webContents.getURL()))
+      event.preventDefault();
+  });
+
   // 창을 최소화하거나 숨기면 대시보드 보내기를 멈추고 5초 수집으로 돌아간다(F6-1)
   const setVisible = (visible: boolean) =>
     resourceMonitor?.setWindowVisible(visible);
@@ -105,13 +120,13 @@ app.whenReady().then(async () => {
   await initUserDb();
   registerSettingsIpc(userDb);
   const gemini = registerGeminiIpc(userDb);
-  // 테스트(F1-6)와 해결 대화(F5-4)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장).
+  // 테스트(F1-6)·해결 대화(F5-4)·비교 플레이그라운드(F1-10)는 로컬 모델을 한 번에 하나만 쓴다(명세 12장).
   // 생성 중인 모델은 메모리에서 내리거나(F6-2) 지우지 않는다(F4-5)
   const localModelLock = new LocalModelLock();
   registerModelsIpc();
   registerOllamaIpc(localModelLock);
   registerGpusIpc();
-  resourceMonitor = registerDashboardIpc();
+  resourceMonitor = registerDashboardIpc(userDb);
   const hardware = registerHardwareIpc(userDb);
   registerCompatIpc(userDb);
   registerLeaderboardIpc(userDb);
@@ -122,7 +137,17 @@ app.whenReady().then(async () => {
   const pullManager = new PullManager({
     streamFactory: (tag, signal) => ollama.pullStream({ model: tag, signal }),
   });
-  registerChatIpc(userDb, gemini, localModelLock, testRunner, pullManager);
+  // 모델 실행 설정(F4-6)의 문맥 길이는 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)에만 쓴다
+  const modelNumCtx = registerModelSettingsIpc(userDb);
+  registerChatIpc(
+    userDb,
+    gemini,
+    localModelLock,
+    testRunner,
+    pullManager,
+    modelNumCtx,
+  );
+  registerCompareIpc(localModelLock, modelNumCtx);
   const installed = registerInstalledIpc(userDb, pullManager, localModelLock);
   // 창을 닫아도 받기를 이어 가고, 끝나면 OS 알림을 띄운다(명세 F4-4).
   pullBackground = createPullBackground({
@@ -138,7 +163,8 @@ app.whenReady().then(async () => {
   createWindow();
   // 기다리지 않고 시작한다. Ollama가 꺼져 있거나 실패해도 로그만 남기고 앱은 계속 동작한다.
   installed.scanInBackground();
-  // 창이 뜬 뒤에 기다리지 않고 시작한다. 저장된 프로필이 없을 때만 감지하고, 실패해도 앱은 계속 동작한다.
+  // 창이 뜬 뒤에 기다리지 않고 시작한다. 수집에 동의했을 때만(명세 F3-1) 저장된 프로필이 없으면 감지해 저장하고, 있으면 다시 감지해
+  // 두 번 같은 결과가 나올 때만 바꾼다(명세 F3-1). 실패해도 앱은 계속 동작한다.
   hardware.detectInBackground();
 
   // On OS X it's common to re-create a window in the app when the

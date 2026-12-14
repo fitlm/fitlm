@@ -39,6 +39,7 @@ const HARDWARE: HardwareInput = {
 function candidate(ollamaTag: string): RecommendationCandidate {
   return {
     modelId: ollamaTag.replace(/[:.]/g, '-'),
+    origin: 'catalog',
     model: ollamaTag,
     quantization: 'Q4_K_M',
     requiredBytes: 6e9,
@@ -108,6 +109,7 @@ describe('ChatCompareService', () => {
       language: 'ko',
       contextLength: 8192,
       problemSummary: null,
+      expandCandidates: true,
       limit: 5,
       hardware: HARDWARE,
       source: 'gemini',
@@ -166,7 +168,7 @@ describe('ChatCompareService', () => {
       getRecommendation: (id) =>
         id === recommendation.recommendationId ? recommendation : null,
       listInstalledModels: async () => installed ?? [],
-      getFileSizeBytes: (tag) => (tag === 'qwen3:8b' ? 5e9 : 3e9),
+      getFileSizeBytes: async (tag) => (tag === 'qwen3:8b' ? 5e9 : 3e9),
       checkDiskSpace: async (bytes) => {
         diskChecks.push(bytes);
         return { sufficient: true, availableBytes: 100e9 };
@@ -234,6 +236,15 @@ describe('ChatCompareService', () => {
   }
 
   describe('recommend', () => {
+    it('예전에 작게 저장된 문맥 길이는 8192로 올려 추천을 부른다', async () => {
+      const chat = service();
+      const id = consultSession({ ...READY_INTAKE, contextLength: 3000 });
+
+      await chat.recommend({ sessionId: id });
+
+      expect(requests[0]).toMatchObject({ contextLength: 8192 });
+    });
+
     it('intake로 F1-3을 부르고 비교 단계로 넘어가며 추천 카드를 남긴다', async () => {
       const chat = service();
       const id = consultSession();
@@ -250,6 +261,8 @@ describe('ChatCompareService', () => {
           limit: 3,
           hardware: HARDWARE,
           problemSummary: '한국어 회의록을 세 줄로 요약',
+          // 챗봇 추천은 Hugging Face 후보 넓히기를 쓴다(CHAT_EXPAND_CANDIDATES)
+          expandCandidates: true,
         },
       ]);
       const session = repo.getSession(id);

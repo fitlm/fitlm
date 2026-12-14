@@ -49,13 +49,16 @@ export function registerTestIpc(
       listInstalledModels: async () =>
         (await ollama.listModels()).map((m) => m.name),
       getTestItems,
-      generate: ollama.generate,
+      // 스트리밍으로 받아 시간 제한을 토큰 사이 무응답 30초로 둔다. 전체 응답을 30초 안에 받게 하면
+      // 생각(thinking)을 길게 하는 작은 모델의 문항이 끝나기 전에 OLLAMA_TIMEOUT이 된다(2026-12-12 실측)
+      generate: (request) =>
+        ollama.generateStream({ ...request, onChunk: () => {} }),
       loadModel: ollama.loadModel,
       store: repo,
       onProgress: broadcastProgress,
       localModelLock,
       custom: {
-        loadKey: () => gemini?.loadKey() ?? null,
+        loadKey: async () => (await gemini?.loadKey()) ?? null,
         getProblemSummary: createChatSessionRepository(db).getProblemSummary,
         generateJson: createGeminiClient().generateJson,
       },

@@ -8,17 +8,24 @@ import {
 } from './gemini-key';
 
 function setup(
-  options: { available?: boolean; verify?: () => Promise<void> } = {},
+  options: {
+    available?: boolean;
+    verify?: () => Promise<void>;
+    failEncrypt?: boolean;
+  } = {},
 ) {
   let stored: unknown = null;
   const verified: string[] = [];
   const cipher: SecretCipher = {
-    isAvailable: () => options.available ?? true,
-    encrypt: (plain) => `enc(${plain})`,
-    decrypt: (text) => {
-      const m = /^enc\((.*)\)$/.exec(text);
-      if (!m?.[1]) throw new Error('복호화 실패');
-      return m[1];
+    isAvailable: async () => options.available ?? true,
+    encrypt: async (plain) => {
+      if (options.failEncrypt) throw new Error('암호화 실패');
+      return `enc(${plain})`;
+    },
+    decrypt: async (text) => {
+      const m = /^(old|enc)\((.*)\)$/.exec(text);
+      if (!m?.[2]) throw new Error('복호화 실패');
+      return { plain: m[2], shouldReEncrypt: m[1] === 'old' };
     },
   };
   const service = createGeminiKeyService({
@@ -53,11 +60,11 @@ describe('createGeminiKeyService', () => {
 
     expect(verified).toEqual(['AIzaKEY']);
     expect(getStored()).toBe('enc(AIzaKEY)');
-    expect(service.status()).toEqual({
+    await expect(service.status()).resolves.toEqual({
       configured: true,
       encryptionAvailable: true,
     });
-    expect(service.loadKey()).toBe('AIzaKEY');
+    await expect(service.loadKey()).resolves.toBe('AIzaKEY');
   });
 
   it('키 확인에 실패하면 저장하지 않는다', async () => {
@@ -84,10 +91,37 @@ describe('createGeminiKeyService', () => {
     const { service, setStored } = setup();
     await service.setKey('k');
     service.clearKey();
-    expect(service.status().configured).toBe(false);
+    expect((await service.status()).configured).toBe(false);
 
     setStored('garbage');
-    expect(service.loadKey()).toBeNull();
+    await expect(service.loadKey()).resolves.toBeNull();
+  });
+
+  it('OS 암호 키가 바뀐 암호문은 다시 암호화해 저장한다', async () => {
+    const { service, setStored, getStored } = setup();
+    setStored('old(AIzaKEY)');
+
+    await expect(service.loadKey()).resolves.toBe('AIzaKEY');
+    expect(getStored()).toBe('enc(AIzaKEY)');
+  });
+
+  it('다시 암호화에 실패해도 꺼낸 키는 쓰고 예전 암호문은 남긴다', async () => {
+    const { service, setStored, getStored } = setup({ failEncrypt: true });
+    setStored('old(AIzaKEY)');
+
+    await expect(service.loadKey()).resolves.toBe('AIzaKEY');
+    expect(getStored()).toBe('old(AIzaKEY)');
+  });
+
+  it('보안 저장소를 못 쓰면 저장된 키도 꺼내지 않는다', async () => {
+    const { service, setStored } = setup({ available: false });
+    setStored('enc(AIzaKEY)');
+
+    await expect(service.loadKey()).resolves.toBeNull();
+    await expect(service.status()).resolves.toEqual({
+      configured: true,
+      encryptionAvailable: false,
+    });
   });
 });
 

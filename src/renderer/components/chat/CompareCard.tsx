@@ -86,6 +86,12 @@ export function CompareCard({
           );
         })}
       </div>
+      {byTag.size > 0 && (
+        <p className="nav-desc">
+          응답 시간은 답 길이에 따라 달라져요. 짧게 답한 모델은 생성 속도가
+          느려도 응답 시간이 짧게 나올 수 있어요.
+        </p>
+      )}
 
       {result.items.length > 0 && <ItemsByQuestion items={result.items} />}
 
@@ -137,7 +143,9 @@ function Metrics({ summary: m }: { summary: TestModelSummary }) {
         </dd>
       </div>
       <div className="trace-row">
-        <dt>평균 응답 시간</dt>
+        <dt title="요청을 보낸 뒤 답이 끝날 때까지. 답이 짧을수록 짧아요">
+          평균 응답 시간 (전체)
+        </dt>
         <dd>
           {m.avgLatencyMs === null
             ? dash
@@ -145,9 +153,21 @@ function Metrics({ summary: m }: { summary: TestModelSummary }) {
         </dd>
       </div>
       <div className="trace-row">
-        <dt>토큰/초</dt>
+        <dt title="답을 만드는 동안의 속도. 답 길이와 관계없이 모델 자체의 빠르기예요">
+          생성 속도 (토큰/초)
+        </dt>
         <dd>{m.avgTokensPerSec ?? dash}</dd>
       </div>
+      {m.truncated > 0 && (
+        <div className="trace-row">
+          <dt title="길이 제한에 걸려 답이 중간에 끊긴 문항이에요. 끊긴 답은 점수가 낮게 나올 수 있어요">
+            잘린 응답
+          </dt>
+          <dd>
+            <span className="chip status-tight">{m.truncated}개</span>
+          </dd>
+        </div>
+      )}
     </dl>
   );
 }
@@ -171,6 +191,10 @@ function ItemsByQuestion({ items }: { items: TestItemResult[] }) {
               <div key={a.ollamaTag}>
                 <div className="rec-head">
                   <span className="nav-desc">{a.ollamaTag}</span>
+                  {/* 0006 이전에 돌린 문항은 finishReason이 null이라 표시하지 않는다 */}
+                  {a.finishReason === 'length' && (
+                    <span className="chip status-tight">잘림</span>
+                  )}
                   <span className="chip">
                     {a.error
                       ? '시간 초과'

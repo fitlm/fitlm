@@ -53,6 +53,7 @@ describe('openUserDb', () => {
       'installed_models',
       'leaderboard_entries',
       'leaderboard_snapshots',
+      'model_settings',
       'recommendation_candidates',
       'recommendation_decisions',
       'recommendations',

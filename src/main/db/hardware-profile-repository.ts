@@ -70,6 +70,8 @@ export type HardwareProfileRepository = {
     fallbackDetected?: NativeHardwareProfile<string>,
   ) => StoredHardwareProfile;
   clearOverride: () => void;
+  // 동의 철회(F3-1) 때 감지·보정 값을 모두 지운다.
+  delete: () => void;
 };
 
 function pick<T extends string>(
@@ -324,6 +326,7 @@ export function createHardwareProfileRepository(
             override_updated_at = NULL
       WHERE id = 1`,
   );
+  const deleteStmt = db.prepare('DELETE FROM hardware_profile WHERE id = 1');
 
   function get(): StoredHardwareProfile | null {
     const row = selectFull.get();
@@ -384,6 +387,10 @@ export function createHardwareProfileRepository(
 
     clearOverride() {
       clearOverrideStmt.run();
+    },
+
+    delete() {
+      deleteStmt.run();
     },
   };
 }

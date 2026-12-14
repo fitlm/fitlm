@@ -4,6 +4,7 @@ import {
   findOllamaExecutable,
   OLLAMA_DOWNLOAD_URL,
 } from '../adapters/ollama';
+import { createOllamaLogReader } from '../adapters/ollama-logs';
 import { log } from '../logger';
 import type { LocalModelLock } from '../services/local-model-lock';
 import { getOllamaStatus } from '../services/ollama-service';
@@ -17,7 +18,10 @@ export function registerOllamaIpc(localModelLock: LocalModelLock) {
   const handlers = createOllamaHandlers({
     lock: localModelLock,
     unload: client.unload,
+    readLogs: createOllamaLogReader(),
   });
+
+  ipcMain.handle(IPC.ollama.logs, (_event, raw: unknown) => handlers.logs(raw));
 
   ipcMain.handle(IPC.ollama.unload, (_event, raw: unknown) =>
     handlers.unload(raw),

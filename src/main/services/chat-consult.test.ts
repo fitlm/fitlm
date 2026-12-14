@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../../shared/ipc';
 import {
   buildConsultInput,
+  chatContextLength,
   collectChoices,
   CONSULT_HISTORY_RECENT,
   isIntakeReady,
@@ -46,15 +47,12 @@ describe('normalizeIntake', () => {
     title: '회의록',
     purpose: 'general',
     language: 'ko',
-    contextLength: 8000,
+    contextLength: 16000,
     problemSummary: '요약',
   };
 
   it('선택지 안의 값은 그대로 둔다', () => {
-    expect(normalizeIntake(raw, CHOICES)).toEqual({
-      ...raw,
-      contextLength: 8000,
-    });
+    expect(normalizeIntake(raw, CHOICES)).toEqual(raw);
   });
 
   it('선택지 밖의 용도·언어는 null로 바꾼다', () => {
@@ -64,11 +62,13 @@ describe('normalizeIntake', () => {
   });
 
   it.each([
-    [null, 4096],
-    [undefined, 4096],
-    [100, 1024],
+    [null, 8192],
+    [undefined, 8192],
+    // Gemini가 글 길이만 어림해 작게 준 값(2026-12-12 실측 3000)
+    [3000, 8192],
+    [100, 8192],
     [5_000_000, 1_048_576],
-    [4096.4, 4096],
+    [20000.4, 20000],
   ])('문맥 길이 %s → %s', (contextLength, expected) => {
     expect(
       normalizeIntake({ ...raw, contextLength }, CHOICES).contextLength,
@@ -174,5 +174,29 @@ describe('collectChoices', () => {
       purposes: ['coding', 'general'],
       languages: ['en', 'ja', 'ko'],
     });
+  });
+});
+
+describe('chatContextLength', () => {
+  const intake = (contextLength: number) => ({
+    ready: true,
+    title: null,
+    purpose: 'general',
+    language: 'ko',
+    contextLength,
+    problemSummary: null,
+  });
+
+  it('intake가 없으면(바로 해결 단계) 8192', () => {
+    expect(chatContextLength(null)).toBe(8192);
+  });
+
+  it('최소값을 올리기 전에 저장된 작은 값도 8192로 올린다', () => {
+    expect(chatContextLength(intake(3000))).toBe(8192);
+    expect(chatContextLength(intake(4096))).toBe(8192);
+  });
+
+  it('더 큰 값은 그대로 쓴다', () => {
+    expect(chatContextLength(intake(32768))).toBe(32768);
   });
 });

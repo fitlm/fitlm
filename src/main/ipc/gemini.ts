@@ -14,7 +14,7 @@ import { IPC } from '../../shared/ipc';
 import { createGeminiHandlers } from './gemini-handlers';
 
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
-// 돌려주는 서비스는 F1-3·F1-8에서 Gemini를 부를 때 loadKey()로 키를 꺼내 쓴다.
+// 돌려주는 서비스는 F1-3·F1-8에서 Gemini를 부를 때 await loadKey()로 키를 꺼내 쓴다.
 export function registerGeminiIpc(
   db: DatabaseSync | null,
 ): GeminiKeyService | null {

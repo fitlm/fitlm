@@ -12,7 +12,7 @@ import type {
   RecommendationResponse,
   TestRunId,
 } from '../../shared/ipc';
-import { isIntakeReady } from './chat-consult';
+import { chatContextLength, isIntakeReady } from './chat-consult';
 import {
   ChatBusyError,
   ChatSessionNotFoundError,
@@ -22,6 +22,11 @@ import type { TestRunner } from './model-test-runner';
 import { normalizeOllamaTag } from './model-test-runner';
 import type { PullManager } from './pull-manager';
 import { DEFAULT_LIMIT, type RecommendRequest } from './recommend-create';
+
+// 챗봇 추천에서 Hugging Face 후보 넓히기(F1-3)를 쓸지. 호환 판정(F3-4)·설치 목록 매칭(F4-1)·설치 디스크 확인(F4-4)이
+// hf: 후보를 다루게 되어 2026-12-14에 켰다. 넓히기가 실패해도 models.json 후보로 이어 가므로, 다시 끌 때는 false로 바꾸면 된다
+// (docs/feature-spec.md F1-3 "후보 넓히기").
+export const CHAT_EXPAND_CANDIDATES = true;
 
 export class ChatCompareInputError extends Error {
   readonly code = 'VALIDATION_ERROR';
@@ -89,8 +94,9 @@ export type ChatCompareDeps = {
   getStoredHardware: () => HardwareInput | null;
   getRecommendation: (id: number) => RecommendationResponse | null;
   listInstalledModels: () => Promise<string[]>;
-  // models.json 기준 파일 크기. 모르는 태그면 null(디스크 확인에서 뺀다)
-  getFileSizeBytes: (ollamaTag: string) => number | null;
+  // 받을 파일 크기. models.json 태그와 후보 넓히기(F1-3)의 hf.co 태그를 안다.
+  // 모르는 태그면 null(디스크 확인에서 뺀다). 던지지 않는다
+  getFileSizeBytes: (ollamaTag: string) => Promise<number | null>;
   checkDiskSpace: (
     requiredBytes: number,
   ) => Promise<{ sufficient: boolean; availableBytes: number }>;
@@ -166,10 +172,11 @@ export class ChatCompareService {
     const response = await this.deps.createRecommendation({
       purpose: intake.purpose,
       language: intake.language,
-      contextLength: intake.contextLength,
+      contextLength: chatContextLength(intake),
       limit: input.limit ?? DEFAULT_LIMIT,
       hardware,
       problemSummary: session.problemSummary ?? intake.problemSummary,
+      expandCandidates: CHAT_EXPAND_CANDIDATES,
     });
 
     // 추천을 받는 사이에 세션이 지워졌으면 남길 곳이 없다
@@ -233,8 +240,11 @@ export class ChatCompareService {
     const missing = tags.filter(
       (tag) => !installed.has(normalizeOllamaTag(tag)),
     );
-    const requiredBytes = missing.reduce(
-      (sum, tag) => sum + (this.deps.getFileSizeBytes(tag) ?? 0),
+    const sizes = await Promise.all(
+      missing.map((tag) => this.deps.getFileSizeBytes(tag)),
+    );
+    const requiredBytes = sizes.reduce<number>(
+      (sum, size) => sum + (size ?? 0),
       0,
     );
     if (requiredBytes > 0) {

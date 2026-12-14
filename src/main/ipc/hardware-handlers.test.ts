@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '../logger';
 import {
+  HardwareConsentError,
   HardwareDetectError,
   HardwareOverrideError,
   type HardwareDetector,
@@ -45,6 +46,11 @@ function createDetector(
     saveOverride: vi.fn<HardwareDetector['saveOverride']>(
       async () => MANUAL_PROFILE,
     ),
+    refreshInBackground: vi.fn<HardwareDetector['refreshInBackground']>(
+      async () => undefined,
+    ),
+    getConsent: vi.fn<HardwareDetector['getConsent']>(() => true),
+    setConsent: vi.fn<HardwareDetector['setConsent']>(),
   };
 }
 
@@ -150,33 +156,36 @@ describe('hardware:detect', () => {
   });
 
   describe('앱 시작 때 백그라운드 감지', () => {
-    it('저장본을 먼저 쓰도록 force: false로 부른다', async () => {
+    it('서비스의 시작 재감지를 한 번 부르고 감지 IPC 경로는 쓰지 않는다', async () => {
       const detector = createDetector();
       const handlers = createHardwareHandlers(detector);
 
       handlers.detectInBackground();
 
       await vi.waitFor(() => {
-        expect(detector.detect).toHaveBeenCalledExactlyOnceWith({
-          force: false,
-        });
+        expect(detector.refreshInBackground).toHaveBeenCalledTimes(1);
       });
+      expect(detector.detect).not.toHaveBeenCalled();
     });
 
-    it('감지가 끝나기를 기다리지 않고 바로 돌아온다', () => {
-      const detector = createDetector(() => new Promise(() => undefined));
+    it('재감지가 끝나기를 기다리지 않고 바로 돌아온다', () => {
+      const detector = createDetector();
+      detector.refreshInBackground.mockImplementation(
+        () => new Promise(() => undefined),
+      );
       const handlers = createHardwareHandlers(detector);
 
       const returned: unknown = handlers.detectInBackground();
 
       expect(returned).toBeUndefined();
-      expect(detector.detect).toHaveBeenCalledTimes(1);
+      expect(detector.refreshInBackground).toHaveBeenCalledTimes(1);
     });
 
-    it('실패해도 던지지 않고 로그만 남긴다', async () => {
-      const detector = createDetector(async () => {
-        throw new HardwareDetectError('PC 사양을 조회하지 못했습니다');
-      });
+    it('서비스가 뜻밖에 던져도 처리되지 않은 거부 없이 로그만 남긴다', async () => {
+      const detector = createDetector();
+      detector.refreshInBackground.mockRejectedValue(
+        new HardwareDetectError('PC 사양을 조회하지 못했습니다'),
+      );
       const handlers = createHardwareHandlers(detector);
 
       handlers.detectInBackground();
@@ -295,6 +304,47 @@ describe('hardware:saveOverride', () => {
       code: 'INTERNAL_ERROR',
     });
     expect(await handlers.saveOverride({})).toMatchObject({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+});
+
+describe('hardware 수집 동의', () => {
+  it('동의하지 않아 감지할 수 없으면 HARDWARE_CONSENT_REQUIRED', async () => {
+    const handlers = createHardwareHandlers(
+      createDetector(async () => {
+        throw new HardwareConsentError();
+      }),
+    );
+
+    const result = await handlers.detect({ force: true });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'HARDWARE_CONSENT_REQUIRED',
+    });
+  });
+
+  it('getConsent는 저장된 동의 여부를 돌려준다', async () => {
+    const detector = createDetector();
+    detector.getConsent.mockReturnValue(null);
+
+    const result = await createHardwareHandlers(detector).getConsent();
+
+    expect(result).toEqual({ ok: true, data: { granted: null } });
+  });
+
+  it('setConsent는 granted를 넘기고, 형식이 틀리면 VALIDATION_ERROR', async () => {
+    const detector = createDetector();
+    const handlers = createHardwareHandlers(detector);
+
+    expect(await handlers.setConsent({ granted: false })).toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(detector.setConsent).toHaveBeenCalledWith(false);
+    expect(await handlers.setConsent({ granted: 'yes' })).toMatchObject({
       ok: false,
       code: 'VALIDATION_ERROR',
     });

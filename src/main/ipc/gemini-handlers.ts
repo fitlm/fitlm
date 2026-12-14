@@ -43,7 +43,7 @@ export function createGeminiHandlers(service: GeminiKeyService | null) {
     async status(): Promise<IpcResult<GeminiStatus>> {
       if (!service) return fail('INTERNAL_ERROR', DB_UNAVAILABLE_MESSAGE);
       try {
-        return ok(service.status());
+        return ok(await service.status());
       } catch (e) {
         log.error('Gemini 키 상태 조회 실패', e);
         return fail('INTERNAL_ERROR', 'Gemini 키 상태를 확인하지 못했습니다');

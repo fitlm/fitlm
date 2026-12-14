@@ -16,6 +16,21 @@ function outcome(
   return { ollamaTag, isCorrect, score, latencyMs, tokensPerSec: speed };
 }
 
+describe('summarizeModels 잘림', () => {
+  it('finishReason이 length인 응답 수를 truncated로 센다', () => {
+    const [summary] = summarizeModels(
+      ['m'],
+      [
+        { ...outcome('m', true, 100), finishReason: 'length' },
+        { ...outcome('m', true, 100), finishReason: 'stop' },
+        { ...outcome('m', false, null), finishReason: 'error' },
+        { ...outcome('m', true, 100), finishReason: 'length' },
+      ],
+    );
+    expect(summary?.truncated).toBe(2);
+  });
+});
+
 describe('tokensPerSec', () => {
   it('eval_count를 eval_duration(나노초)의 초 단위로 나눈다', () => {
     expect(tokensPerSec(120, 2_000_000_000)).toBe(60);
@@ -55,6 +70,7 @@ describe('summarizeModels', () => {
         avgScore: 6.7,
         avgLatencyMs: 1500,
         avgTokensPerSec: 45,
+        truncated: 0,
       },
       {
         ollamaTag: 'llama3.1:8b',
@@ -64,6 +80,7 @@ describe('summarizeModels', () => {
         avgScore: 5,
         avgLatencyMs: 3001,
         avgTokensPerSec: 20.1,
+        truncated: 0,
       },
     ]);
   });
@@ -93,6 +110,7 @@ describe('summarizeModels', () => {
         avgScore: null,
         avgLatencyMs: null,
         avgTokensPerSec: null,
+        truncated: 0,
       },
       {
         ollamaTag: 'b',
@@ -102,6 +120,7 @@ describe('summarizeModels', () => {
         avgScore: null,
         avgLatencyMs: null,
         avgTokensPerSec: null,
+        truncated: 0,
       },
     ]);
   });

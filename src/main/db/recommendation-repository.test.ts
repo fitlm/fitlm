@@ -170,6 +170,7 @@ describe('추천 저장 (F1-3)', () => {
     const repo = createRecommendationRepository(db);
     const candidate = {
       modelId: 'qwen-7b',
+      origin: 'catalog' as const,
       model: 'Qwen 7B',
       quantization: 'Q8_0',
       requiredBytes: 9_000,
@@ -186,6 +187,7 @@ describe('추천 저장 (F1-3)', () => {
       language: 'ko',
       contextLength: 4096,
       problemSummary: null,
+      expandCandidates: false,
       limit: 5,
       hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
       source: 'gemini',
@@ -237,6 +239,7 @@ describe('추천 저장 (F1-3)', () => {
     const repo = createRecommendationRepository(db);
     const candidate = {
       modelId: 'qwen-7b',
+      origin: 'catalog' as const,
       model: 'Qwen 7B',
       quantization: 'Q4_K_M',
       requiredBytes: 9_000,
@@ -252,12 +255,21 @@ describe('추천 저장 (F1-3)', () => {
       language: null,
       contextLength: 4096,
       problemSummary: null,
+      expandCandidates: false,
       limit: 5,
       hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
       source: 'rule',
       fallbackReason: 'OFFLINE',
       summary: null,
-      candidates: [candidate],
+      candidates: [
+        candidate,
+        {
+          ...candidate,
+          modelId: 'hf:bartowski/M-GGUF',
+          origin: 'hf' as const,
+          ollamaTag: 'hf.co/bartowski/M-GGUF:Q4_K_M',
+        },
+      ],
       createdAt: T,
     });
 
@@ -270,7 +282,17 @@ describe('추천 저장 (F1-3)', () => {
       source: 'rule',
       fallbackReason: 'OFFLINE',
       summary: null,
-      candidates: [{ ...candidate, languages: ['ko', 'en'] }],
+      // origin은 저장하지 않고 hf: 접두사로 다시 정한다
+      candidates: [
+        { ...candidate, languages: ['ko', 'en'] },
+        {
+          ...candidate,
+          modelId: 'hf:bartowski/M-GGUF',
+          origin: 'hf',
+          ollamaTag: 'hf.co/bartowski/M-GGUF:Q4_K_M',
+          languages: [],
+        },
+      ],
     });
     expect(repo.getRecommendationResponse(id + 1, () => [])).toBeNull();
   });
@@ -285,6 +307,7 @@ describe('추천 저장 (F1-3)', () => {
         language: null,
         contextLength: 4096,
         problemSummary: null,
+        expandCandidates: false,
         limit: 5,
         hardware: { availableBytes: 16, bandwidthBytesPerSec: null },
         source: 'rule',
@@ -293,6 +316,7 @@ describe('추천 저장 (F1-3)', () => {
         candidates: [
           {
             modelId: 'm',
+            origin: 'catalog',
             model: 'M',
             quantization: 'Q4',
             requiredBytes: 1,

@@ -27,6 +27,7 @@ function result(overrides: Partial<TestItemResult> = {}): TestItemResult {
     tokensPerSec: 41.5,
     responseText: 'The answer is B',
     error: null,
+    finishReason: 'stop',
     ...overrides,
   };
 }
@@ -83,6 +84,7 @@ describe('createTestRunRepository', () => {
         tokensPerSec: null,
         responseText: null,
         error: 'OLLAMA_TIMEOUT',
+        finishReason: 'error',
       }),
     );
 
@@ -100,6 +102,7 @@ describe('createTestRunRepository', () => {
         tokensPerSec: null,
         responseText: null,
         error: 'OLLAMA_TIMEOUT',
+        finishReason: 'error',
       },
     ]);
   });
@@ -284,6 +287,7 @@ describe('createTestRunRepository', () => {
       response: 'B',
       evalCount: 20,
       evalDurationNs: 1_000_000_000,
+      doneReason: 'stop',
     };
     let clock = 0;
     const runner = new TestRunner({
@@ -318,6 +322,7 @@ describe('createTestRunRepository', () => {
           avgScore: 5,
           avgLatencyMs: 500,
           avgTokensPerSec: 20,
+          truncated: 0,
         },
       ],
       items: [

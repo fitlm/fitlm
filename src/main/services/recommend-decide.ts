@@ -52,7 +52,7 @@ export type DecideDeps = {
   getRun: (runId: TestRunId) => TestRunRecord | null;
   getResults: (runId: TestRunId) => TestItemResult[];
   // 저장된 Gemini 키. 없으면 null(규칙으로 대체, NO_KEY).
-  loadKey: () => string | null;
+  loadKey: () => Promise<string | null>;
   generateJson: <T>(request: GeminiJsonRequest<T>) => Promise<T>;
   saveDecision: (decision: DecisionRecord) => void;
   now?: () => Date;
@@ -234,7 +234,7 @@ export async function decideModel(
     reason: null,
   }));
 
-  const apiKey = deps.loadKey();
+  const apiKey = await deps.loadKey();
   if (!apiKey) {
     fallbackReason = 'NO_KEY';
   } else {

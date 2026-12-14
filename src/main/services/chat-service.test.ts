@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { GeminiError, type GeminiJsonRequest } from '../adapters/gemini';
+import {
+  GeminiError,
+  type GeminiJsonRequest,
+  type GeminiUsage,
+} from '../adapters/gemini';
 import {
   OllamaError,
   type OllamaChatResult,
@@ -53,10 +57,14 @@ describe('ChatService', () => {
     repo = createChatSessionRepository(await openUserDb(IN_MEMORY));
     chunks = [];
     requests = [];
+    usage = { promptTokens: 40, completionTokens: 12 };
     lock = new LocalModelLock();
   });
 
   // generate는 Gemini 응답(또는 예외)을 정한다. 실제 어댑터처럼 parse로 검증한다.
+  // 가짜 Gemini가 알릴 토큰 사용량. 테스트마다 beforeEach에서 되돌린다
+  let usage: GeminiUsage;
+
   function service(
     overrides: Partial<ChatServiceDeps> & {
       generate?: (req: GeminiJsonRequest<unknown>) => Promise<unknown>;
@@ -66,10 +74,14 @@ describe('ChatService', () => {
     let clock = 0;
     return new ChatService({
       repo,
-      loadKey: () => 'AIzaKEY',
+      loadKey: async () => 'AIzaKEY',
       generateJson: async <T>(req: GeminiJsonRequest<T>) => {
         requests.push(req);
-        return req.parse(await (generate ?? (async () => READY_REPLY))(req));
+        const parsed = req.parse(
+          await (generate ?? (async () => READY_REPLY))(req),
+        );
+        req.onUsage?.(usage);
+        return parsed;
       },
       consultModel: 'gemini-3.8-flash',
       getChoices: () => CHOICES,
@@ -100,7 +112,7 @@ describe('ChatService', () => {
 
     it('Gemini 키가 없으면 상담 세션을 만들지 않는다', async () => {
       await expect(
-        service({ loadKey: () => null }).createSession({}),
+        service({ loadKey: async () => null }).createSession({}),
       ).rejects.toBeInstanceOf(GeminiNotConfiguredError);
       expect(repo.listSessions()).toEqual([]);
     });
@@ -109,7 +121,7 @@ describe('ChatService', () => {
       // llama3.1과 llama3.1:latest처럼 표기가 달라도 같은 모델로 본다
       const session = await service({
         listInstalledModels: async () => ['qwen3:8b', 'gemma4:latest'],
-        loadKey: () => null,
+        loadKey: async () => null,
       }).createSession({ ollamaTag: 'gemma4' });
 
       expect(session).toMatchObject({
@@ -263,6 +275,21 @@ describe('ChatService', () => {
       });
     });
 
+    it('Gemini 토큰 사용량을 답 메시지에 남긴다(F5-5)', async () => {
+      usage = { promptTokens: 321, completionTokens: 54 };
+      const chat = service();
+      const { id } = await chat.createSession({});
+
+      await chat.send({ sessionId: id, text: '회의록 요약' }).done;
+
+      expect(chunks.at(-1)?.message).toMatchObject({
+        provider: 'gemini',
+        finishReason: 'stop',
+        promptTokens: 321,
+        completionTokens: 54,
+      });
+    });
+
     it('intake가 준비되지 않았으면 세션 intake를 바꾸지 않는다', async () => {
       const chat = service({
         generate: async () => ({
@@ -334,7 +361,7 @@ describe('ChatService', () => {
 
     it('보내는 사이에 키를 지웠으면 NO_KEY로 남긴다', async () => {
       let key: string | null = 'AIzaKEY';
-      const chat = service({ loadKey: () => key });
+      const chat = service({ loadKey: async () => key });
       const { id } = await chat.createSession({});
       key = null;
 
@@ -346,10 +373,16 @@ describe('ChatService', () => {
 
     it('생성 중에 다시 보내면 CHAT_BUSY, 끝나면 다시 보낼 수 있다', async () => {
       let release: () => void = () => {};
+      let markCalled: () => void = () => {};
+      // 키를 비동기로 읽은 뒤에 Gemini를 부르므로, 불린 것을 기다렸다가 응답을 돌려준다
+      const called = new Promise<void>((resolve) => {
+        markCalled = resolve;
+      });
       const chat = service({
         generate: () =>
           new Promise((resolve) => {
             release = () => resolve(READY_REPLY);
+            markCalled();
           }),
       });
       const { id } = await chat.createSession({});
@@ -358,6 +391,7 @@ describe('ChatService', () => {
       expect(() => chat.send({ sessionId: id, text: '둘째' })).toThrow(
         ChatBusyError,
       );
+      await called;
       release();
       await first.done;
 
@@ -536,14 +570,38 @@ describe('ChatService', () => {
       });
     });
 
-    it('바로 해결 단계로 만든 세션은 num_ctx 4,096', async () => {
+    it('모델 실행 설정(F4-6)의 문맥 길이가 있으면 세션 값보다 먼저 쓴다', async () => {
+      const seen: OllamaChatStreamRequest[] = [];
+      const asked: string[] = [];
+      let saved: number | null = 2048;
+      const chat = service({
+        chatStream: streaming([], RESULT, seen),
+        modelNumCtx: (tag) => {
+          asked.push(tag);
+          return saved;
+        },
+      });
+      const id = await solveSession(chat);
+
+      await chat.send({ sessionId: id, text: '이 함수 봐 줘' }).done;
+      saved = null;
+      await chat.send({ sessionId: id, text: '더 빠르게?' }).done;
+
+      expect(asked).toEqual(['qwen3:8b', 'qwen3:8b']);
+      expect(seen.map((r) => r.options)).toEqual([
+        { num_ctx: 2048 },
+        { num_ctx: 8192 },
+      ]);
+    });
+
+    it('바로 해결 단계로 만든 세션은 num_ctx 8,192', async () => {
       const seen: OllamaChatStreamRequest[] = [];
       const chat = service({ chatStream: streaming([], RESULT, seen) });
       const { id } = await chat.createSession({ ollamaTag: 'qwen3:8b' });
 
       await chat.send({ sessionId: id, text: '안녕' }).done;
 
-      expect(seen[0]?.options).toEqual({ num_ctx: 4096 });
+      expect(seen[0]?.options).toEqual({ num_ctx: 8192 });
       expect(seen[0]?.messages[0]).toEqual({
         role: 'system',
         content: buildSolveInstruction(null),

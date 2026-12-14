@@ -1,6 +1,7 @@
 // 설치 모델 삭제(F4-5). 비교 뒤 고르지 않은 모델 정리와 설치 모델 탭의 "삭제" 버튼이 쓴다.
 // Ollama·DB·잠금은 주입받아 Electron·네트워크 없이 테스트한다.
-// 지금은 Ollama 모델(source 'ollama')만 지운다. hf 행은 ollamaTag가 없어 다른 입력과 경로가 필요하다.
+// Ollama 모델(source 'ollama')만 지운다. hf 행은 파일을 지우지 않고 목록에서만 빼므로
+// installed:unregister(installed-manual.ts)가 맡는다.
 import type { OllamaModelInfo } from '../adapters/ollama';
 import type { InstalledModelRecord } from '../db/installed-repository';
 import { log } from '../logger';

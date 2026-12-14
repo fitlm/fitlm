@@ -2,9 +2,6 @@
 import type { OllamaChatMessage } from '../adapters/ollama';
 import type { ChatMessage } from '../../shared/ipc';
 
-// 세션 intake가 없을 때(바로 해결 단계로 만든 세션) 쓰는 문맥 길이(F5-4)
-export const SOLVE_DEFAULT_NUM_CTX = 4096;
-
 // 문맥 넘침 어림용. 영어는 글자 4개, 한국어는 글자 1~2개가 토큰 하나쯤이라 그 사이 값을 쓴다.
 const CHARS_PER_TOKEN = 2;
 
