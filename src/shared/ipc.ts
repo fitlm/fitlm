@@ -86,6 +86,11 @@ export const IPC = {
     unregister: 'installed:unregister',
     checkUpdate: 'installed:checkUpdate',
   },
+  // F4-6 모델 실행 설정
+  modelSettings: {
+    get: 'modelSettings:get',
+    set: 'modelSettings:set',
+  },
   // F1-10 비교 플레이그라운드
   compare: {
     send: 'compare:send',
@@ -771,6 +776,35 @@ export type InstalledRemoveResponse = {
   freedBytes: number;
 };
 
+// F4-6. 모델별 실행 옵션. null이면 기본값을 쓴다(해결 대화는 세션 문맥 길이(최소 8,192), 비교 플레이그라운드는 8,192).
+// 지금은 문맥 길이만 있다. 나머지 옵션은 미래 확장이다(명세 13장).
+export type ModelSettings = {
+  numCtx: number | null;
+};
+
+export type ModelSettingsGetRequest = {
+  ollamaTag: string;
+};
+
+// F4-6. settings는 부분 업데이트다. 없는 키는 그대로 두고, null인 키는 기본값으로 되돌린다.
+export type ModelSettingsSetRequest = {
+  ollamaTag: string;
+  settings: Partial<ModelSettings>;
+};
+
+export type ModelSettingsResponse = {
+  // 요청한 태그(앞뒤 공백 제거)
+  ollamaTag: string;
+  settings: ModelSettings;
+  // 문맥 길이 입력 범위. max는 models.json의 maxContext이고, 카탈로그 밖 모델은 Ollama가 알려 준 값이다.
+  // 어느 쪽이든 1,048,576(앱 전체 최대)을 넘지 않는다. 알 수 없으면(Ollama가 꺼져 있거나 모델 정보에 없음) null이고,
+  // 그때도 1,048,576보다 큰 값은 저장할 수 없다
+  numCtxRange: { min: number; max: number | null };
+  // 메모리 미리 보기(compat:estimate)에 넘길 카탈로그 모델과 양자화. 카탈로그 밖 모델이면 둘 다 null
+  modelId: ModelId | null;
+  quantization: string | null;
+};
+
 // F4-4. 모델 받기 진행률. 바이트는 Ollama가 알려 준 뒤부터 있다.
 // status의 끝 값: 'success'(성공, Ollama의 마지막 줄), 'cancelled'(취소), 'failed'(실패, code 포함).
 // 그 밖의 값은 Ollama가 보낸 진행 단계 문구('pulling manifest' 등)라 화면 판단에 쓰지 않는다.
@@ -1053,6 +1087,21 @@ export type FitlmApi = {
     onPullProgress: (
       callback: (progress: InstalledPullProgress) => void,
     ) => () => void;
+  };
+  modelSettings: {
+    // 모델의 실행 설정과 입력 범위를 읽는다(F4-6). 저장하지 않은 값은 null이다.
+    // 카탈로그 밖 모델은 상한을 Ollama에 묻고, Ollama가 꺼져 있거나 모델이 없으면 상한만 null이다.
+    // 오류: VALIDATION_ERROR, INTERNAL_ERROR.
+    get: (
+      input: ModelSettingsGetRequest,
+    ) => Promise<IpcResult<ModelSettingsResponse>>;
+    // 일부만 저장한다(F4-6). 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)의 다음 요청부터 쓰고, 테스트(F1-6)에는 쓰지 않는다.
+    // 문맥 길이가 compat:estimate 판정으로 no여도 저장한다(경고는 화면 몫).
+    // 오류: VALIDATION_ERROR(범위 밖), INSTALLED_NOT_FOUND(카탈로그 밖 모델이 Ollama에 없음),
+    // OLLAMA_UNAVAILABLE·OLLAMA_TIMEOUT(카탈로그 밖 모델의 상한을 확인하지 못함), INTERNAL_ERROR.
+    set: (
+      input: ModelSettingsSetRequest,
+    ) => Promise<IpcResult<ModelSettingsResponse>>;
   };
   compare: {
     // 생성은 뒤에서 하고 compareId를 바로 돌려준다

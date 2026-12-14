@@ -1237,6 +1237,11 @@ describe('createOllamaClient.showModel', () => {
           template: '{{ .Prompt }}',
           parameters: 'temperature 0.6\nstop "<|im_end|>"',
           details: { parameter_size: '8.2B', quantization_level: 'Q4_K_M' },
+          model_info: {
+            'general.architecture': 'qwen3',
+            'qwen3.context_length': 40960,
+            'qwen3.block_count': 36,
+          },
         });
       },
     });
@@ -1246,6 +1251,7 @@ describe('createOllamaClient.showModel', () => {
       quantization: 'Q4_K_M',
       template: '{{ .Prompt }}',
       parameters: 'temperature 0.6\nstop "<|im_end|>"',
+      contextLength: 40960,
     });
     expect(requests[0]?.url).toBe('http://ollama.test/api/show');
     expect(requests[0]?.init?.method).toBe('POST');
@@ -1262,7 +1268,31 @@ describe('createOllamaClient.showModel', () => {
       quantization: null,
       template: null,
       parameters: null,
+      contextLength: null,
     });
+  });
+
+  it('문맥 길이는 아키텍처 이름이 붙은 키에서만 읽고, 양의 정수가 아니면 null', async () => {
+    const show = (modelInfo: unknown) =>
+      createOllamaClient({
+        fetch: async () => jsonResponse({ model_info: modelInfo }),
+      }).showModel('a:1b');
+
+    await expect(
+      show({ 'general.architecture': 'llama', 'llama.context_length': 8192 }),
+    ).resolves.toMatchObject({ contextLength: 8192 });
+    // 아키텍처가 없으면 어느 키인지 모른다
+    await expect(show({ 'llama.context_length': 8192 })).resolves.toMatchObject(
+      { contextLength: null },
+    );
+    await expect(
+      show({ 'general.architecture': 'llama', 'qwen3.context_length': 8192 }),
+    ).resolves.toMatchObject({ contextLength: null });
+    for (const bad of [0, -1, 1.5, '8192']) {
+      await expect(
+        show({ 'general.architecture': 'llama', 'llama.context_length': bad }),
+      ).resolves.toMatchObject({ contextLength: null });
+    }
   });
 
   it('없는 모델(404)이면 null', async () => {

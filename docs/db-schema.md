@@ -582,19 +582,15 @@ ALTER TABLE test_runs ADD COLUMN test_set_id INTEGER
 CREATE TABLE model_settings (
   ollama_tag TEXT PRIMARY KEY,
   num_ctx INTEGER CHECK (num_ctx IS NULL OR num_ctx >= 1024),
-  num_predict INTEGER
-    CHECK (num_predict IS NULL OR num_predict = -1 OR num_predict BETWEEN 64 AND 32768),
-  temperature REAL CHECK (temperature IS NULL OR temperature BETWEEN 0 AND 2),
-  num_gpu INTEGER CHECK (num_gpu IS NULL OR num_gpu >= 0),
-  keep_alive TEXT CHECK (keep_alive IS NULL OR keep_alive IN ('0', '5m', '30m', '-1')),
   updated_at TEXT NOT NULL
 );
 ```
 
-- **제약은 기존 관례를 따른다**: 고정된 범위·목록(`score` 0~10, 상태 값 등)은 CHECK로 두고, 모델마다 달라지는 상한은 앱에서 검증한다. 그래서 `num_ctx`의 상한(모델 `maxContext`)과 `num_gpu`의 상한(모델 레이어 수)은 CHECK에 넣지 않고 `modelSettings:set`이 기준 데이터를 보고 `VALIDATION_ERROR`로 막는다. 기준 데이터에 없는 모델이면 Ollama `POST /api/show` 값을 쓴다.
-- `keep_alive`는 Ollama에 그대로 보내는 문자열이다(`'-1'`은 계속 남김).
-- `modelSettings:set`은 부분 업데이트다. 값이 null인 키는 NULL로 바꾸고, 모든 키가 NULL이 되어도 행은 남긴다(`updated_at` 유지).
-- 기본값 적용 순서(모델 설정 → 세션 값 → Ollama 기본값)는 `db/`가 아니라 서비스에서 정한다. 테이블에는 사용자가 정한 값만 둔다.
+- 구현: `0007-model-settings`(2026-12-14). 문맥 길이만 만들었다. 생성 길이·온도·GPU 레이어 수·메모리 유지 시간 열은 명세 F4-6 "지금 범위"대로 미래 확장 때 `ALTER TABLE ADD COLUMN`으로 더한다.
+- **제약은 기존 관례를 따른다**: 고정된 범위·목록(`score` 0~10, 상태 값 등)은 CHECK로 두고, 모델마다 달라지는 상한은 앱에서 검증한다. 그래서 `num_ctx`의 상한(모델 `maxContext`)은 CHECK에 넣지 않고 `modelSettings:set`이 기준 데이터를 보고 `VALIDATION_ERROR`로 막는다. 기준 데이터에 없는 모델이면 Ollama `POST /api/show` 값을 쓴다.
+- `ollama_tag`는 처음 저장한 표기다. Ollama는 태그 대소문자와 `:latest` 생략을 같은 모델로 보므로, 저장소가 행을 읽은 뒤 정규화해 비교하고 같은 모델이면 그 행을 고친다(`installed_models`의 태그 비교와 같음).
+- `modelSettings:set`은 부분 업데이트다. 값이 null인 키는 NULL로 바꾸고, 모든 키가 NULL이 되어도 행은 남긴다(`updated_at`은 저장할 때마다 바꾼다).
+- 기본값 적용 순서(모델 설정 → 세션 값 → 8,192)는 `db/`가 아니라 서비스에서 정한다. 테이블에는 사용자가 정한 값만 둔다.
 
 ## 7. 마이그레이션
 
@@ -612,6 +608,7 @@ CREATE TABLE model_settings (
 |    4 | `0004-hf-active-file.ts`     | 같은 `file_path`의 활성 hf 행 정리, `installed_models_active_file`                                     | 6.6     |
 |    5 | `0005-hf-update-check.ts`    | `installed_models`에 `hf_repo_id`와 파일 sha256 캐시 컬럼 추가                                         | 6.6     |
 |    6 | `0006-test-finish-reason.ts` | `test_results.finish_reason` 추가, 타임아웃이 남은 예전 행은 `error`로 채움                            | 6.9     |
+|    7 | `0007-model-settings.ts`     | `model_settings`(문맥 길이만)                                                                          | 6.9     |
 
 - `0003-chat`은 `test_results`를 다시 만드므로 `migrate.test.ts`에서 0002까지 적용한 DB에 기존 행(정답·오답·타임아웃)을 넣고 0003 뒤 `score`·`is_correct`·`id`가 맞게 옮겨졌는지, `PRAGMA foreign_key_check`가 비어 있는지 확인한다.
 - 5번부터는 6.9의 묶음과 이후 기능이 병합 순서대로 쓴다. 같은 번호를 쓴 두 PR은 `index.ts` 충돌로 드러나므로 둘째로 병합하는 PR이 번호를 바꾼다.
@@ -653,7 +650,7 @@ src/main/db/
 | F3-1~F3-4 하드웨어          | `gpus.json`, `hardware_profile`                                                                                                                             | `hardware_profile`                                                                                  |
 | F4-1~F4-4 설치 모델         | `installed_models`, `models.json`                                                                                                                           | `installed_models`(F4-2는 hf 행 upsert와 등록 해제 `removed_at`, F4-4는 `added_by_session_id` 포함) |
 | F4-5 모델 삭제              | `installed_models`, `chat_sessions`(`chosen_ollama_tag`)                                                                                                    | `installed_models`(ollama 행 `removed_at`)                                                          |
-| F4-6 모델 실행 설정         | `model_settings`, `models.json`(`maxContext`·`numLayers` 상한)                                                                                              | `model_settings`                                                                                    |
+| F4-6 모델 실행 설정         | `model_settings`, `models.json`(`maxContext` 상한, 없는 모델은 Ollama `/api/show`)                                                                          | `model_settings`                                                                                    |
 | F5-1~F5-5 챗봇              | `chat_sessions`, `chat_messages`, `model_settings`(F5-4 실행 옵션), 카드가 가리키는 `recommendations`·`test_runs`·`test_results`·`recommendation_decisions` | `chat_sessions`, `chat_messages`(추천·테스트·결정·설치는 F1-3·F1-6·F1-8·F4-4를 거쳐 각 테이블에)    |
 | F5-6 답 잘림 안내           | `chat_messages.finish_reason`(0003), `test_results.finish_reason`(6.9)                                                                                      | 새 테이블 없음. 위 두 컬럼에 `'length'`를 기록                                                      |
 | F6-1·F6-2 자원·실행 중 모델 | 없음(Main 메모리, Ollama `/api/ps`)                                                                                                                         | 없음(12장)                                                                                          |

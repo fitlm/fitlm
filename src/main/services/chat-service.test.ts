@@ -570,6 +570,30 @@ describe('ChatService', () => {
       });
     });
 
+    it('모델 실행 설정(F4-6)의 문맥 길이가 있으면 세션 값보다 먼저 쓴다', async () => {
+      const seen: OllamaChatStreamRequest[] = [];
+      const asked: string[] = [];
+      let saved: number | null = 2048;
+      const chat = service({
+        chatStream: streaming([], RESULT, seen),
+        modelNumCtx: (tag) => {
+          asked.push(tag);
+          return saved;
+        },
+      });
+      const id = await solveSession(chat);
+
+      await chat.send({ sessionId: id, text: '이 함수 봐 줘' }).done;
+      saved = null;
+      await chat.send({ sessionId: id, text: '더 빠르게?' }).done;
+
+      expect(asked).toEqual(['qwen3:8b', 'qwen3:8b']);
+      expect(seen.map((r) => r.options)).toEqual([
+        { num_ctx: 2048 },
+        { num_ctx: 8192 },
+      ]);
+    });
+
     it('바로 해결 단계로 만든 세션은 num_ctx 8,192', async () => {
       const seen: OllamaChatStreamRequest[] = [];
       const chat = service({ chatStream: streaming([], RESULT, seen) });

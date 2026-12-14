@@ -20,7 +20,10 @@ const RESULT: OllamaChatResult = {
 
 type Stream = (request: OllamaChatStreamRequest) => Promise<OllamaChatResult>;
 
-function setup(stream?: Stream) {
+function setup(
+  stream?: Stream,
+  modelNumCtx?: (ollamaTag: string) => number | null,
+) {
   const chunks: CompareSendChunk[] = [];
   const lock = new LocalModelLock();
   let clock = 0;
@@ -40,6 +43,7 @@ function setup(stream?: Stream) {
     },
     localModelLock: lock,
     onChunk: (chunk) => chunks.push(chunk),
+    modelNumCtx,
     newId: () => 'cmp-1',
     monotonicNow: () => clock,
   });
@@ -101,6 +105,18 @@ describe('ComparePlayground', () => {
     await done();
     expect(calls[0]!.messages).toEqual([
       { role: 'user', content: '자기소개 해 줘' },
+    ]);
+  });
+
+  it('모델마다 실행 설정(F4-6)의 문맥 길이를 쓰고, 없으면 8,192', async () => {
+    const { playground, calls, done } = setup(undefined, (tag) =>
+      tag === 'qwen3:1.7b' ? 16384 : null,
+    );
+    await playground.send(INPUT);
+    await done();
+    expect(calls.map((c) => [c.model, c.options])).toEqual([
+      ['qwen3:1.7b', { num_ctx: 16384 }],
+      ['exaone3.5:2.4b', { num_ctx: PLAYGROUND_NUM_CTX }],
     ]);
   });
 

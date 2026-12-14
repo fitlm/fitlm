@@ -16,7 +16,11 @@ function broadcastChunk(chunk: CompareSendChunk) {
 }
 
 // localModelLock은 테스트(F1-6)·해결 대화(F5-4)와 같이 쓰는 로컬 모델 잠금이다.
-export function registerCompareIpc(localModelLock: LocalModelLock) {
+// modelNumCtx는 모델 실행 설정(F4-6)의 문맥 길이다. 저장한 값이 없으면 null.
+export function registerCompareIpc(
+  localModelLock: LocalModelLock,
+  modelNumCtx: (ollamaTag: string) => number | null,
+) {
   const ollama = createOllamaClient();
   const handlers = createCompareHandlers(
     new ComparePlayground({
@@ -25,6 +29,7 @@ export function registerCompareIpc(localModelLock: LocalModelLock) {
       chatStream: ollama.chatStream,
       localModelLock,
       onChunk: broadcastChunk,
+      modelNumCtx,
     }),
   );
   ipcMain.handle(IPC.compare.send, (_event, input) => handlers.send(input));

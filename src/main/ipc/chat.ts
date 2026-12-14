@@ -52,12 +52,14 @@ const broadcastPull = (progress: InstalledPullProgress) =>
 // user.db를 열지 못했으면 db가 null이다. 핸들러는 등록해 두고 INTERNAL_ERROR를 돌려준다.
 // gemini는 F1-9 키 서비스다. 키가 없으면 상담 세션을 만들 수 없다(GEMINI_NOT_CONFIGURED).
 // localModelLock은 테스트(F1-6)와 같이 쓰는 로컬 모델 잠금, runner는 test:run과 같은 실행기다.
+// modelNumCtx는 모델 실행 설정(F4-6)의 문맥 길이다. 저장한 값이 없으면 null.
 export function registerChatIpc(
   db: DatabaseSync | null,
   gemini: GeminiKeyService | null,
   localModelLock: LocalModelLock,
   runner: TestRunner | null,
   pullManager: PullManager,
+  modelNumCtx: (ollamaTag: string) => number | null,
 ) {
   let service: ChatService | null = null;
   let compare: ChatCompareService | null = null;
@@ -99,6 +101,7 @@ export function registerChatIpc(
       onChunk: broadcastChunk,
       getRecommendation,
       getDecision: decisions.getDecision,
+      modelNumCtx,
     });
     if (runner) {
       compare = new ChatCompareService({
