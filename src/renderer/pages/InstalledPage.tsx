@@ -123,6 +123,10 @@ export function InstalledPage() {
                     {m.modelId === null && (
                       <span className="chip">기준 데이터에 없음</span>
                     )}
+                    {/* hf: id는 후보 넓히기로 매칭된 모델이라 기준 데이터에는 없다 */}
+                    {m.modelId?.startsWith('hf:') && (
+                      <span className="chip">Hugging Face</span>
+                    )}
                   </td>
                   <td>{m.ollamaTag ?? <span className="muted">-</span>}</td>
                   <td>{m.quantization ?? <span className="muted">-</span>}</td>
