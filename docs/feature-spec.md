@@ -124,7 +124,7 @@ FitLLM은 사용자가 풀고 싶은 문제를 **Gemini와 상담하는 챗봇**
 | F4-3  | 새 버전 확인                                                | 선택     | 발표 후    | `installed:checkUpdate`                                                              | `GET /installed-models/{id}/updates`     |
 | F4-4  | 모델 설치 (`ollama pull`, 진행률)                           | **필수** | 발표 전    | `installed:pull`                                                                     | 신규                                     |
 | F4-5  | 모델 삭제 (비교 후 남은 후보 정리)                          | 필수     | 여유 시    | `installed:remove`                                                                   | 신규                                     |
-| F4-6  | 모델 실행 설정 (문맥 길이·GPU 레이어 등)                    | 필수     | 발표 후    | `modelSettings:get`, `modelSettings:set`                                             | 신규                                     |
+| F4-6  | 모델 실행 설정 (문맥 길이)                                  | 필수     | 발표 후    | `modelSettings:get`, `modelSettings:set`                                             | 신규                                     |
 | F5-1  | 대화 세션 만들기·목록·삭제                                  | 필수     | 발표 전    | `chat:createSession`, `chat:listSessions`, `chat:getSession`, `chat:deleteSession`   | 신규                                     |
 | F5-2  | Gemini 상담 대화                                            | 필수     | 발표 전    | `chat:send`                                                                          | 신규                                     |
 | F5-3  | 상담 내용으로 추천 받기·비교                                | 필수     | 발표 전    | `chat:recommend`, `chat:startCompare`                                                | 신규                                     |
@@ -394,7 +394,7 @@ DidimLLMOps의 "모델 비교 플레이그라운드"를 참고한다. 자동 테
   - 입력 검증: 두 태그는 서로 달라야 한다(태그 생략은 `:latest`로 보고 비교). `prompt`·`system`은 앞뒤 공백을 지우고, 빈 `system`은 보내지 않는다(`system`도 최대 8,000자). 어기면 `VALIDATION_ERROR`.
   - 설치되지 않은 모델이 있으면 `TEST_MODEL_NOT_INSTALLED`, Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 둘 다 시작 전에 확인해 응답으로 돌려준다.
   - 잠금은 시작할 때 두 모델로 잡고 두 모델이 모두 끝나면 푼다. 그동안 두 모델은 메모리에서 내리기(F6-2)·삭제(F4-5)가 막힌다.
-  - Ollama `options`는 `num_ctx: 8192`만 보낸다(질문이 최대 8,000자라 기본 문맥으로는 잘릴 수 있어서, 해결 대화의 최소 문맥과 같게). 모델 실행 설정(F4-6)이 생기면 그 값을 더한다.
+  - Ollama `options`는 `num_ctx`만 보낸다. 모델마다 실행 설정(F4-6)의 문맥 길이가 있으면 그 값, 없으면 8,192다(질문이 최대 8,000자라 기본 문맥으로는 잘릴 수 있어서, 해결 대화의 최소 문맥과 같게).
   - 시간 제한은 해결 대화와 같다(첫 토큰까지 3분, 그 뒤 토큰 사이 30초).
   - 모델마다 마지막에 `done: true` 조각이 한 번 오고 `result`(`content`, `finishReason`(`stop`/`length`/`cancelled`/`error`), `error`, `promptTokens`, `completionTokens`, `loadMs`, `ttftMs`, `latencyMs`, `tokensPerSec`)를 담는다. 취소·실패해도 받은 데까지 `content`에 담는다. 한 모델이 실패해도(`OLLAMA_TIMEOUT` 등) 다음 모델은 생성한다. 취소하면 아직 시작하지 않은 모델도 `cancelled`로 `done` 조각을 보낸다.
   - 취소는 끝났거나 없는 `compareId`여도 `ok`다. 입력의 `sessionId`는 지금은 받지 않는다(쓸 곳이 정해지면 더한다).
@@ -543,20 +543,24 @@ Ollama에서 설치 모델을 자동으로 가져오고, 앱 안에서 설치와
 
 DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별로 Ollama 실행 옵션을 저장해 두고 해결 대화(F5-4)와 비교 플레이그라운드(F1-10)에 적용한다.
 
-| 키 (`ModelSettings`) | Ollama 옵션   | 범위                         | 기본값(null일 때)                                     | 설명                                                               |
-| -------------------- | ------------- | ---------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
-| `numCtx`             | `num_ctx`     | 1,024 ~ 모델 `maxContext`    | 세션 `intake.contextLength`(최소 8,192), 없으면 8,192 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다                          |
-| `numPredict`         | `num_predict` | -1 또는 64~32,768            | Ollama 기본값                                         | 한 번에 생성할 최대 토큰 수(-1은 제한 없음)                        |
-| `temperature`        | `temperature` | 0~2                          | Ollama 기본값                                         | 답의 다양성                                                        |
-| `numGpu`             | `num_gpu`     | 0 ~ 모델 레이어 수           | Ollama 자동                                           | GPU에 올릴 레이어 수. 판정이 `tight`이거나 VRAM이 모자랄 때 줄인다 |
-| `keepAlive`          | `keep_alive`  | `0`, `5m`, `30m`, `-1`(계속) | `5m`                                                  | 마지막 요청 뒤 모델을 메모리에 남겨 두는 시간                      |
+> **지금 범위(2026-12-14 결정)**: 문맥 길이(`numCtx`) 하나만 만든다. 생성 길이(`numPredict`)·온도(`temperature`)·GPU 레이어 수(`numGpu`)·메모리 유지 시간(`keepAlive`)은 미래 확장이다(13장).
+>
+> - **문맥 길이만 만드는 이유**: 앱 안에서 사용자가 이 설정을 찾게 되는 상황은 문맥 길이뿐이다. 답이 문맥 길이에 걸려 끊기면(F5-6) 늘릴 방법이 있어야 하고, 늘릴 때 필요 메모리를 판정(F3-4)으로 미리 보여 줄 수 있다. GPU 레이어는 Ollama가 VRAM에 맞춰 자동으로 나누고, 메모리가 부족할 때는 더 작은 모델·양자화를 쓰라는 안내가 있다(F6-4). 나머지 셋은 필요해지는 상황이 앱 안에 없다.
+> - **다시 꺼낼 때**: `model_settings`에 열을 더하는 마이그레이션과 `ModelSettings` 키를 더한다. `numGpu`의 상한이 `/api/show`의 `block_count`인지 출력층을 더한 값인지 실기로 확인해야 하고, `keepAlive`는 Ollama 어댑터의 채팅 요청에 `keep_alive` 자리를 더해야 한다. 생성 길이를 더하면 F5-6의 잘림 원인 구분도 함께 더한다.
 
-- `modelSettings:get`: `{ ollamaTag }` → `ModelSettings`(저장 안 된 키는 null). `modelSettings:set`: `{ ollamaTag, settings }`(부분 업데이트, 값이 null이면 기본값으로). 범위를 벗어나면 `VALIDATION_ERROR`. `user.db`의 `model_settings`에 저장한다.
-- **적용 순서**: 모델 설정 → (없으면) 세션 값 → Ollama 기본값. F5-4의 `num_ctx` 규칙도 이 순서를 따른다.
+| 키 (`ModelSettings`) | Ollama 옵션 | 범위              | 기본값(null일 때)                                                                              | 설명                                      |
+| -------------------- | ----------- | ----------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `numCtx`             | `num_ctx`   | 1,024 ~ 모델 상한 | 해결 대화는 세션 `intake.contextLength`(최소 8,192), 없으면 8,192. 비교 플레이그라운드는 8,192 | 문맥 길이. 늘리면 KV 캐시 메모리가 커진다 |
+
+- **모델 상한**: `models.json`에 있는 태그면 그 모델의 `maxContext`, 없는 태그(`hf.co/…`, 사용자가 만든 모델)면 Ollama `POST /api/show`의 `model_info`에 있는 `{general.architecture}.context_length`다. 어느 쪽이든 앱 전체의 문맥 길이 최대인 1,048,576(F1-3 입력, F3-4 판정과 같음)을 넘지 않는다.
+- `modelSettings:get`: `{ ollamaTag }` → `{ ollamaTag, settings, numCtxRange: { min, max }, modelId, quantization }`. `settings`에서 저장하지 않은 키는 null이다. `max`는 위 모델 상한이고, 카탈로그 밖 모델인데 Ollama가 꺼져 있거나 그 모델이 없으면 null이다(저장된 값은 그대로 돌려준다). `modelId`·`quantization`은 메모리 미리 보기에 넘길 카탈로그 변형이고, 카탈로그 밖 모델이면 null이다.
+- `modelSettings:set`: `{ ollamaTag, settings }` → `get`과 같은 응답. 부분 업데이트라 없는 키는 그대로 두고, 값이 null이면 기본값으로 되돌린다. 범위를 벗어나면 `VALIDATION_ERROR`. 카탈로그 밖 모델에 값을 넣을 때 Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`(상한을 모르는 값은 저장하지 않는다), Ollama에 그 모델이 없으면 `INSTALLED_NOT_FOUND`다. Ollama가 상한을 알려 주지 않는 모델은 1,048,576까지 받는다. 기본값으로 되돌리기는 Ollama 없이도 된다.
+- **태그 비교**: Ollama는 태그의 대소문자와 `:latest` 생략을 같은 모델로 본다. 설정은 처음 저장한 표기로 한 행만 두고, 대소문자·`:latest`만 다른 태그로 읽거나 고쳐도 그 행을 쓴다(설치 기록과 같은 규칙). `user.db`의 `model_settings`에 저장한다.
+- **적용 순서**: 모델 설정 → (없으면) 세션 값 → 8,192. F5-4·F1-10의 `num_ctx` 규칙도 이 순서를 따른다. 설정을 읽지 못하면(`user.db` 오류) 기본값으로 이어 간다.
 - **테스트에는 적용하지 않는다**: F1-6은 두 모델을 같은 조건으로 재야 하므로 고정 옵션(`temperature: 0`, 세션 문맥 길이)만 쓴다.
-- **메모리 미리 보기**: 설정 화면은 `numCtx`를 바꿀 때마다 `compat:estimate`(F3-4)로 필요 메모리와 판정을 다시 보여 준다. `no`가 되면 저장은 막지 않고 경고만 한다.
+- **메모리 미리 보기**: 설정 화면은 `numCtx`를 바꿀 때마다 `get`의 `modelId`·`quantization`으로 `compat:estimate`(F3-4)를 불러 필요 메모리와 판정을 다시 보여 준다. `no`가 되면 저장은 막지 않고 경고만 한다. 카탈로그 밖 모델은 미리 보기 없이 범위만 보여 준다.
 - **앱에서 바꿀 수 없는 설정**: KV 캐시 양자화(`OLLAMA_KV_CACHE_TYPE`), Flash Attention, 동시 요청 수처럼 Ollama 서버 전체에 걸리는 값은 요청마다 바꿀 수 없다. 설정 화면에 "Ollama 환경 변수로 바꿔야 하는 설정"으로 안내만 하고 앱이 바꾸지 않는다.
-- 화면: 설치 모델 탭의 모델별 "실행 설정" 버튼, 해결 대화 상단의 모델 이름 옆 톱니바퀴.
+- 화면: 설치 모델 탭의 모델별 "실행 설정" 버튼, 해결 대화 상단의 모델 이름 옆 톱니바퀴, 답 잘림 안내(F5-6)의 "길이 제한 늘리기".
 
 ## 8. 기능 5 · 챗봇 (상담 → 비교 → 해결)
 
@@ -612,7 +616,7 @@ DidimLLMOps 배포 화면의 "백엔드 파라미터"를 참고한다. 모델별
 
 - `chat:startSolve`: `{ sessionId, ollamaTag }`. 보통 F1-8이 고른 모델이지만, 이번에 테스트한 다른 모델을 골라도 된다. 설치되지 않았으면 `TEST_MODEL_NOT_INSTALLED`. 단계를 `solve`로 바꾸고 `chosenOllamaTag`를 저장한 뒤 구분선 메시지(`kind: handoff`)를 남긴다. 해결 중에 다시 불러 모델을 바꿀 수 있다(새 구분선).
 - **넘겨주는 것**: 상담 대화 전체가 아니라 `problemSummary`만 시스템 지시문에 넣는다. 로컬 모델은 문맥 길이가 짧아 긴 대화를 넣으면 느려지거나 잘리기 때문이다. 화면은 구분선에 "Gemini가 정리한 문제 요약을 넘겼습니다"와 요약 펼쳐 보기를 둔다.
-- `solve` 단계의 `chat:send`는 Ollama `POST /api/chat`을 `stream: true`로 부른다. 보내는 메시지는 시스템 지시문 + 이 세션의 해결 단계 메시지. 옵션 `num_ctx`는 세션 `intake.contextLength`(없으면 8,192, 최소 8,192)로 지정한다(Ollama 기본 문맥 길이가 작을 수 있다).
+- `solve` 단계의 `chat:send`는 Ollama `POST /api/chat`을 `stream: true`로 부른다. 보내는 메시지는 시스템 지시문 + 이 세션의 해결 단계 메시지. 옵션 `num_ctx`는 고른 모델의 실행 설정(F4-6) 값, 없으면 세션 `intake.contextLength`(없으면 8,192, 최소 8,192)로 지정한다(Ollama 기본 문맥 길이가 작을 수 있다).
 - **문맥 넘침**: 직전 응답의 `prompt_eval_count` + 새 메시지 길이로 어림해 `num_ctx`를 넘으면, 시스템 지시문은 두고 오래된 해결 단계 메시지부터 빼고 보낸다. 화면에 "앞 대화 일부를 모델이 보지 못합니다" 표시.
 - 조각은 `chat:send:chunk`(`sessionId`, `messageId`, `text`, `done`)로 보낸다. 토큰 사이 30초 무응답이면 멈추고 메시지 `error`를 `OLLAMA_TIMEOUT`으로 남긴다. 첫 토큰까지는 모델 로딩 때문에 3분까지 기다린다. 취소는 `chat:send:cancel`(받은 데까지 저장, `finishReason: cancelled`). Ollama가 꺼져 있으면 `OLLAMA_UNAVAILABLE`. 테스트(F1-6)나 플레이그라운드(F1-10)가 생성 중이면 `LOCAL_MODEL_BUSY`.
 
@@ -637,12 +641,10 @@ DidimLLMOps의 "추론 모니터링(trace)"을 참고해, 어시스턴트 메시
 
 로컬 모델은 생성 길이 제한이나 문맥 길이에 걸려 답이 중간에 끊기는 일이 잦다. DidimLLMOps 서빙 지표의 "Finish Reason"을 참고해, 끊긴 답을 사용자에게 알린다.
 
-- **판정**: Ollama 응답의 `done_reason`이 `length`면 F5-5 `finishReason`을 `length`로 저장한다. 원인은 둘 중 하나로 구분해 보여 준다.
-  - `numPredict`(F4-6) 한도에 닿음: 생성 토큰 수(`eval_count`)가 `num_predict`와 같을 때
-  - 문맥 길이가 꽉 참: 그 외(`prompt_eval_count + eval_count`가 `num_ctx`에 닿음)
+- **판정**: Ollama 응답의 `done_reason`이 `length`면 F5-5 `finishReason`을 `length`로 저장한다. 앱은 생성 길이 한도(`num_predict`)를 보내지 않으므로 원인을 나누지 않고 문맥 길이로 안내한다(F4-6 "지금 범위").
 - **화면**: 끊긴 답 아래에 "답이 길이 제한으로 끊겼어요" 안내와 버튼 두 개를 둔다.
   - "이어서 쓰기": 같은 세션에 "이어서 계속 작성해 줘"를 사용자 메시지로 보낸다(`chat:send`).
-  - "길이 제한 늘리기": 원인에 맞춰 F4-6 실행 설정 화면을 `numPredict` 또는 `numCtx` 항목에 맞춰 연다. `numCtx`를 늘리면 필요 메모리 미리 보기가 함께 뜬다.
+  - "길이 제한 늘리기": F4-6 실행 설정 화면을 그 모델의 `numCtx` 항목에 맞춰 연다. 늘리면 필요 메모리 미리 보기가 함께 뜬다.
 - 비교 플레이그라운드(F1-10)와 테스트(F1-6)의 응답도 같은 기준으로 "잘림" 표시를 붙인다. 테스트에서 잘린 응답이 많으면 결과 화면에 "잘린 응답 n개"를 표시해 점수 해석을 돕는다.
 - 대시보드 사용량(F6-3)에 기간별 잘린 응답 수를 함께 센다.
 
@@ -698,7 +700,7 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
   - `darwin`: `~/.ollama/logs/server.log`
   - `win32`: `%LOCALAPPDATA%\Ollama\server.log`
   - `linux`: systemd 서비스로 설치했으면 `journalctl -u ollama --no-pager`로 읽고(`source: journal`), 권한이 없거나 서비스가 아니면 `LOG_UNAVAILABLE`과 함께 "터미널에서 `ollama serve`로 실행했다면 그 터미널에 로그가 나옵니다" 안내. 권한이 없을 때(journalctl이 다른 사용자·시스템 메시지를 볼 수 없다고 알릴 때)는 `systemd-journal` 그룹에 추가하는 방법(`sudo usermod -aG systemd-journal $USER` 후 다시 로그인)도 메시지에 함께 담는다. 앱이 sudo나 권한 상승을 하지는 않는다(2026-12-12 결정)
-- **화면**: 대시보드의 "Ollama 로그" 탭. `ERROR`·`WARN` 줄 색 구분, 레벨 필터, 검색. 메모리 부족을 뜻하는 문구(`out of memory`, `cudaMalloc failed`, `insufficient memory` 등)가 보이면 위쪽에 "메모리가 부족해 모델을 올리지 못했어요. 실행 설정에서 GPU 레이어 수나 문맥 길이를 줄여 보세요"(F4-6 링크)를 띄운다.
+- **화면**: 대시보드의 "Ollama 로그" 탭. `ERROR`·`WARN` 줄 색 구분, 레벨 필터, 검색. 메모리 부족을 뜻하는 문구(`out of memory`, `cudaMalloc failed`, `insufficient memory` 등)가 보이면 위쪽에 "메모리가 부족해 모델을 올리지 못했어요. 실행 설정에서 문맥 길이를 줄여 보세요"(F4-6 링크)를 띄운다.
 - 읽기만 한다. 로그를 지우거나 고치지 않고, 앱 밖으로 보내지 않는다.
 
 ## 10. IPC 채널 명세
@@ -779,8 +781,8 @@ DidimLLMOps의 "배포 로그 관리"를 참고한다. 모델이 메모리 부�
 | `testSets:list`             | invoke | —                                                                                               | `{ items: TestSet[] }`                                                           |
 | `testSets:delete`           | invoke | `{ testSetId }`                                                                                 | `null`                                                                           |
 | `testSets:suggest`          | invoke | —                                                                                               | `{ items: TestSetSuggestion[] }`                                                 |
-| `modelSettings:get`         | invoke | `{ ollamaTag }`                                                                                 | ModelSettings                                                                    |
-| `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                                       | ModelSettings                                                                    |
+| `modelSettings:get`         | invoke | `{ ollamaTag }`                                                                                 | ModelSettingsResponse                                                            |
+| `modelSettings:set`         | invoke | `{ ollamaTag, settings }`                                                                       | ModelSettingsResponse                                                            |
 | `ollama:logs`               | invoke | `{ fromOffset? }`                                                                               | `{ source, path, text, nextOffset, reset }`                                      |
 
 **받기 진행 이벤트** (`installed:pull:progress`)
@@ -852,7 +854,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 | test_runs                 | `testSetId`                                                                                                                                      | 추가      | 세트로 돌린 실행 구분(F1-12)                   |
 | test_results              | `rubric`                                                                                                                                         | 추가      | 세트 저장·다시 채점(F1-12)                     |
 | test_results              | `finishReason`                                                                                                                                   | 추가      | 테스트 응답 잘림 표시·통계(F5-6, F6-3)         |
-| model_settings            | `ollamaTag`(PK), `numCtx`, `numPredict`, `temperature`, `numGpu`, `keepAlive`, `updatedAt`                                                       | 신규      | 모델 실행 설정(F4-6)                           |
+| model_settings            | `ollamaTag`(PK), `numCtx`, `updatedAt`                                                                                                           | 신규      | 모델 실행 설정(F4-6)                           |
 
 대시보드 자원 샘플(F6-1)은 메모리에만 두고 테이블을 만들지 않는다. 모델 카드(F1-11)는 테이블이 아니라 `userData/cache/model-cards/` 파일 캐시다. F1-3 후보 넓히기로 받은 Hugging Face 모델 정보도 테이블 없이 `userData/cache/hf-candidates/` 파일 캐시에 두고, 추천 후보로 저장할 때는 `recommendation_candidates.model_id`에 `hf:{저장소}` id를 쓴다. 위 추가 테이블·필드의 DDL은 [`docs/db-schema.md`](db-schema.md)에 있다. 챗봇·테스트 방식은 6.8장(마이그레이션 `0003-chat`), 2차 추가분은 6.9장(기능별 마이그레이션, 7장)이다.
 
@@ -928,6 +930,7 @@ const off = window.fitlm.test.onRunProgress((p) => setProgress(p));
 - [ ] 해결 단계에서 다른 모델로 바꿀 때, 이전 모델이 쓴 답을 새 모델에 넘길지
 - [ ] 맞춤 테스트 채점 항목 4개(`accuracy`·`completeness`·`instruction`·`fluency`)와 항목별 채점 지시문 확정. 목적(코딩 등)에 따라 항목을 바꿀지
 - [ ] (미래 확장) 리더보드 새 모델 제안(F1-12)에서 "점수가 오른 모델"을 몇 점 이상 오를 때 띄울지 → F1-12를 미래 확장으로 미룸(2026-12-13). 다시 꺼낼 때 정할 것은 F1-12 "지금 상태"
+- [ ] (미래 확장) 모델 실행 설정(F4-6)의 생성 길이·온도·GPU 레이어 수·메모리 유지 시간 → 문맥 길이만 먼저 만듦(2026-12-14). 다시 꺼낼 때 할 것은 F4-6 "지금 범위"
 - [x] Linux에서 `journalctl` 권한이 없는 경우 → 공식 설치 스크립트는 시스템 서비스로 설치하므로 `adm`·`systemd-journal` 그룹이 아니면 읽지 못한다(Ubuntu 데스크톱 첫 사용자는 보통 `adm`이라 읽힘). `LOG_UNAVAILABLE`에 그룹 추가 방법과 `ollama serve` 안내를 담고 권한 상승은 하지 않는다(F6-4, 2026-12-12)
 - [x] `docs/db-schema.md`에 2차 추가분 DDL 반영 → [`docs/db-schema.md`](db-schema.md) 6.9·7장. 마이그레이션은 한 번에 묶지 않고 기능 PR마다 따로 더한다(2026-12-08). 세트 저장·다시 채점을 위해 `test_results.rubric`, 테스트 잘림(F5-6)을 위해 `test_results.finish_reason`도 함께 추가(2026-12-03 결정)
 - [x] `docs/db-schema.md`에 `chat_sessions`·`chat_messages`와 추가 필드 DDL, 마이그레이션 `0003-chat` 반영 → [`docs/db-schema.md`](db-schema.md) 6.8·7장
